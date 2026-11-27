@@ -109,4 +109,19 @@ class RunStore:
         rows = [r for (sid,fp,_),r in self.cache.items()
                 if sid==solution["id"] and fp==fingerprint and
                 r["status"]=="verified" and r.get("verdict") in SCORING]
-        return sorted(rows,key=lambda r:(r["verdict"]=="TLE",r["input_bytes"],r["input_hash"]))
+        def priority(record):
+            verdict = record["verdict"]
+            stderr = record.get("execution",{}).get("stderr","") or ""
+            # Prefer deterministic wrong answers, then clear runtime errors,
+            # then CPU limits. Allocation failures may be MLE on another judge.
+            if verdict == "WA":
+                rank = 0
+            elif verdict == "RE" and not any(x in stderr.lower() for x in
+                    ("bad_alloc","memoryerror","cannot allocate memory","out of memory")):
+                rank = 1
+            elif verdict == "TLE":
+                rank = 2
+            else:
+                rank = 3
+            return rank,record["input_bytes"],record["input_hash"]
+        return sorted(rows,key=priority)

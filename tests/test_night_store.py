@@ -51,3 +51,17 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(p["time_limit_s"],0.5)
         self.assertNotIn("reference_code",p)
         self.assertNotIn("oracle",p)
+
+    def test_prefers_wa_and_cpu_over_allocation_error(self):
+        with tempfile.TemporaryDirectory() as name:
+            store=RunStore(name)
+            task=load_task(2)
+            sol=task.solutions[0]
+            for stdin,result in [
+                ("1\n1\n",{"status":"verified","verdict":"RE",
+                   "execution":{"stderr":"std::bad_alloc"}}),
+                ("1234\n1234\n",{"status":"verified","verdict":"TLE"}),
+                ("123456\n123456\n",{"status":"verified","verdict":"WA"})]:
+                store.append(task,sol,stdin,result,strategy="test")
+            self.assertEqual([r["verdict"] for r in store.verified(task,sol)],
+                             ["WA","TLE","RE"])
