@@ -17,6 +17,8 @@ def python_trace(source, report):
     text = Path(source).read_text(encoding="utf-8")
     root = compile(text, source, "exec")
     inventory = {}
+    code_objects = []
+    jump_targets = {}
     all_lines = set()
     branches = {}
     hit_lines = set()
@@ -24,12 +26,16 @@ def python_trace(source, report):
     pending = {}
 
     def visit(code, path):
+        code_objects.append(code)
         instructions = list(dis.get_instructions(code))
         jumps = {}
         line = code.co_firstlineno
         for i, ins in enumerate(instructions):
-            if ins.starts_line is not None:
-                line = ins.starts_line
+            starts = ins.starts_line
+            if isinstance(starts, bool):  # Python 3.13+ dis API
+                starts = ins.positions.lineno if starts else None
+            if starts is not None:
+                line = starts
                 if line > 0 and ins.opname not in ("RESUME", "RETURN_GENERATOR"):
                     all_lines.add(line)
             if (("JUMP" in ins.opname and "IF" in ins.opname)
@@ -40,6 +46,7 @@ def python_trace(source, report):
                     continue
                 key = f"py:{path}:{ins.offset}"
                 jumps[ins.offset] = (key, instructions[i+1].offset)
+                jump_targets[(id(code), ins.offset)] = getattr(ins, 'jump_target', None)
                 for direction in ("jump", "fallthrough"):
                     branches[key+":"+direction] = loc
         inventory[id(code)] = jumps
@@ -71,15 +78,48 @@ def python_trace(source, report):
             pending.pop(fid, None)
         return trace
 
+    # CPython 3.14 trace opcode events changed; monitoring exposes actual
+    # branch destinations directly and also reports the first source line.
+    monitoring = getattr(sys, "monitoring", None)
+    modern = monitoring is not None and hasattr(monitoring.events, "BRANCH_LEFT")
+    tool_id = 4
+    def monitor_line(code, lineno):
+        if lineno > 0:
+            hit_lines.add(lineno)
+
+    def monitor_branch(code, offset, destination):
+        current = inventory[id(code)].get(offset)
+        if current:
+            key, fallthrough = current
+            target = jump_targets[(id(code), offset)]
+            taken = destination == target if target is not None else destination != fallthrough
+            hit_branches.add(key+(":jump" if taken else ":fallthrough"))
+
     sys.argv = [source]
     sys.path.insert(0, str(Path(source).parent))
     try:
         # CPython 3.12 requires at least one frame to request opcode events first.
-        sys._getframe().f_trace_opcodes = True
-        sys.settrace(trace)
+        if modern:
+            monitoring.use_tool_id(tool_id, "avitohack-coverage")
+            events = monitoring.events
+            monitoring.register_callback(tool_id, events.LINE, monitor_line)
+            monitoring.register_callback(tool_id, events.BRANCH_LEFT, monitor_branch)
+            monitoring.register_callback(tool_id, events.BRANCH_RIGHT, monitor_branch)
+            for code in code_objects:
+                monitoring.set_local_events(tool_id, code, events.LINE | events.BRANCH_LEFT | events.BRANCH_RIGHT)
+        else:
+            sys._getframe().f_trace_opcodes = True
+            sys.settrace(trace)
         exec(root, {"__name__":"__main__", "__file__":source, "__package__":None})
     finally:
-        sys.settrace(None)
+        if modern:
+            for code in code_objects:
+                monitoring.set_local_events(tool_id, code, 0)
+            for event in (events.LINE, events.BRANCH_LEFT, events.BRANCH_RIGHT):
+                monitoring.register_callback(tool_id, event, None)
+            monitoring.free_tool_id(tool_id)
+        else:
+            sys.settrace(None)
         data = {"lines":sorted(all_lines | hit_lines), "hit_lines":sorted(hit_lines),
                 "branches":[{"id":k,"line":v,"hit":k in hit_branches} for k,v in sorted(branches.items())]}
         Path(report).write_text(json.dumps(data),encoding="utf-8")
