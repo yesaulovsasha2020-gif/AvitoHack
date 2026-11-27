@@ -9,7 +9,7 @@ LLM-агент ищет допустимые контртесты к непра�
 Открой [agent/playground.py](playground.py) в PyCharm и нажми Run или
 запусти `python -m agent.playground`. В файле три примера: обычный запрос,
 история сообщений с usage и streaming. По умолчанию выполняется только
-первый запрос (32 токена); остальные включаются вручную.
+третий пример (streaming, до 128 токенов); остальные включаются вручную.
 
 Endpoint: `https://hack-contest.hse-hack-club.ru/v1/chat/completions`.
 Модель: `Qwen/Qwen3-Coder-Next`.
