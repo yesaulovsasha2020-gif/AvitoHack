@@ -2,7 +2,7 @@
 import argparse
 import hashlib
 import urllib.request
-from . import rag
+from . import rag, codeflaws
 
 REVISION = "761b726dd34fb83930e26aab4e9ac3899aa1fa78"
 MODEL_URL = "https://huggingface.co/Xenova/multilingual-e5-small/resolve/" + REVISION
@@ -11,6 +11,8 @@ FILES = [
     ("model/tokenizer.json", MODEL_URL + "/tokenizer.json?download=true", "sha256", "0b44a9d7b51c3c62626640cda0e2c2f70fdacdc25bbbd68038369d14ebdf4c39"),
     ("model/model.onnx", MODEL_URL + "/onnx/model_quantized.onnx?download=true", "sha256", "f80102d3f2a1229f387d3c81909990d8945513e347b0eab049f7de3c6f98c193"),
 ]
+
+CODEFLAWS = ("data/codeflaws.tar.gz", "https://www.comp.nus.edu.sg/~release/codeflaws/codeflaws.tar.gz", "sha256", "2673fc16fa05590c5c1171f5b633594713ae9207346a3d0ba4c4d8b2eea82b11")
 
 def digest(path, algorithm):
     h = hashlib.new(algorithm)
@@ -38,13 +40,16 @@ def download(path, url, algorithm, expected):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--download-only", action="store_true")
+    parser.add_argument("--skip-codeflaws", action="store_true", help="Build only Codehacks")
     args = parser.parse_args()
-    for name, url, algorithm, expected in FILES:
+    for name, url, algorithm, expected in FILES + ([] if args.skip_codeflaws else [CODEFLAWS]):
         download(rag.ROOT / name, url, algorithm, expected)
     if not args.download_only:
         if not rag.DB.exists():
             rag.build()
         rag.build_vectors()
+        if not args.skip_codeflaws:
+            codeflaws.build()
         print("Retrieval ready:", rag.ROOT)
 
 if __name__ == "__main__":
