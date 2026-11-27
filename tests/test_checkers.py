@@ -62,3 +62,23 @@ class CheckerTests(unittest.TestCase):
         self.assertTrue(tournament_checker(x,"","0 2 0 1 0 0 2 1 2 0 0 1 1 1 1 0"))
         self.assertFalse(tournament_checker(x,"","0 2 0 1 0 0 2 1 2 0 0 1 1 1 2 0"))
         self.assertFalse(tournament_checker(x,"","1 "*16))
+
+
+class VerificationTests(unittest.TestCase):
+    def test_runtime_failure_without_reference_requires_validation(self):
+        from sandbox import check_test
+        from unittest.mock import Mock
+        execution = {"status":"RE","stdout":"","exit_code":1}
+        runner = Mock(return_value=execution)
+        problem = {"code":"unused","language":"python","validator":lambda s: s=="1\n"}
+        self.assertEqual(check_test(problem,"1\n",runner=runner)["status"],"verified")
+        self.assertEqual(runner.call_count,2)
+        self.assertEqual(check_test(problem,"0\n",runner=runner)["status"],"invalid")
+        problem.pop("validator")
+        self.assertEqual(check_test(problem,"1\n",runner=runner)["status"],"candidate")
+
+    def test_wall_timeout_not_verified(self):
+        from sandbox import check_test
+        problem = {"code":"unused","language":"python","validator":lambda s:True}
+        runner = lambda *a,**k:{"status":"TLE","stdout":"","timeout_kind":"wall"}
+        self.assertEqual(check_test(problem,"1\n",runner=runner)["status"],"candidate")
