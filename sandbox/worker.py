@@ -1,6 +1,8 @@
 """Trusted container supervisor. Untrusted programs run as UID/GID 65534."""
 import base64
-from contextlib import nullcontext
+from collections import OrderedDict
+import hashlib
+import shutil
 import json
 import math
 import os
@@ -16,6 +18,43 @@ from pathlib import Path
 UID = 65534
 MAX_OUTPUT = 16 * 1024 * 1024
 MAX_BINARY = 8 * 1024 * 1024
+CACHE = OrderedDict()
+CACHE_BYTES = 64 * 1024 * 1024
+WORKSPACE = None
+
+
+def cleanup_children():
+    # PID 1 adopts orphaned descendants, including children that call setsid().
+    deadline = time.monotonic() + 2
+    while True:
+        try:
+            os.kill(-1, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        try:
+            while os.waitpid(-1, os.WNOHANG)[0]:
+                pass
+        except ChildProcessError:
+            return
+        if time.monotonic() >= deadline:
+            raise RuntimeError("descendant cleanup failed")
+        time.sleep(0.005)
+
+
+def cached_execute(req):
+    if req["mode"] != "cpp":
+        return dict(execute(req), stage="run")
+    key = hashlib.sha256(req["code"].encode()).hexdigest()
+    hit = key in CACHE
+    if not hit:
+        compiled = execute(dict(mode="compile", code=req["code"], timeout_s=30, memory_mb=768))
+        if compiled["status"] != "OK":
+            return dict(compiled, stage="compile")
+        CACHE[key] = compiled["binary"]
+        while len(CACHE) > 32 or sum(map(len, CACHE.values())) > CACHE_BYTES:
+            CACHE.popitem(last=False)
+    CACHE.move_to_end(key)
+    return dict(execute(dict(req, binary=CACHE[key])), stage="run", compile_cache_hit=hit)
 
 
 def oom_events():
@@ -30,8 +69,8 @@ def execute(req):
     mode = req["mode"]
     limit = req["timeout_s"]
     memory = req["memory_mb"]
-    # Container destruction cleans the UID-owned workspace.
-    with nullcontext(tempfile.mkdtemp(dir="/tmp")) as name:
+    name = tempfile.mkdtemp(dir="/tmp")
+    try:
         root = Path(name)
         root.chmod(0o755)
         work = root / "work"
@@ -67,7 +106,7 @@ def execute(req):
             inp.write(req.get("stdin", "").encode("utf-8"))
             inp.seek(0)
             proc = subprocess.Popen(
-                cmd, stdin=inp, stdout=out, stderr=err, cwd=work,
+                cmd, stdin=inp, stdout=out, stderr=err, cwd=WORKSPACE if WORKSPACE is not None else work,
                 env={"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": str(work),
                      "LANG": "C.UTF-8", "TMPDIR": str(work)},
                 user=UID, group=UID, extra_groups=[], start_new_session=True,
@@ -88,10 +127,7 @@ def execute(req):
                     break
                 time.sleep(0.005)
             proc.returncode = os.waitstatus_to_exitcode(wait_status)
-            try:
-                os.killpg(proc.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
+            cleanup_children()
             elapsed = time.monotonic() - start
             cpu_s = usage.ru_utime + usage.ru_stime
             peak_mb = usage.ru_maxrss / 1024
@@ -125,10 +161,21 @@ def execute(req):
                     raise ValueError("invalid or oversized executable")
                 result["binary"] = base64.b64encode(binary.read(MAX_BINARY + 1)).decode("ascii")
         return result
+    finally:
+        shutil.rmtree(name)
 
 
 if __name__ == "__main__":
-    try:
-        print(json.dumps(execute(json.load(sys.stdin)), ensure_ascii=True))
-    except Exception as exc:
-        print(json.dumps({"status": "ERROR", "stderr": str(exc)}))
+    if "--workspace" in sys.argv:
+        WORKSPACE = Path("/tmp/workspace")
+        WORKSPACE.mkdir(mode=0o700)
+        os.chown(WORKSPACE, UID, UID)
+    for line in sys.stdin:
+        try:
+            req = json.loads(line)
+            if WORKSPACE is not None and req["mode"] != "python":
+                raise ValueError("workspace is for Python generators only")
+            print(json.dumps(cached_execute(req), ensure_ascii=True), flush=True)
+        except Exception as exc:
+            print(json.dumps({"status": "ERROR", "stderr": str(exc), "fatal": True}), flush=True)
+            break

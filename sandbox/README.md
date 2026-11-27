@@ -1,22 +1,70 @@
-# Sandbox MVP
+# Sandbox
 
-Build once: `docker build -t avitohack-sandbox:local sandbox`.
-Run the integration tests: `python3 -m unittest discover -s sandbox/tests -v`.
-Real dataset smoke test: `python3 -m sandbox.demo`.
+Docker должен быть установлен и доступен пользователю. Ручная сборка не нужна:
+образ создаётся при первом запуске и обновляется при изменении Dockerfile/worker.py
+(хеш содержимого в теге). Новый процесс Python подхватывает новый образ.
 
-- run(code, language, stdin="", timeout_s=1, memory_mb=256): auto-compile C++17 with -O2 and cache up to 32 successful or failed compilations in the Python process. Python and C++ execute in a fresh container.
-- run_script: isolated Python generator; default CPU limit 10s.
-- check_test: compare to the reference when available, repeat detected failures.
-- check_all: check several solutions against one reference execution.
-- stress_test: round-robin trusted generator iterables/factories, soft total time budget, seed, max_tests and target_verdicts. No parallel/batch runner yet.
+    python -m sandbox.demo
+    python -m unittest discover -s sandbox/tests -v
 
-A problem dict follows the root README; set reference_language explicitly for mixed languages.
-For a verified result supply a trusted validator(input) -> bool or input_valid=True for a manually validated specific input.
-For a unique token-based answer set comparison="tokens"; otherwise supply a trusted checker(input, expected, actual) -> bool.
-Never load LLM-provided callbacks into the host Python process.
-Without validation/reference or known comparison semantics, discrepancies are candidates only.
-Dataset limits: 2 CPU seconds, 256 MiB (override default 1s).
+## API
 
-Isolation: no network or host mounts, readonly root, non-root child, bounded PIDs, cgroup memory, address space, output, CPU and wall guard. Docker is not a hardened VM; do not expose the Docker socket or use this as a hostile multi-tenant judge.
-CPU and peak RSS are measured for the main process (including reaped children where OS accounts for them); per-process CPU/AS limits are not whole-tree judge accounting. Wall safeguard timeouts are not verified CPU TLE. Memory allocation failure may appear as RE rather than MLE; cgroup OOM and measured peak can be recognized. Docker startup and compilation are excluded from measured runtime. Image version fixed per Python process; restart after rebuilding.
-Fresh container per execution is deliberately conservative; batching and higher-throughput execution remain future work.
+- run(code, language, stdin="", timeout_s=1, memory_mb=256): C++17 (-O2) или Python.
+  Постоянный worker, кэш до 32 бинарников (64 МиБ кодированных данных) на worker.
+  Сборка C++ не входит в TL. compile_cache_hit показывает повторное использование.
+- run_script(code, stdin="", timeout_s=10, memory_mb=256): Python-генератор без сохранения файлов.
+- check_test(problem, stdin): сравнение с эталоном и повтор ошибки.
+- check_all(problem, stdin, solutions, workers=1): один запуск эталона на вход; параллельная проверка по желанию.
+- stress_test(problem, generators, workers=1, max_tests=10000, max_time_s=60, ...):
+  несколько доверенных итераторов/фабрик(seed), дедупликация, лимит поиска.
+  Параллельный режим завершает текущую группу тестов; общий бюджет мягкий.
+- Sandbox(workers=1): контекстный менеджер для пула; run, run_script, run_many(jobs).
+  Контейнеры создаются лениво только при одновременных запросах и удаляются при close.
+- Workspace(): отдельная опциональная сессия для файлов генератора.
+
+```python
+from sandbox import Workspace
+
+with Workspace() as ws:
+    ws.run_script("open('data.txt', 'w').write('42')")
+    result = ws.run_script("print(open('data.txt').read())")
+```
+
+Workspace хранит только данные внутри отдельного контейнера (tmpfs 128 МиБ на весь
+контейнер), без доступа к файлам хоста. Обычные run/run_script не сохраняют файлы.
+После close или потери worker файлы исчезают. Для проверки решений используй
+обычный run, а не Workspace. Передавай данные через stdin/stdout.
+
+## Проверка
+
+Для verified нужен доверенный validator(input) или input_valid=True для конкретного
+проверенного входа. Для однозначного ответа установи comparison="tokens";
+иначе нужен доверенный checker(input, expected, actual). Не исполняй callbacks LLM
+на хосте. Без валидации/эталона ошибка остаётся candidate.
+Набор задач: 2 с CPU, 256 МиБ; передавай time_limit_s и memory_limit_mb.
+При workers > 1 callbacks должны быть потокобезопасны.
+
+## Ограничения
+
+Контейнер без сети и host mounts; root readonly, дочерний код не root,
+лимиты CPU, AS, PIDs, вывода, wall watchdog, очистка всех дочерних процессов
+и временной директории. Docker не является hardened VM для враждебного multi-tenant кода.
+Cgroup memory ceiling 2112 МиБ на worker (для поддержки разных ML и компиляции);
+ML и CPU отдельно ограничиваются на процесс, не на всё дерево.
+Пиковый RSS и OOM измеряются приближённо; отказ выделения памяти может быть RE.
+Wall guard не считается доказанным CPU TLE. Кэш действует до остановки worker.
+Образ не пересобирается на каждый тест; при сбое worker обычный пул создаёт новый
+на следующий запрос. Workspace не восстанавливается после сбоя.
+
+## Замер на домашнем ПК (2026-11-28)
+
+20 коротких запусков на язык после прогрева; медиана полного вызова run(),
+без первой сборки образа и компиляции C++:
+
+| Язык | Новый контейнер на запуск | Постоянный worker |
+|---|---:|---:|
+| C++ | 346.07 мс | 7.44 мс |
+| Python | 366.57 мс | 17.90 мс |
+
+Это измерение накладных расходов на коротких программах, не ускорение
+самого алгоритма. Для повторного замера: python -m sandbox.bench.

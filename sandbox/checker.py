@@ -1,5 +1,7 @@
 """Compare against a reference; distinguish evidence from verified failures."""
-from .runner import run
+from concurrent.futures import ThreadPoolExecutor
+
+from .runner import Sandbox, run
 
 
 def _limits(problem):
@@ -7,10 +9,10 @@ def _limits(problem):
                 memory_mb=problem.get("memory_limit_mb", 256))
 
 
-def _reference(problem, test_input):
+def _reference(problem, test_input, runner=run):
     if not problem.get("reference_code"):
         return None
-    return run(problem["reference_code"], problem.get("reference_language", problem.get("language")),
+    return runner(problem["reference_code"], problem.get("reference_language", problem.get("language")),
                test_input, **_limits(problem))
 
 
@@ -38,12 +40,12 @@ def _verdict(problem, test_input, actual, reference):
     return (None if equal else "WA"), known
 
 
-def _check(problem, test_input, reference, valid):
+def _check(problem, test_input, reference, valid, runner=run):
     if problem.get("validator") and not valid:
         return {"status": "invalid"}
     if reference and reference["status"] != "OK":
         return {"status": "error", "reason": "reference failed", "reference": reference}
-    actual = run(problem["code"], problem["language"], test_input, **_limits(problem))
+    actual = runner(problem["code"], problem["language"], test_input, **_limits(problem))
     result = {"actual": actual["stdout"], "execution": actual,
               "expected": reference["stdout"] if reference else None}
     if actual.get("stage") == "compile" or actual["status"] in ("CE", "ERROR"):
@@ -54,25 +56,39 @@ def _check(problem, test_input, reference, valid):
                     reason="matching output" if reference else "no reference")
     confirmed = bool(valid and reference and sound)
     if confirmed:
-        repeat = run(problem["code"], problem["language"], test_input, **_limits(problem))
+        repeat = runner(problem["code"], problem["language"], test_input, **_limits(problem))
         repeated, repeat_sound = _verdict(problem, test_input, repeat, reference)
         confirmed = repeated == verdict and repeat_sound
     return dict(result, status="verified" if confirmed else "candidate", verdict=verdict)
 
 
-def check_test(problem: dict, test_input: str) -> dict:
+def check_test(problem: dict, test_input: str, *, runner=run) -> dict:
     valid = _validity(problem, test_input)
     if problem.get("validator") and not valid:
         return {"status": "invalid"}
-    return _check(problem, test_input, _reference(problem, test_input), valid)
+    return _check(problem, test_input, _reference(problem, test_input, runner), valid, runner)
 
 
-def check_all(problem: dict, test_input: str, solutions: list[dict]) -> dict:
-    """Each solution has id, code, language. Reference is run once per input."""
+def check_all(problem: dict, test_input: str, solutions: list[dict], *, workers=1) -> dict:
+    """Reference runs once; optional parallel checking reuses a lazy worker pool."""
+    if not isinstance(workers, int) or not 1 <= workers <= 32:
+        raise ValueError("workers must be between 1 and 32")
     valid = _validity(problem, test_input)
     if problem.get("validator") and not valid:
         return {s["id"]: {"status": "invalid"} for s in solutions}
-    reference = _reference(problem, test_input)
-    return {s["id"]: _check(dict(problem, code=s["code"], language=s["language"],
-                               reference_language=problem.get("reference_language", problem.get("language"))),
-                           test_input, reference, valid) for s in solutions}
+
+    def evaluate(runner, executor=None):
+        reference = _reference(problem, test_input, runner)
+
+        def one(s):
+            return s["id"], _check(
+                dict(problem, code=s["code"], language=s["language"],
+                     reference_language=problem.get("reference_language", problem.get("language"))),
+                test_input, reference, valid, runner)
+
+        return dict(map(one, solutions) if executor is None else executor.map(one, solutions))
+
+    if workers == 1:
+        return evaluate(run)
+    with Sandbox(workers=workers) as pool, ThreadPoolExecutor(max_workers=workers) as executor:
+        return evaluate(pool.run, executor)
