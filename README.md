@@ -2,49 +2,51 @@
 
 Берем первое место.
 
-Агент для поиска контртестов к неправильным олимпиадным решениям.
+Автономный LLM-агент для поиска контртестов (WA, RE, TLE).
 
-**Пайплайн:** условие + код → embeddings-поиск в датасете → проверка известных тестов → LLM и инструменты → контртест.
+**Пайплайн:** условие + код → поиск известных тестов → LLM и генераторы → песочница → подтверждённый контртест.
 
-| Файл | Кто отвечает |
-|---|---|
-| agent/ | 1 — LLM, промпты, tool calling |
-| sandbox/ | 2 — изолированный запуск и проверка |
-| tools/ | 3 — генераторы, перебор, стресс-тесты |
-| retrieval/ | 4 — датасет, embeddings и поиск |
-| main.py, benchmark.py | Общая интеграция и оценка |
+| Компонент | Ветка | Назначение |
+|---|---|---|
+| agent/ | feature/agent | LLM, промпты, tool calling |
+| sandbox/ | feature/sandbox | Изолированный запуск и проверка |
+| tools/ | feature/tools | Генераторы, перебор, стресс |
+| retrieval/ | feature/retrieval | Датасет и embeddings |
+| main.py, benchmark.py | main | Интеграция и оценка |
 
-Каждый участник работает в своей папке. В `__init__.py` сохраняем публичные функции, внутренние файлы добавляем по необходимости. Импорты из main.py не меняются.
+## Запуск
 
-## Интерфейсы
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+cp .env.example .env
+python -m unittest discover -s tests -v
+```
 
-Обычный dict задачи: id, statement, code, language (cpp/python); опционально reference_code, reference_language, validator, checker, time_limit_s, memory_limit_mb.
-Формат адаптируем под регламент организаторов.
+Каркас: `python main.py problem.json`, `python benchmark.py problems.jsonl`.
+Полный агент пока в разработке. Рабочая песочница находится в feature/sandbox:
 
-- retrieval.find_tests(problem) → iterable[str] (stdin).
+```bash
+docker build -t avitohack-sandbox:local sandbox
+python -m sandbox.demo
+python -m unittest discover -s sandbox/tests -v
+```
+
+## Контракты
+
+Задача: dict с id, statement, code, language (cpp/python); опционально reference_code, reference_language, validator, checker, time_limit_s, memory_limit_mb.
+- retrieval.find_tests(problem) → iterable[str].
 - agent.search(problem, try_test) → None; вызывает try_test(stdin).
 - sandbox.run(code, language, stdin, ...) → dict с результатом исполнения.
-- sandbox.check_test(problem, stdin) → dict с status: verified / candidate / passed / invalid / error; verdict при наличии WA/RE/TLE.
-- main.solve(problem) → dict с итоговым статусом и контртестом, если найден.
+- sandbox.check_test(problem, stdin) → dict: verified / candidate / passed / invalid / error.
+- main.solve(problem) → dict с результатом поиска.
 
-verified — допустимый тест с доказанной ошибкой; candidate — пока не подтверждён.
-Недоверенный код запускается только в песочнице, без сети и доступа к хосту/секретам.
-Датасет должен быть разрешён регламентом, тесты похожих задач нужно перепроверять.
+Дополнительные функции песочницы описаны в sandbox/README.md в feature/sandbox. Для verified нужны валидный вход и подтверждённая ошибка.
 
-## Старт
+## Данные
 
-    python -m unittest discover -s tests -v
-    pip install -r requirements.txt
-    cp .env.example .env
-    python main.py problem.json
-    python benchmark.py problems.jsonl
-
-Сейчас работает каркас, общий цикл, стресс-инструмент и benchmark.
-LLM, реальная песочница и embeddings — задачи участников; интеграционные тесты используют заглушки.
-
-## Локальный набор задач
-
-`data/problems.zip` — исходный архив, `data/problems/1..10/` — распакованные задачи: условие, эталон и пять неправильных решений.
-Один запуск агента ищет контртест для одного решения. Найденные тесты переиспользуем для остальных решений той же задачи. Эталон на одном входе достаточно запускать один раз, если он детерминирован.
-Результаты сохраняем локально в `results/` (см. [формат](results/README.md)). Данные архива — для разработки и оценки; эталон не обязательно будет доступен на итоговой проверке.
-Не используем этот же набор как внешнюю базу готовых ответов при оценке обобщения агента.
+`data/problems.zip` и `data/problems/` — 10 задач, по одному эталону и пять неправильных решений. Лимиты: 2 с CPU, 256 МиБ.
+Агент анализирует отдельное решение; найденные тесты проверяем на остальных решениях той же задачи. Эталон на одном входе запускаем один раз при проверке группы.
+Результаты — локально в `results/<run_id>/answers.jsonl` ([формат](results/README.md)); автоматическая запись полного запуска ещё не реализована.
+Эталоны доступны для локальной оценки, но не гарантированы на финальном этапе. Не используй оценочный набор как внешнюю базу готовых ответов.
