@@ -77,3 +77,8 @@ verdict — тип ошибки (WA/RE/TLE/MLE/OLE), None не означает 
 нельзя импортировать или исполнять на хосте: его нужно запускать через run_script
 и отдельно проверять его логику. Автоматическая интеграция таких валидаторов
 в checker пока не реализована.
+
+## Night: runnable agents
+
+- Local numbered dataset: `python3 -m agent.night --help`.
+- Unknown tasks without references: [Contest runner](CONTEST.md).

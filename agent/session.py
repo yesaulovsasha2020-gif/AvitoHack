@@ -57,14 +57,15 @@ def bounded(value,limit=MAX_FEEDBACK):
 
 class Session:
     def __init__(self,run_dir,solution_id,*,mode="manual",max_tests=96,max_calls=32,
-                 max_time=240,share=True):
-        if not re.fullmatch(r"(?:[1-9]|10)-[1-5]",solution_id):
+                 max_time=240,share=True,task=None):
+        if not re.fullmatch(r"[1-9][0-9]{0,5}-[1-9][0-9]{0,5}",solution_id):
             raise ValueError("invalid solution ID")
         if mode not in ("manual","qwen"):
             raise ValueError("invalid mode")
         if not (1<=max_tests<=10000 and 1<=max_calls<=1000 and 1<=max_time<=3600):
             raise ValueError("bad session limits")
-        self.task = load_task(solution_id.split("-")[0])
+        self.task = task if task is not None else load_task(solution_id.split("-")[0])
+        self.tools = dict(TOOLS)
         self.problem = self.task.agent_problem(solution_id)
         self.solution = next(s for s in self.task.solutions if s["id"]==solution_id)
         self.id = solution_id
@@ -178,16 +179,17 @@ class Session:
                 break
         from collections import Counter
         hits=[r for r in results if r["verified_solutions"]]
+        candidates=[r for r in results if r["status"]=="candidate" and r.get("verdict") in SCORING]
         # Always show a target failure before sibling-only hits, even if it
         # occurred at the end of a long batch.
         hits.sort(key=lambda r: (r["status"]!="verified" or r["verdict"] not in SCORING,
                                  -len(r["verified_solutions"])))
-        visible=hits[:3]+[r for r in results if not r["verified_solutions"]][:2]
+        visible=hits[:3]+candidates[:2]+[r for r in results if not r["verified_solutions"] and r not in candidates][:2]
         return {"status":"verified" if any(r["status"]=="verified" and
                     r["verdict"] in SCORING for r in results) else "checked",
                 "checked":len(results),"requested":len(inputs),
                 "counts":dict(Counter(r["status"] for r in results)),
-                "hit_count":len(hits),
+                "hit_count":len(hits),"candidate_count":len(candidates),
                 "all_verified_solutions":sorted({sid for r in hits for sid in r["verified_solutions"]}),
                 "hits":[{"input_id":r["input_id"],"solutions":r["verified_solutions"]} for r in hits[:12]],
                 "samples":visible}
@@ -314,5 +316,5 @@ class Session:
         return result
 
     def context(self):
-        return {"problem":self.problem,"tools":TOOLS,"budget":self.budget(),
+        return {"problem":self.problem,"tools":self.tools,"budget":self.budget(),
                 "recent":[{"tool":r["tool"],"result":r["result"]} for r in self.trace(3)]}

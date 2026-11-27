@@ -1,0 +1,29 @@
+{
+  "problems": [
+    {
+      "id": "71",
+      "statement": "Read two integers A and B in 1..100. Print their maximum.",
+      "time_limit_s": 2,
+      "memory_limit_mb": 256,
+      "comparison": "tokens",
+      "samples": [
+        {
+          "stdin": "3 2\n",
+          "stdout": "3\n"
+        }
+      ],
+      "solutions": [
+        {
+          "id": "71-1",
+          "language": "python",
+          "code": "a,b=map(int,input().split()); print(a)"
+        },
+        {
+          "id": "71-2",
+          "language": "python",
+          "code": "a,b=map(int,input().split()); print(min(a,b))"
+        }
+      ]
+    }
+  ]
+}

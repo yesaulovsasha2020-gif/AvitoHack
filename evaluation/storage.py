@@ -33,7 +33,7 @@ def short(value,limit=1000):
 
 
 def compact(result):
-    info = {k:result[k] for k in ("status","verdict","reason") if k in result}
+    info = {k:result[k] for k in ("status","verdict","reason","evidence") if k in result}
     for key in ("actual","expected"):
         if key in result:
             info[key] = short(result[key])
@@ -69,7 +69,7 @@ class RunStore:
 
     def input_path(self,problem_id,input_hash):
         pid = str(problem_id)
-        if not re.fullmatch(r"[1-9]|10",pid) or not re.fullmatch(r"[a-f0-9]{64}",input_hash):
+        if not re.fullmatch(r"[1-9][0-9]{0,5}",pid) or not re.fullmatch(r"[a-f0-9]{64}",input_hash):
             raise ValueError("invalid input ID")
         return self.root/"corpus"/pid/(input_hash+".in")
 

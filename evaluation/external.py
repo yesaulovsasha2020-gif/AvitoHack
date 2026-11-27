@@ -1,0 +1,263 @@
+"""Portable problem manifests. Supplied and generated judges are different trust levels."""
+import json
+import re
+from pathlib import Path
+from dataclasses import dataclass
+
+import sandbox
+from .dataset import digest
+from .storage import SCORING, short
+
+ID = re.compile(r"[1-9][0-9]{0,5}")
+MAX_SOURCE=100000
+MAX_INPUT=4000000
+
+
+def source(value, *, python_only=False):
+    if not isinstance(value,dict) or set(value)!={"code","language"}:
+        raise ValueError("source requires code and language")
+    lang=value["language"]
+    if lang not in (("python",) if python_only else ("python","cpp")):
+        raise ValueError("unsupported source language")
+    code=value["code"]
+    if not isinstance(code,str) or not 1<=len(code)<=MAX_SOURCE:
+        raise ValueError("invalid source length")
+    return dict(code=code,language=lang)
+
+
+def text_field(s,limit):
+    if not isinstance(s,str) or len(s.encode("utf-8"))>limit:
+        raise ValueError("invalid text field")
+    return s
+
+
+@dataclass
+class ExternalTask:
+    id:str
+    statement:str
+    solutions:list
+    judge:dict
+    samples:list
+    supplied:dict
+    trusted:bool
+    judge_hash:str
+
+    def agent_problem(self,sid):
+        item=next(s for s in self.solutions if s["id"]==sid)
+        return dict(item,problem_id=self.id,statement=self.statement,
+                    time_limit_s=self.judge["time_limit_s"],
+                    memory_limit_mb=self.judge["memory_limit_mb"],
+                    samples=self.samples,comparison=self.judge["comparison"],
+                    judge_mode="external")
+
+    def fingerprint(self,solution):
+        return digest(self.judge_hash+"\0"+solution["language"]+"\0"+solution["code"])
+
+
+def load_manifest(path,trust_judge=False):
+    raw=json.loads(Path(path).read_text(encoding="utf-8"))
+    rows=raw["problems"]
+    if not isinstance(rows,list) or not rows:
+        raise ValueError("manifest requires problems list")
+    tasks={}
+    for row in rows:
+        pid=str(row["id"])
+        if not ID.fullmatch(pid) or pid in tasks:
+            raise ValueError("invalid or duplicate problem id")
+        statement=text_field(row["statement"],MAX_SOURCE)
+        limit=row.get("time_limit_s",2)
+        mem=row.get("memory_limit_mb",256)
+        if type(limit) not in (int,float) or not 0.05<=limit<=30:
+            raise ValueError("invalid time limit")
+        if type(mem) is not int or not 32<=mem<=1024:
+            raise ValueError("invalid memory limit")
+        comparison=row.get("comparison","unknown")
+        if comparison not in ("unknown","tokens"):
+            raise ValueError("comparison must be unknown or tokens")
+        samples=[]
+        seen=set()
+        for sample in row.get("samples",[]):
+            stdin=text_field(sample["stdin"],MAX_INPUT)
+            stdout=text_field(sample["stdout"],MAX_INPUT) if "stdout" in sample else None
+            if stdin in seen:
+                raise ValueError("duplicate sample")
+            seen.add(stdin)
+            samples.append(dict(stdin=stdin,stdout=stdout))
+        supplied={}
+        for key in ("validator","oracle","checker"):
+            if key in row:
+                supplied[key]=source(row[key],python_only=key in ("validator","checker"))
+        solutions=[]
+        for item in row["solutions"]:
+            sid=str(item["id"])
+            if not re.fullmatch(re.escape(pid)+r"-[1-9][0-9]{0,5}",sid) or any(x["id"]==sid for x in solutions):
+                raise ValueError("invalid or duplicate solution id")
+            solutions.append(dict(id=sid,**source({k:item[k] for k in ("code","language")})))
+        if not solutions:
+            raise ValueError("empty solution list")
+        # No generated script can alter this trust/fingerprint.
+        semantics=dict(statement=statement,samples=samples,comparison=comparison,
+                       limit=limit,memory=mem,supplied=supplied,trusted=bool(trust_judge))
+        key=digest(json.dumps(semantics,ensure_ascii=False,sort_keys=True))
+        tasks[pid]=ExternalTask(pid,statement,solutions,
+            dict(time_limit_s=limit,memory_limit_mb=mem,comparison=comparison),
+            samples,supplied,bool(trust_judge),key)
+    return tasks
+
+
+def execute(src,stdin,*,timeout=8,memory=256):
+    return sandbox.run(src["code"],src["language"],stdin,timeout_s=timeout,memory_mb=memory)
+
+
+def validator_result(src,stdin):
+    r=execute(src,stdin)
+    if r["status"]!="OK":
+        return None
+    token=r.get("stdout","").strip()
+    return True if token=="VALID" else False if token=="INVALID" else None
+
+
+def token_equal(a,b):
+    return a.split()==b.split()
+
+
+def sample_for(task,stdin):
+    return next((s for s in task.samples if s["stdin"]==stdin),None)
+
+
+def semantic_result(src,stdin,actual,expected=None):
+    raw=json.dumps({"stdin":stdin,"actual":actual,"expected":expected},ensure_ascii=False)
+    r=execute(src,raw)
+    if r["status"]!="OK":
+        return None
+    token=r.get("stdout","").strip()
+    return True if token=="ACCEPT" else False if token=="REJECT" else None
+
+
+def verify_scripts(task,scripts,comparison):
+    """Smoke test proposed judges against official samples; not a proof."""
+    if not task.samples:
+        return {"status":"unavailable","reason":"no official samples"}
+    checks=[]
+    for i,sample in enumerate(task.samples[:20]):
+        for key,src in scripts.items():
+            if key=="comparison":
+                continue
+            if key=="validator":
+                ok=validator_result(src,sample["stdin"]) is True
+            elif key=="checker":
+                if sample["stdout"] is None:
+                    continue
+                ok=semantic_result(src,sample["stdin"],sample["stdout"],sample["stdout"]) is True
+            else:
+                r=execute(src,sample["stdin"])
+                ok=r["status"]=="OK"
+                if ok and sample["stdout"] is not None and comparison=="tokens":
+                    ok=token_equal(r["stdout"],sample["stdout"])
+            checks.append(dict(sample=i+1,script=key,passed=ok))
+    return {"status":"passed_samples" if checks and all(c["passed"] for c in checks) else "failed_samples",
+            "checks":checks}
+
+
+def validity(task,stdin,generated):
+    if sample_for(task,stdin) is not None:
+        return "official_sample"
+    if "validator" in task.supplied:
+        r=validator_result(task.supplied["validator"],stdin)
+        if r is False:
+            return "invalid" if task.trusted else "provisional_invalid"
+        if r is True:
+            return "trusted_validator" if task.trusted else "provisional_validator"
+        return "unknown"
+    if "validator" in generated:
+        r=validator_result(generated["validator"],stdin)
+        return "provisional_validator" if r is True else "provisional_invalid" if r is False else "unknown"
+    return "unknown"
+
+
+def expected_output(task,stdin,generated):
+    sample=sample_for(task,stdin)
+    if sample is not None and sample["stdout"] is not None:
+        return sample["stdout"],"official_sample"
+    if "oracle" in task.supplied:
+        r=execute(task.supplied["oracle"],stdin,timeout=max(8,task.judge["time_limit_s"]))
+        if r["status"]=="OK":
+            return r["stdout"],"trusted_oracle" if task.trusted else "provisional_oracle"
+        return None,"oracle_failed"
+    if "oracle" not in generated:
+        return None,"unknown"
+    a=execute(generated["oracle"],stdin)
+    if a["status"]!="OK":
+        return None,"oracle_failed"
+    if "oracle2" in generated:
+        b=execute(generated["oracle2"],stdin)
+        if b["status"]!="OK" or not token_equal(a["stdout"],b["stdout"]):
+            return None,"oracle_disagreement"
+        return a["stdout"],"two_provisional_oracles"
+    return a["stdout"],"provisional_oracle"
+
+
+def prepare_evidence(task,stdin,generated):
+    """Reuse validator/oracle runs across all solutions of one task/input."""
+    valid=validity(task,stdin,generated)
+    if valid in ("invalid","provisional_invalid"):
+        return valid,None,"unknown"
+    expected,origin=expected_output(task,stdin,generated)
+    return valid,expected,origin
+
+
+def check_external(task,solution,stdin,generated,*,prepared=None):
+    valid,expected,origin=prepared if prepared is not None else prepare_evidence(task,stdin,generated)
+    ev={"validity":valid,"expected_source":origin}
+    if valid in ("invalid","provisional_invalid"):
+        return dict(status="invalid" if valid=="invalid" else "candidate",
+                    reason=valid,evidence=ev)
+    comparison=task.judge["comparison"]
+    inferred=comparison!="tokens" and generated.get("comparison")=="tokens"
+    checker=task.supplied.get("checker") or generated.get("checker")
+    checker_trusted=bool(task.trusted and "checker" in task.supplied)
+    ev["comparison"]="semantic" if checker else "tokens" if comparison=="tokens" else "provisional_tokens" if inferred else "unknown"
+    ev["expected_source"]=origin
+    cfg=task.judge
+    def run():
+        return execute(solution_source,stdin,timeout=cfg["time_limit_s"],memory=cfg["memory_limit_mb"])
+    solution_source={k:solution[k] for k in ("code","language")}
+    def verdict(r):
+        if r.get("stage")=="compile" or r["status"] in ("ERROR","CE"):
+            return None
+        if r["status"] in ("RE","TLE"):
+            return r["status"]
+        if r["status"]=="OK":
+            if checker:
+                accepted=semantic_result(checker,stdin,r["stdout"],expected)
+                return "WA" if accepted is False else None
+            if (comparison=="tokens" or inferred) and expected is not None and not token_equal(r["stdout"],expected):
+                return "WA"
+        return None
+    first=run()
+    accepted=semantic_result(checker,stdin,first.get("stdout",""),expected) if checker and first["status"]=="OK" else None
+    v=("WA" if accepted is False else None) if checker and first["status"]=="OK" else verdict(first)
+    result=dict(actual=first.get("stdout",""),expected=expected,execution=first,evidence=ev)
+    if first.get("stage")=="compile" or first["status"] in ("ERROR","CE"):
+        return dict(result,status="error",reason="runner or compile failure")
+    if v is None:
+        known_valid=valid in ("official_sample","trusted_validator")
+        known_answer=(checker_trusted and accepted is True and
+                      (expected is None or origin in ("official_sample","trusted_oracle"))) if checker else (
+                      comparison=="tokens" and expected is not None and
+                      origin in ("official_sample","trusted_oracle"))
+        return dict(result,status="passed" if first["status"]=="OK" and known_valid and known_answer else "candidate",
+                    reason="no confirmed difference")
+    repeat=run()
+    result["repeat_execution"]=repeat
+    consistent=verdict(repeat)==v
+    ev["reproduced"]=consistent
+    known_valid=valid in ("official_sample","trusted_validator")
+    known_output=(checker_trusted if checker else comparison=="tokens" and origin in ("official_sample","trusted_oracle"))
+    if checker and checker_trusted and expected is not None and origin not in ("official_sample","trusted_oracle"):
+        known_output=False
+    cpu=(v!="TLE" or (first.get("timeout_kind")=="cpu" and repeat.get("timeout_kind")=="cpu"))
+    ev["cpu_timeout"]=cpu if v=="TLE" else None
+    verified=consistent and known_valid and cpu and (v!="WA" or known_output)
+    return dict(result,status="verified" if verified else "candidate",verdict=v,
+                reason=None if verified else "provisional or non-reproduced evidence")
