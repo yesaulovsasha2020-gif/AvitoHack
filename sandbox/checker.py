@@ -10,6 +10,13 @@ def _limits(problem):
 
 
 def _reference(problem, test_input, runner=run):
+    oracle = problem.get("oracle")
+    if callable(oracle):
+        # Trusted evaluator callback only; never execute agent-provided code here.
+        try:
+            return {"status": "OK", "stdout": oracle(test_input)}
+        except Exception as exc:
+            return {"status": "ERROR", "stderr": f"oracle: {type(exc).__name__}: {exc}"}
     if not problem.get("reference_code"):
         return None
     return runner(problem["reference_code"], problem.get("reference_language", problem.get("language")),
@@ -54,7 +61,7 @@ def _check(problem, test_input, reference, valid, runner=run):
     if not verdict:
         return dict(result, status="passed" if valid and reference and sound else "candidate",
                     reason="matching output" if reference else "no reference")
-    confirmed = bool(valid and reference and sound)
+    confirmed = bool(valid and sound and (reference or verdict in ("RE", "TLE")))
     if confirmed:
         repeat = runner(problem["code"], problem["language"], test_input, **_limits(problem))
         repeated, repeat_sound = _verdict(problem, test_input, repeat, reference)
