@@ -1,0 +1,95 @@
+"""Conservative persistent Qwen quota accounting; no live API requests here."""
+from contextlib import contextmanager
+import fcntl
+import json
+import os
+from pathlib import Path
+import time
+import uuid
+
+from evaluation.storage import atomic_bytes
+
+DEFAULT_PATH = Path.home()/".local/state/avitohack/night-quota.json"
+OUTPUT_LIMIT = 200_000
+INPUT_LIMIT = 1_997_645
+INPUT_HOUR = 100_000
+OUTPUT_HOUR = 500_000
+
+
+class QuotaExceeded(RuntimeError):
+    pass
+
+
+class Quota:
+    """Reserve before sending. Uncertain/failed requests retain reservations.
+
+    A lock and a separate atomic state file cover all run dirs/processes using
+    this path. This tracks Night only; other team traffic is not observable.
+    """
+    def __init__(self,path=DEFAULT_PATH,*,output_limit=OUTPUT_LIMIT,clock=time.time):
+        self.path=Path(path).expanduser()
+        self.path.parent.mkdir(parents=True,exist_ok=True,mode=0o700)
+        self.lock=self.path.with_suffix(".lock")
+        if type(output_limit) is not int or not 1<=output_limit<=OUTPUT_LIMIT:
+            raise ValueError("output budget must be 1..200000")
+        self.output_limit=output_limit
+        self.clock=clock
+
+    @contextmanager
+    def _locked(self):
+        fd=os.open(self.lock,os.O_CREAT|os.O_RDWR,0o600)
+        with os.fdopen(fd,"r+") as lock:
+            fcntl.flock(lock,fcntl.LOCK_EX)
+            state=json.loads(self.path.read_text()) if self.path.exists() else {"requests":[]}
+            yield state
+            atomic_bytes(self.path,json.dumps(state,separators=(",",":")).encode())
+
+    def _totals(self,state):
+        now=self.clock()
+        rows=state["requests"]
+        hourly=[r for r in rows if now-r["at"]<3600]
+        return {"input":sum(r["input"] for r in rows),
+                "output":sum(r["output"] for r in rows),
+                "input_hour":sum(r["input"] for r in hourly),
+                "output_hour":sum(r["output"] for r in hourly),
+                "requests":len(rows),"uncertain":sum(r["status"]!="settled" for r in rows)}
+
+    def summary(self):
+        with self._locked() as state:
+            sums=self._totals(state)
+        return dict(sums,output_limit=self.output_limit,
+                    output_left=max(0,self.output_limit-sums["output"]),
+                    input_left=max(0,INPUT_LIMIT-sums["input"]),
+                    input_hour_left=max(0,INPUT_HOUR-sums["input_hour"]))
+
+    def reserve(self,messages,max_tokens):
+        if type(max_tokens) is not int or max_tokens<1:
+            raise ValueError("invalid max_tokens")
+        # No local exact model tokenizer: reserve serialized UTF-8 bytes plus
+        # framing margin. Actual usage replaces this estimate when available.
+        estimate=len(json.dumps(messages,ensure_ascii=False).encode("utf-8"))+512
+        with self._locked() as state:
+            totals=self._totals(state)
+            if estimate>min(INPUT_LIMIT-totals["input"],INPUT_HOUR-totals["input_hour"]):
+                raise QuotaExceeded("input quota reservation would exceed limit")
+            cap=min(max_tokens,self.output_limit-totals["output"],OUTPUT_HOUR-totals["output_hour"])
+            if cap<1:
+                raise QuotaExceeded("output quota exhausted")
+            key=uuid.uuid4().hex
+            state["requests"].append(dict(id=key,at=self.clock(),input=estimate,
+                                          output=cap,status="reserved"))
+        return key,cap
+
+    def settle(self,key,usage=None):
+        with self._locked() as state:
+            row=next(r for r in state["requests"] if r["id"]==key)
+            if row["status"]!="reserved":
+                raise ValueError("request already finalized")
+            if isinstance(usage,dict):
+                inp,out=usage.get("prompt_tokens"),usage.get("completion_tokens")
+            else:
+                inp,out=getattr(usage,"prompt_tokens",None),getattr(usage,"completion_tokens",None)
+            if type(inp) is int and type(out) is int and inp>=0 and out>=0:
+                row.update(input=inp,output=out,status="settled")
+            else:
+                row["status"]="uncertain"

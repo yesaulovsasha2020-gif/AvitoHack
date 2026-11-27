@@ -1,0 +1,318 @@
+"""Shared, persistent tool session for manual and Qwen agents.
+
+Only trusted evaluation code runs on the host. Candidate code and generated
+Python run through the existing Docker sandbox, never through exec/eval here.
+"""
+import json
+import re
+import time
+from pathlib import Path
+
+import sandbox
+from coverage_engine import CoverageTracker, collect
+import retrieval
+from evaluation.dataset import load_task, digest
+from evaluation.benchmark import check_group
+from evaluation.storage import RunStore, atomic_bytes, short, SCORING
+
+MAX_BATCH = 64
+MAX_INPUT = 4_000_000
+MAX_GENERATOR = 24_000
+MAX_FEEDBACK = 9000
+
+TOOLS = {
+    "try_test": 'Check one input, {"stdin":"..."} or {"input_id":"sha256"}.',
+    "try_tests": 'Check a batch, {"inputs":[{"stdin":"..."},{"input_id":"..."}], "stop_on_hit":true}. Max 64.',
+    "generate_and_test": 'Run isolated Python generator; print ONE JSON array of stdin strings using json.dumps. {"code":"...", "stop_on_hit":true}. Max 64 tests. No files/network.',
+    "run_solution": 'Run target without comparison, {"stdin":"..."} or {"input_id":"..."}.',
+    "get_coverage": 'Collect target coverage on up to 8 valid inputs, {"inputs":[{"input_id":"..."}]}. Advisory, not judge.',
+    "search_examples": 'Retrieve historical similar tasks, {}. Only suggestions; adapt inputs.',
+    "search_bugs": 'Retrieve similar bug patterns, {"hypothesis":"..."}. Advisory.',
+    "history": 'Recent tool actions and test feedback, {"limit":6}.',
+    "budget": 'Remaining calls, tests and active time, {}.',
+}
+
+class ToolInputError(ValueError):
+    pass
+
+
+def dump(value):
+    return json.dumps(value,ensure_ascii=False,separators=(",",":"))
+
+
+def trace_append(path, value):
+    with path.open("a",encoding="utf-8") as file:
+        file.write(dump(value)+"\n")
+        file.flush()
+        import os
+        os.fsync(file.fileno())
+
+
+def bounded(value,limit=MAX_FEEDBACK):
+    if len(dump(value)) <= limit:
+        return value
+    return {"status":value.get("status","ok"),"truncated":True,
+            "preview":dump(value)[:limit-400]}
+
+
+class Session:
+    def __init__(self,run_dir,solution_id,*,mode="manual",max_tests=96,max_calls=32,
+                 max_time=240,share=True):
+        if not re.fullmatch(r"(?:[1-9]|10)-[1-5]",solution_id):
+            raise ValueError("invalid solution ID")
+        if mode not in ("manual","qwen"):
+            raise ValueError("invalid mode")
+        if not (1<=max_tests<=10000 and 1<=max_calls<=1000 and 1<=max_time<=3600):
+            raise ValueError("bad session limits")
+        self.task = load_task(solution_id.split("-")[0])
+        self.problem = self.task.agent_problem(solution_id)
+        self.solution = next(s for s in self.task.solutions if s["id"]==solution_id)
+        self.id = solution_id
+        self.mode = mode
+        self.store = RunStore(run_dir)
+        folder = self.store.root/"sessions"/mode/solution_id
+        folder.mkdir(parents=True,exist_ok=True)
+        self.state_path = folder/"state.json"
+        self.trace_path = folder/"trace.jsonl"
+        config = dict(fingerprint=self.task.fingerprint(self.solution),mode=mode,
+                      share=share,max_tests=max_tests,max_calls=max_calls,max_time=max_time)
+        if self.state_path.exists():
+            self.state = json.loads(self.state_path.read_text(encoding="utf-8"))
+            if self.state["config"] != config:
+                raise ValueError("session config/source changed; choose new run directory")
+        else:
+            self.state = dict(config=config,calls=0,tests=0,active_s=0.0,rounds=0,
+                              coverage=[],finished=False)
+            self.save()
+
+    def save(self):
+        atomic_bytes(self.state_path,(dump(self.state)+"\n").encode("utf-8"))
+
+    @property
+    def solved(self):
+        return bool(self.store.verified(self.task,self.solution))
+
+    def budget(self):
+        cfg=self.state["config"]
+        return {"calls_left":max(0,cfg["max_calls"]-self.state["calls"]),
+                "tests_left":max(0,cfg["max_tests"]-self.state["tests"]),
+                "active_seconds_left":round(max(0,cfg["max_time"]-self.state["active_s"]),3),
+                "rounds":self.state["rounds"],"target_solved":self.solved}
+
+    def available(self):
+        b=self.budget()
+        return b["calls_left"]>0 and b["tests_left"]>0 and b["active_seconds_left"]>0
+
+    def trace(self,limit=6):
+        if not self.trace_path.exists():
+            return []
+        from collections import deque
+        with self.trace_path.open(encoding="utf-8") as file:
+            return [json.loads(line) for line in deque(file,maxlen=limit) if line.strip()]
+
+    def _input(self,item):
+        if not isinstance(item,dict) or set(item) not in ({"stdin"},{"input_id"}):
+            raise ToolInputError("provide exactly one stdin or input_id")
+        if "input_id" in item:
+            if not isinstance(item["input_id"],str):
+                raise ToolInputError("invalid input ID")
+            try:
+                return self.store.read_input(self.task.id,item["input_id"])
+            except (OSError,ValueError):
+                raise ToolInputError("unknown or corrupted input ID") from None
+        value=item["stdin"]
+        if not isinstance(value,str):
+            raise ToolInputError("stdin must be a string")
+        try:
+            if len(value.encode("utf-8"))>MAX_INPUT:
+                raise ToolInputError("input too large")
+        except UnicodeError:
+            raise ToolInputError("invalid UTF-8 input") from None
+        return value
+
+    def _consume_test(self):
+        if self.budget()["tests_left"]<=0:
+            raise ToolInputError("test budget exhausted")
+        self.state["tests"]+=1
+        self.save()
+
+    def _check(self,stdin,strategy):
+        self._consume_test()
+        rows=check_group(self.task,stdin,self.store,
+                         solution_id=None if self.state["config"]["share"] else self.id,
+                         strategy=self.mode+":"+strategy)
+        target=rows[self.id]
+        verdicts={sid:r.get("verdict") for sid,r in rows.items()
+                  if r["status"]=="verified"}
+        return {"status":target["status"],"verdict":target.get("verdict"),
+                "input_id":target.get("input_hash") or digest(stdin),
+                "input_preview":short(stdin,350),
+                "actual":short(target.get("actual"),700),
+                "expected":short(target.get("expected"),700),
+                "cpu_s":target.get("execution",{}).get("cpu_s"),
+                "stderr":short(target.get("execution",{}).get("stderr"),400),
+                "reason":target.get("reason"),
+                "verified_solutions":verdicts}
+
+    def _batch(self,inputs,stop,strategy,start):
+        if not isinstance(inputs,list) or not 1<=len(inputs)<=MAX_BATCH:
+            raise ToolInputError("expected 1..64 inputs")
+        if type(stop) is not bool:
+            raise ToolInputError("stop_on_hit must be boolean")
+        # Validate shapes before running a partial batch.
+        texts=[self._input(i) for i in inputs]
+        results=[]
+        seen=set()
+        cfg=self.state["config"]
+        for stdin in texts:
+            if self.budget()["tests_left"]<=0 or (
+                self.state["active_s"]+time.monotonic()-start>=cfg["max_time"]):
+                break
+            key=digest(stdin)
+            if key in seen:
+                continue
+            seen.add(key)
+            result=self._check(stdin,strategy)
+            results.append(result)
+            if stop and result["status"]=="verified" and result["verdict"] in SCORING:
+                break
+        from collections import Counter
+        hits=[r for r in results if r["verified_solutions"]]
+        # Always show a target failure before sibling-only hits, even if it
+        # occurred at the end of a long batch.
+        hits.sort(key=lambda r: (r["status"]!="verified" or r["verdict"] not in SCORING,
+                                 -len(r["verified_solutions"])))
+        visible=hits[:3]+[r for r in results if not r["verified_solutions"]][:2]
+        return {"status":"verified" if any(r["status"]=="verified" and
+                    r["verdict"] in SCORING for r in results) else "checked",
+                "checked":len(results),"requested":len(inputs),
+                "counts":dict(Counter(r["status"] for r in results)),
+                "hit_count":len(hits),
+                "all_verified_solutions":sorted({sid for r in hits for sid in r["verified_solutions"]}),
+                "hits":[{"input_id":r["input_id"],"solutions":r["verified_solutions"]} for r in hits[:12]],
+                "samples":visible}
+
+    def _run_solution(self,stdin):
+        self._consume_test()
+        key=self.store.save_input(self.task.id,stdin)
+        if not self.task.judge["validator"](stdin):
+            return {"status":"invalid","input_id":key}
+        r=sandbox.run(self.problem["code"],self.problem["language"],stdin,
+                      timeout_s=self.problem["time_limit_s"],memory_mb=self.problem["memory_limit_mb"])
+        return {"input_id":key,"status":r["status"],"stdout":short(r.get("stdout"),800),
+                "stderr":short(r.get("stderr"),600),"cpu_s":r.get("cpu_s"),
+                "exit_code":r.get("exit_code"),"timeout_kind":r.get("timeout_kind")}
+
+    def _coverage(self,args):
+        items=args.get("inputs")
+        if not isinstance(items,list) or not 1<=len(items)<=8:
+            raise ToolInputError("coverage requires 1..8 inputs")
+        texts=[self._input(i) for i in items]
+        if any(not self.task.judge["validator"](s) for s in texts):
+            return {"status":"invalid","reason":"coverage requires valid inputs"}
+        if any(len(s.encode("utf-8"))>1024*1024 for s in texts):
+            return {"status":"unavailable","reason":"coverage input exceeds 1 MiB"}
+        if len(texts)>self.budget()["tests_left"]:
+            raise ToolInputError("test budget exhausted")
+        for _ in texts:
+            self._consume_test()
+        report=collect(self.problem["code"],self.problem["language"],texts)
+        if report["status"]!="ok":
+            return {"status":"unavailable","reason":report.get("reason")}
+        tracker=CoverageTracker(self.problem["code"],self.problem["language"])
+        for r in self.state["coverage"]:
+            tracker.update(r)
+        novel=[]
+        for stdin,r in zip(texts,report["runs"]):
+            key=self.store.save_input(self.task.id,stdin)
+            new=tracker.update(r)
+            novel.append(dict(input_id=key,**new))
+            if r.get("status")=="observed":
+                self.state["coverage"].append(r)
+        self.save()
+        return {"status":"ok","novelty":novel,"feedback":tracker.feedback(max_items=12)}
+
+    def _dispatch(self,name,args,start):
+        if name=="try_test":
+            return self._check(self._input(args),name)
+        if name=="try_tests":
+            if set(args)-{"inputs","stop_on_hit"}:
+                raise ToolInputError("unknown arguments")
+            return self._batch(args.get("inputs"),args.get("stop_on_hit",True),name,start)
+        if name=="generate_and_test":
+            if set(args)-{"code","stop_on_hit"}:
+                raise ToolInputError("unknown arguments")
+            code=args.get("code")
+            if not isinstance(code,str) or not 1<=len(code)<=MAX_GENERATOR:
+                raise ToolInputError("invalid generator source length")
+            r=sandbox.run_script(code,timeout_s=8,memory_mb=256)
+            if r["status"]!="OK":
+                return {"status":"generator_error","execution":r["status"],
+                        "stderr":short(r.get("stderr"),700)}
+            try:
+                generated=json.loads(r["stdout"])
+            except (ValueError,TypeError):
+                return {"status":"generator_error","reason":"stdout must be JSON array of strings",
+                        "preview":short(r.get("stdout"),300)}
+            if not isinstance(generated,list) or not 1<=len(generated)<=MAX_BATCH or any(
+                not isinstance(x,str) for x in generated):
+                raise ToolInputError("generator must output 1..64 strings")
+            return self._batch([{"stdin":s} for s in generated],args.get("stop_on_hit",True),name,start)
+        if name=="run_solution":
+            return self._run_solution(self._input(args))
+        if name=="get_coverage":
+            return self._coverage(args)
+        if name in ("search_examples","search_bugs"):
+            try:
+                if name=="search_examples":
+                    if args:
+                        raise ToolInputError("no arguments expected")
+                    context=retrieval.search_examples(self.problem,max_result_chars=2500)
+                else:
+                    hypothesis=args.get("hypothesis","")
+                    if not isinstance(hypothesis,str) or len(hypothesis)>1000:
+                        raise ToolInputError("invalid hypothesis")
+                    context=retrieval.search_bugs(self.problem,hypothesis,max_result_chars=2500)
+                return {"status":"ok" if context else "unavailable","context":context}
+            except ToolInputError:
+                raise
+            except Exception as exc:
+                return {"status":"unavailable","reason":type(exc).__name__}
+        if name=="history":
+            limit=args.get("limit",6)
+            if type(limit) is not int or not 1<=limit<=10:
+                raise ToolInputError("limit must be 1..10")
+            return {"status":"ok","history":[{"tool":r["tool"],"result":r["result"]}
+                                              for r in self.trace(limit)]}
+        if name=="budget":
+            return {"status":"ok",**self.budget()}
+        raise ToolInputError("unknown tool")
+
+    def call(self,name,args):
+        if not self.available():
+            return {"status":"budget_exceeded",**self.budget()}
+        start=time.monotonic()
+        self.state["calls"]+=1
+        self.save()
+        try:
+            if not isinstance(name,str) or not isinstance(args,dict):
+                raise ToolInputError("expected tool name and JSON object")
+            result=self._dispatch(name,args,start)
+        except (ToolInputError,UnicodeError) as exc:
+            result={"status":"invalid_tool_call","reason":str(exc)}
+        except Exception as exc:
+            result={"status":"tool_error","reason":type(exc).__name__}
+        finally:
+            self.state["active_s"]+=time.monotonic()-start
+            self.save()
+        result=bounded(result)
+        result["budget"]=self.budget()
+        # Tool args are limited by the caller; only store previews for large
+        # literals, exact inputs are already persisted in the corpus.
+        trace_append(self.trace_path,{"tool":name,"args":bounded(args,18000) if isinstance(args,dict) else None,
+                                      "result":result})
+        return result
+
+    def context(self):
+        return {"problem":self.problem,"tools":TOOLS,"budget":self.budget(),
+                "recent":[{"tool":r["tool"],"result":r["result"]} for r in self.trace(3)]}
