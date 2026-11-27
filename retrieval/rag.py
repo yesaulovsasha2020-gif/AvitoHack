@@ -1,0 +1,210 @@
+import argparse, collections, json, os, re, sqlite3, zipfile
+from pathlib import Path
+import numpy as np
+from html.parser import HTMLParser
+
+ROOT = Path(os.environ.get("AVITOHACK_RETRIEVAL_HOME", str(Path(__file__).resolve().parent / ".cache"))).expanduser().resolve()
+DB = ROOT / "index" / "codehacks.sqlite"
+VEC = ROOT / "index" / "vectors.npz"
+
+class Plain(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.parts = []
+    def handle_data(self, data):
+        self.parts.append(data)
+def clean(s):
+    p = Plain()
+    p.feed(s or "")
+    return " ".join(" ".join(p.parts).replace("$$$", "").split())
+
+def build():
+    DB.parent.mkdir(parents=True, exist_ok=True)
+    if DB.exists():
+        raise SystemExit("Index database already exists. Delete it manually if rebuilding is intended.")
+    tmp = DB.with_suffix(".tmp")
+    if tmp.exists():
+        tmp.unlink()
+    db = sqlite3.connect(tmp)
+    db.executescript("""
+    CREATE TABLE tasks(id TEXT PRIMARY KEY,title TEXT,statement TEXT,input_spec TEXT,output_spec TEXT,tags TEXT,url TEXT);
+    CREATE TABLE hacks(id INTEGER PRIMARY KEY,task_id TEXT,verdict TEXT,input TEXT,expected TEXT,actual TEXT,checker TEXT);
+    CREATE INDEX by_task ON hacks(task_id);
+    """)
+    z = zipfile.ZipFile(ROOT / "data" / "Codehacks.zip")
+    prefix = "Codehacks-updated/"
+    desc = json.load(z.open(prefix+"problemDescriptions.json"))
+    for d in desc:
+        pid = str(d.get("contestId")) + str(d.get("index"))
+        db.execute("INSERT OR IGNORE INTO tasks VALUES (?,?,?,?,?,?,?)", (pid,clean(d.get("title")),clean(d.get("statement")),clean(d.get("inputSpecification")),clean(d.get("outputSpecification")),"",d.get("url")))
+    hacks = json.load(z.open(prefix+"codehacks.json"))
+    pattern = re.compile(r"^Solution verdict:\s*(.*?)\n\s*Checker:\n(.*?)\n\s*Input:\n(.*?)\n\s*Output:\n(.*?)(?:\n\s*Answer:\n(.*?))?\n\s*Time:", re.S)
+    count = collections.Counter()
+    tags = {}
+    for h in hacks:
+        if h.get("verdict") != "HACK_SUCCESSFUL":
+            continue
+        p = h["problem"]
+        pid = str(p["contestId"])+p["index"]
+        tags[pid] = (p.get("name","")," ".join(p.get("tags",[])))
+        protocol = h["judgeProtocol"]["protocol"].replace("\r\n","\n")
+        m = pattern.search(protocol)
+        if not m:
+            count["unparsed"] += 1
+            continue
+        verdict, checker, inp, actual, expected = (x.strip("\n") if x is not None else None for x in m.groups())
+        if not inp.strip():
+            count["empty"] += 1
+            continue
+        if "[truncated]" in inp.lower() or "...[truncated]" in inp.lower():
+            count["truncated"] += 1
+            continue
+        db.execute("INSERT OR IGNORE INTO hacks VALUES (?,?,?,?,?,?,?)",(h["id"],pid,verdict.strip(),inp,expected,actual,checker))
+        count["parsed"] += 1
+    for pid,(name,t) in tags.items():
+        db.execute("UPDATE tasks SET tags=? WHERE id=?",(t,pid))
+    db.commit()
+    print("Archive records",len(hacks),"parse counts",dict(count))
+    print("Matched tasks and hacks",db.execute("SELECT COUNT(DISTINCT tasks.id),COUNT(*) FROM tasks JOIN hacks ON tasks.id=hacks.task_id").fetchone())
+    db.close()
+    tmp.replace(DB)
+
+class Embedder:
+    def __init__(self):
+        import onnxruntime as ort
+        from tokenizers import Tokenizer
+        self.tok = Tokenizer.from_file(str(ROOT/"model"/"tokenizer.json"))
+        self.tok.enable_truncation(max_length=192)
+        self.tok.enable_padding(pad_id=1,pad_token="<pad>")
+        options = ort.SessionOptions()
+        options.intra_op_num_threads = 4
+        options.inter_op_num_threads = 1
+        self.session = ort.InferenceSession(str(ROOT/"model"/"model.onnx"),sess_options=options,providers=["CPUExecutionProvider"])
+    def encode(self,texts,prefix):
+        batch = self.tok.encode_batch([prefix+t for t in texts])
+        ids = np.asarray([t.ids for t in batch],dtype=np.int64)
+        mask = np.asarray([t.attention_mask for t in batch],dtype=np.int64)
+        feeds = {"input_ids":ids,"attention_mask":mask,"token_type_ids":np.zeros_like(ids)}
+        out = self.session.run(None,{i.name:feeds[i.name] for i in self.session.get_inputs()})[0]
+        if out.ndim==3:
+            out = (out * mask[:,:,None]).sum(1) / mask.sum(1)[:,None]
+        out = out.astype(np.float32)
+        return out / np.maximum(np.linalg.norm(out,axis=1,keepdims=True),1e-12)
+
+def build_vectors(limit=None):
+    db = sqlite3.connect(DB)
+    rows = db.execute("SELECT t.id,t.title,t.tags,t.statement,t.input_spec FROM tasks t WHERE EXISTS(SELECT 1 FROM hacks h WHERE h.task_id=t.id) ORDER BY t.id").fetchall()
+    if limit:
+        rows = rows[:limit]
+    model = Embedder()
+    ids = []
+    vs = []
+    if VEC.exists():
+        prior = np.load(VEC,allow_pickle=False)
+        ids = prior["ids"].tolist()
+        vs = [prior["vectors"]]
+        if len(ids) > len(rows) or ids != [r[0] for r in rows[:len(ids)]]:
+            raise RuntimeError("Existing index does not match requested data")
+    for start in range(len(ids),len(rows),32):
+        chunk=rows[start:start+32]
+        texts=[f"{title}. Topics: {tags}. {statement} Input: {inp}" for _,title,tags,statement,inp in chunk]
+        vs.append(model.encode(texts,"passage: "))
+        ids.extend(r[0] for r in chunk)
+        if len(ids)%256==0 or len(ids)==len(rows):
+            tmp = VEC.with_suffix(".tmp.npz")
+            np.savez(tmp,ids=np.asarray(ids),vectors=np.concatenate(vs))
+            tmp.replace(VEC)
+            print("Embedded",len(ids),"/",len(rows),flush=True)
+
+# Generic bilingual algorithm vocabulary; used to improve retrieval, not as ground truth.
+CONCEPTS = [
+ (r"\b(?:gcd|greatest common divisor)\b|наибольш\w* общ\w* делител|\bнод\b|евклид", "greatest common divisor gcd Euclidean algorithm", ["number theory", "math"], ["greatest common divisor", "gcd", "euclidean"]),
+ (r"рюкзак|knapsack|\b(?:weight|mass)\b.*\b(?:value|cost)\b", "0/1 knapsack maximize total value with weight capacity dynamic programming", ["dp"], ["knapsack", "weight", "capacity", "backpack", "total value"]),
+ (r"кратчайш\w* пут|shortest path|shortest paths", "shortest paths in graph vertices edges BFS distance", ["graphs", "shortest paths", "dfs and similar"], ["shortest path", "shortest paths", "distance", "edges"]),
+ (r"фибоначчи|fibonacci", "Fibonacci numbers recurrence", ["math", "number theory"], ["fibonacci"]),
+ (r"многоугольник|polygon", "point in polygon computational geometry", ["geometry"], ["polygon", "point"]),
+ (r"палиндром|palindrome", "palindrome strings", ["strings"], ["palindrome"]),
+ (r"дерев\w*|\btree\b", "tree graph vertices edges", ["trees", "dfs and similar"], ["tree", "vertices"]),
+ (r"подстрок|substring", "substring string matching", ["strings"], ["substring"]),
+ (r"динамическ\w* программирован|dynamic programming", "dynamic programming states recurrence", ["dp"], []),
+]
+
+def query_features(text):
+    text=re.split(r"(?im)^#{1,4}\s*(?:пример|examples?)",text,maxsplit=1)[0]
+    text=re.sub(r"(?im)^лимиты первого этапа:.*$", "",text).strip()
+    concepts=[c for c in CONCEPTS if re.search(c[0],text,re.I|re.S)]
+    hints="; ".join(c[1] for c in concepts)
+    tags={t for c in concepts for t in c[2]}
+    terms={t for c in concepts for t in c[3]}
+    return text,hints,tags,terms
+
+class CountertestSearch:
+    def __init__(self):
+        self.model = Embedder()
+        data = np.load(VEC,allow_pickle=False)
+        self.ids = data["ids"]
+        self.vectors = data["vectors"]
+        self.db = sqlite3.connect(DB.as_uri() + "?mode=ro", uri=True)
+        self.db.row_factory = sqlite3.Row
+    def search(self,statement,top_k=5,tests_per_task=3,max_chars=700):
+        if not 1<=top_k<=30 or not 1<=tests_per_task<=10:
+            raise ValueError("Invalid search limits")
+        text,hints,tags,terms=query_features(statement)
+        q = self.model.encode([text],"query: ")[0]
+        semantic=self.vectors@q
+        scores=semantic.copy()
+        if hints:
+            h=self.model.encode([hints],"query: ")[0]
+            scores=0.45*semantic+0.55*(self.vectors@h)
+            metadata={r[0]:(r[1],r[2],r[3]) for r in self.db.execute("SELECT id,title,tags,statement FROM tasks")}
+            for i,pid in enumerate(self.ids):
+                title,tasktags,body=metadata[str(pid)]
+                title=title.lower(); body=body.lower(); tasktags=tasktags.lower()
+                tag_bonus=sum(t in tasktags for t in tags)/max(1,len(tags))
+                term_bonus=sum(t in title or t in body for t in terms)/max(1,len(terms))
+                scores[i]+=0.09*tag_bonus+0.15*term_bonus
+
+        result=[]
+        for i in np.argsort(-scores)[:top_k]:
+            pid=str(self.ids[i])
+            task=dict(self.db.execute("SELECT id,title,tags,url,statement,input_spec FROM tasks WHERE id=?",(pid,)).fetchone())
+            task["similarity"]=round(float(semantic[i]),4)
+            task["ranking_score"]=round(float(scores[i]),4)
+            task["countertests"]=[]
+            seen=set()
+            # Small, diverse real tests; never silently truncate an input.
+            rows=self.db.execute("SELECT id,verdict,input,expected,actual,checker FROM hacks WHERE task_id=? AND length(input)<=? ORDER BY length(input),id LIMIT 500",(pid,max_chars)).fetchall()
+            groups=collections.defaultdict(list)
+            for row in rows:
+                if row["input"] not in seen:
+                    seen.add(row["input"])
+                    groups[row["verdict"]].append(row)
+            while groups and len(task["countertests"])<tests_per_task:
+                for v in list(groups):
+                    row=groups[v].pop(0)
+                    d=dict(row)
+                    d["checker"]=d["checker"][:240]
+                    for key in ("expected","actual"):
+                        if d[key] is not None and len(d[key])>max_chars:
+                            d[key]=None
+                    task["countertests"].append(d)
+                    if not groups[v]: del groups[v]
+                    if len(task["countertests"])>=tests_per_task: break
+            result.append(task)
+        return result
+
+def main():
+    p=argparse.ArgumentParser()
+    sub=p.add_subparsers(dest="cmd",required=True)
+    sub.add_parser("build")
+    b=sub.add_parser("embed"); b.add_argument("--limit",type=int)
+    q=sub.add_parser("search"); q.add_argument("query",nargs="?"); q.add_argument("--file",type=Path); q.add_argument("--top-k",type=int,default=5); q.add_argument("--tests",type=int,default=3)
+    a=p.parse_args()
+    if a.cmd=="build": build()
+    elif a.cmd=="embed": build_vectors(a.limit)
+    else:
+        text=a.file.read_text() if a.file else a.query
+        if not text: p.error("provide a query or --file")
+        print(json.dumps(CountertestSearch().search(text,a.top_k,a.tests),ensure_ascii=False,indent=2))
+if __name__=="__main__":
+    main()
