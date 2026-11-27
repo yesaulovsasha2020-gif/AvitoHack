@@ -64,6 +64,7 @@ def _check(problem, test_input, reference, valid, runner=run):
     confirmed = bool(valid and sound and (reference or verdict in ("RE", "TLE")))
     if confirmed:
         repeat = runner(problem["code"], problem["language"], test_input, **_limits(problem))
+        result["repeat_execution"] = repeat
         repeated, repeat_sound = _verdict(problem, test_input, repeat, reference)
         confirmed = repeated == verdict and repeat_sound
     return dict(result, status="verified" if confirmed else "candidate", verdict=verdict)

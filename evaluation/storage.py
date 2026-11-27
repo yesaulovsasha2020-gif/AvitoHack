@@ -1,0 +1,112 @@
+"""Append-only local corpus. Exact inputs are content-addressed, never replaced."""
+import json
+import os
+import re
+import tempfile
+from pathlib import Path
+from datetime import datetime, timezone
+
+from .dataset import digest
+
+SCORING = {"WA","RE","TLE"}
+
+
+def atomic_bytes(path,data):
+    path = Path(path)
+    path.parent.mkdir(parents=True,exist_ok=True)
+    fd,tmp = tempfile.mkstemp(prefix=".tmp-",dir=path.parent)
+    try:
+        with os.fdopen(fd,"wb") as file:
+            file.write(data)
+            file.flush()
+            os.fsync(file.fileno())
+        os.replace(tmp,path)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+
+
+def short(value,limit=1000):
+    if not isinstance(value,str):
+        return value
+    return value if len(value)<=limit else value[:limit] + " [truncated]"
+
+
+def compact(result):
+    info = {k:result[k] for k in ("status","verdict","reason") if k in result}
+    for key in ("actual","expected"):
+        if key in result:
+            info[key] = short(result[key])
+            if isinstance(result[key],str):
+                info[key+"_sha256"] = digest(result[key])
+    for key in ("execution","repeat_execution","reference"):
+        if isinstance(result.get(key),dict):
+            run = result[key]
+            info[key] = {k:run[k] for k in ("status","exit_code","cpu_s","elapsed_s","memory_mb",
+                        "timeout_kind","stage") if k in run}
+            if run.get("stderr"):
+                info[key]["stderr"] = short(run["stderr"])
+    return info
+
+
+class RunStore:
+    """One writer per directory. Historical records remain after rechecks."""
+    def __init__(self,root):
+        self.root = Path(root)
+        self.root.mkdir(parents=True,exist_ok=True)
+        self.journal = self.root/"checks.jsonl"
+        self.records = []
+        self.cache = {}
+        if self.journal.exists():
+            with self.journal.open(encoding="utf-8") as file:
+                for line in file:
+                    if line.strip():
+                        self._index(json.loads(line))
+
+    def _index(self,record):
+        self.records.append(record)
+        self.cache[(record["solution_id"],record["fingerprint"],record["input_hash"])] = record
+
+    def input_path(self,problem_id,input_hash):
+        pid = str(problem_id)
+        if not re.fullmatch(r"[1-9]|10",pid) or not re.fullmatch(r"[a-f0-9]{64}",input_hash):
+            raise ValueError("invalid input ID")
+        return self.root/"corpus"/pid/(input_hash+".in")
+
+    def save_input(self,problem_id,stdin):
+        raw = stdin.encode("utf-8")
+        key = digest(raw)
+        path = self.input_path(problem_id,key)
+        if not path.exists():
+            atomic_bytes(path,raw)
+        return key
+
+    def read_input(self,problem_id,input_hash):
+        raw = self.input_path(problem_id,input_hash).read_bytes()
+        if digest(raw)!=input_hash:
+            raise ValueError("input file corrupted")
+        return raw.decode("utf-8")
+
+    def append(self,task,solution,stdin,result,*,strategy):
+        key = self.save_input(task.id,stdin)
+        record = dict(problem_id=task.id,solution_id=solution["id"],
+                      fingerprint=task.fingerprint(solution),input_hash=key,
+                      input_bytes=len(stdin.encode("utf-8")),strategy=strategy,
+                      timestamp=datetime.now(timezone.utc).isoformat(),**compact(result))
+        with self.journal.open("a",encoding="utf-8") as file:
+            file.write(json.dumps(record,ensure_ascii=False)+"\n")
+            file.flush()
+            os.fsync(file.fileno())
+        self._index(record)
+        return record
+
+    def lookup(self,task,solution,stdin):
+        return self.cache.get((solution["id"],task.fingerprint(solution),digest(stdin)))
+
+    def verified(self,task,solution):
+        fingerprint = task.fingerprint(solution)
+        # Last result for an input governs eligibility; earlier results are retained.
+        rows = [r for (sid,fp,_),r in self.cache.items()
+                if sid==solution["id"] and fp==fingerprint and
+                r["status"]=="verified" and r.get("verdict") in SCORING]
+        return sorted(rows,key=lambda r:(r["verdict"]=="TLE",r["input_bytes"],r["input_hash"]))
