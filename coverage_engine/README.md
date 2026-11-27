@@ -3,9 +3,8 @@
 Зачем: после запуска тестов показывает, какие строки и переходы ещё не исследованы. LLM использует подсказки для новых валидных входов; покрытие не доказывает правильность и не заменяет проверку ответа.
 
 ## Подключение
-Нужна ветка feature/sandbox (или её merge) и её Docker-образ:
+Нужны код из feature/sandbox (объединить ветки локально или через PR) и работающий Docker. Актуальная песочница сама собирает образ при первом запуске:
 ```bash
-docker build -t avitohack-sandbox:local sandbox
 python -m unittest discover -s coverage_engine -p 'test_*.py' -v
 AVITOHACK_TEST_COVERAGE_SANDBOX=1 python -m unittest discover -s coverage_engine -p 'test_*.py' -v
 ```
@@ -30,4 +29,4 @@ feedback = tracker.feedback(max_items=12)  # компактный JSON для LL
 
 Идея: CoverUp (https://github.com/plasma-umass/coverup), GCC gcov (https://gcc.gnu.org/onlinedocs/gcc/Invoking-Gcov.html).
 
-Локально проверены Python и парсер gcov; полный Docker-прогон требует установленного Docker и объединения с feature/sandbox.
+Локально проверены Python и парсер gcov; полный Docker-прогон требует установленного Docker и объединения с feature/sandbox. Без Docker тесты проверяют только доверенные примеры и формат отчёта.
