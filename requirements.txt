@@ -1,4 +1,4 @@
 # Core + tests currently use only the standard library.
-# Install these when implementing agent.py and retrieval.py:
+# Install these when implementing agent/ and retrieval/:
 openai
 numpy
