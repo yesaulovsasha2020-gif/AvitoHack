@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import urllib.request
+import time
 from . import rag, codeflaws
 
 REVISION = "761b726dd34fb83930e26aab4e9ac3899aa1fa78"
@@ -30,9 +31,20 @@ def download(path, url, algorithm, expected):
         return
     tmp = path.with_suffix(path.suffix + ".part")
     print("Downloading", path, flush=True)
-    with urllib.request.urlopen(url, timeout=60) as response, tmp.open("wb") as out:
-        for chunk in iter(lambda: response.read(1024 * 1024), b""):
-            out.write(chunk)
+    # Figshare redirects can expire in intermediary caches.
+    if "api.figshare.com" in url:
+        url += "&nocache=" + str(int(time.time()))
+    if tmp.exists() and digest(tmp, algorithm) == expected:
+        tmp.replace(path)
+        return
+    offset = tmp.stat().st_size if tmp.exists() else 0
+    headers = {"Range": f"bytes={offset}-"} if offset else {}
+    request = urllib.request.Request(url, headers=headers)
+    with urllib.request.urlopen(request, timeout=60) as response:
+        append = offset and response.status == 206 and response.headers.get("Content-Range","").startswith(f"bytes {offset}-")
+        with tmp.open("ab" if append else "wb") as out:
+            for chunk in iter(lambda: response.read(1024 * 1024), b""):
+                out.write(chunk)
     if digest(tmp, algorithm) != expected:
         raise RuntimeError(f"Checksum mismatch: {tmp}")
     tmp.replace(path)
@@ -41,13 +53,16 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--download-only", action="store_true")
     parser.add_argument("--skip-codeflaws", action="store_true", help="Build only Codehacks")
+    parser.add_argument("--lexical-only", action="store_true", help="Skip embedding model and vector build")
     args = parser.parse_args()
-    for name, url, algorithm, expected in FILES + ([] if args.skip_codeflaws else [CODEFLAWS]):
+    files = FILES[:1] if args.lexical_only else FILES
+    for name, url, algorithm, expected in files + ([] if args.skip_codeflaws else [CODEFLAWS]):
         download(rag.ROOT / name, url, algorithm, expected)
     if not args.download_only:
         if not rag.DB.exists():
             rag.build()
-        rag.build_vectors()
+        if not args.lexical_only:
+            rag.build_vectors()
         if not args.skip_codeflaws:
             codeflaws.build()
         print("Retrieval ready:", rag.ROOT)

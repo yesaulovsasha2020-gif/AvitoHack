@@ -28,6 +28,7 @@ TOOLS = {
     "get_coverage": 'Collect target coverage on up to 8 valid inputs, {"inputs":[{"input_id":"..."}]}. Advisory, not judge.',
     "search_examples": 'Retrieve historical similar tasks, {}. Only suggestions; adapt inputs.',
     "search_bugs": 'Retrieve similar bug patterns, {"hypothesis":"..."}. Advisory.',
+    "neighbor_search": 'Search nearby valid numeric inputs based on previous passed tests; {"limit":24}. Trusted local validator only.',
     "history": 'Recent tool actions and test feedback, {"limit":6}.',
     "budget": 'Remaining calls, tests and active time, {}.',
 }
@@ -66,6 +67,8 @@ class Session:
             raise ValueError("bad session limits")
         self.task = task if task is not None else load_task(solution_id.split("-")[0])
         self.tools = dict(TOOLS)
+        if not callable(self.task.judge.get("validator")):
+            self.tools.pop("neighbor_search",None)
         self.problem = self.task.agent_problem(solution_id)
         self.solution = next(s for s in self.task.solutions if s["id"]==solution_id)
         self.id = solution_id
@@ -138,6 +141,12 @@ class Session:
         self.save()
 
     def _check(self,stdin,strategy):
+        previous=self.store.lookup(self.task,self.solution,stdin)
+        if previous is not None and previous["status"] in ("passed","invalid"):
+            return {"status":"duplicate","previous_status":previous["status"],
+                    "input_id":digest(stdin),"input_preview":short(stdin,350),
+                    "reason":"already checked; generate a different input",
+                    "verified_solutions":{}}
         self._consume_test()
         rows=check_group(self.task,stdin,self.store,
                          solution_id=None if self.state["config"]["share"] else self.id,
@@ -234,7 +243,39 @@ class Session:
         self.save()
         return {"status":"ok","novelty":novel,"feedback":tracker.feedback(max_items=12)}
 
+    def _neighbors(self,args,start):
+        from .neighbors import neighbors
+        validator=self.task.judge.get("validator")
+        if not callable(validator):
+            return {"status":"unavailable","reason":"trusted local validator required"}
+        limit=args.get("limit",24)
+        if type(limit) is not int or not 1<=limit<=64:
+            raise ToolInputError("limit must be 1..64")
+        fp=self.task.fingerprint(self.solution)
+        seeds=[]
+        for r in reversed(self.store.records):
+            if r["solution_id"]!=self.id or r["fingerprint"]!=fp or r["status"]!="passed" or r["input_bytes"]>4096:
+                continue
+            text=self.store.read_input(self.task.id,r["input_hash"])
+            if text not in seeds:
+                seeds.append(text)
+            if len(seeds)>=4:
+                break
+        result=[]
+        for seed in seeds:
+            remaining=min(limit-len(result),self.budget()["tests_left"]-len(result))
+            if remaining<=0:
+                break
+            def accept(text):
+                return text not in result and self.store.lookup(self.task,self.solution,text) is None and validator(text)
+            result.extend(neighbors(seed,accept,remaining))
+        if not result:
+            return {"status":"unavailable","reason":"no new valid neighboring inputs"}
+        return self._batch([{"stdin":s} for s in result],True,"neighbor_search",start)
+
     def _dispatch(self,name,args,start):
+        if name=="neighbor_search":
+            return self._neighbors(args,start)
         if name=="try_test":
             return self._check(self._input(args),name)
         if name=="try_tests":

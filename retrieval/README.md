@@ -45,3 +45,20 @@ python -m retrieval.codeflaws search --file data/problems/2/2-1.cpp --hypothesis
 ```
 
 Источники: [Codehacks](https://doi.org/10.6084/m9.figshare.24773754), [Codeflaws](https://codeflaws.github.io/), [E5-small](https://huggingface.co/Xenova/multilingual-e5-small). Не коммитить архивы, веса и индексы. Проверить условия использования датасетов перед распространением.
+
+## Lightweight setup (tested on Python 3.14)
+
+If the pinned ONNX/tokenizer packages cannot be installed, use the core
+requirements (numpy + openai) and build the real SQLite index without vectors:
+
+```bash
+python -m pip install -r requirements.txt
+python -m retrieval.setup --lexical-only --skip-codeflaws
+```
+
+Search automatically uses lexical ranking plus bilingual algorithm hints when
+the embedding files/dependencies are absent. Results identify their
+search_mode. The actual Codehacks archive is checksum-verified; the local
+database contains 4,177 matched problems and 288,243 matched countertests.
+Partial downloads can resume. Codeflaws and embeddings remain optional.
+Historical tests are suggestions only, never verified inputs for a new task.

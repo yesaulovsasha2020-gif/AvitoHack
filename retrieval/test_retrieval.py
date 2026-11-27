@@ -45,5 +45,29 @@ class RetrievalTest(unittest.TestCase):
             self.assertIsNone(result[0]["countertests"][0]["expected"])
             self.assertEqual(len(result[0]["source_statement_excerpt"]), 350)
 
+class LexicalFallbackTest(unittest.TestCase):
+    def test_real_sqlite_without_embedding_files(self):
+        from retrieval import rag
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            db_path=root/"codehacks.sqlite"
+            with sqlite3.connect(db_path) as db:
+                db.executescript("CREATE TABLE tasks(id TEXT,title TEXT,tags TEXT,url TEXT,statement TEXT,input_spec TEXT); CREATE TABLE hacks(id INTEGER,task_id TEXT,verdict TEXT,input TEXT,expected TEXT,actual TEXT,checker TEXT);")
+                db.executemany("INSERT INTO tasks VALUES (?,?,?,?,?,?)",[
+                    ("1A","Euclidean GCD","number theory","https://example.com/a","greatest common divisor","two integers"),
+                    ("2B","Strings","strings","https://example.com/b","substring matching","a string")])
+                db.executemany("INSERT INTO hacks VALUES (?,?,?,?,?,?,?)",[
+                    (1,"1A","WRONG_ANSWER","12\\n14","2","3","mismatch"),
+                    (2,"2B","WRONG_ANSWER","abc","yes","no","mismatch")])
+            with patch.object(rag,"ROOT",root),patch.object(rag,"DB",db_path),patch.object(rag,"VEC",root/"missing.npz"):
+                engine=rag.CountertestSearch()
+                try:
+                    result=engine.search("Найдите наибольший общий делитель",top_k=1)
+                    self.assertEqual(result[0]["id"],"1A")
+                    self.assertEqual(result[0]["search_mode"],"lexical")
+                    self.assertEqual(len(result[0]["countertests"]),1)
+                finally:
+                    engine.db.close()
+
 if __name__ == "__main__":
     unittest.main()

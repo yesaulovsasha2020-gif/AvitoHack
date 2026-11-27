@@ -1,4 +1,4 @@
-import argparse, collections, json, os, re, sqlite3, zipfile
+import argparse, collections, json, os, re, sqlite3, zipfile, math
 from pathlib import Path
 import numpy as np
 from html.parser import HTMLParser
@@ -140,22 +140,72 @@ def query_features(text):
 
 class CountertestSearch:
     def __init__(self):
-        self.model = Embedder()
-        data = np.load(VEC,allow_pickle=False)
-        self.ids = data["ids"]
-        self.vectors = data["vectors"]
         self.db = sqlite3.connect(DB.as_uri() + "?mode=ro", uri=True)
         self.db.row_factory = sqlite3.Row
+        self.model = None
+        self.mode = "lexical"
+        if VEC.is_file() and (ROOT/"model"/"model.onnx").is_file() and (ROOT/"model"/"tokenizer.json").is_file():
+            try:
+                self.model = Embedder()
+                with np.load(VEC,allow_pickle=False) as data:
+                    self.ids = data["ids"]
+                    self.vectors = data["vectors"]
+                self.mode = "embedding"
+            except (ImportError, OSError, RuntimeError, ValueError):
+                self.model = None
+        if self.model is None:
+            rows = self.db.execute("""SELECT id,title,tags,statement,input_spec FROM tasks t
+                WHERE EXISTS(SELECT 1 FROM hacks h WHERE h.task_id=t.id) ORDER BY id""").fetchall()
+            self.ids = np.asarray([r["id"] for r in rows])
+            self.docs = []
+            self.df = collections.Counter()
+            for row in rows:
+                # Boost titles/tags; bilingual concept hints bridge Russian to English.
+                terms = collections.Counter(self._words(" ".join([row["statement"],row["input_spec"]])))
+                terms.update(self._words((row["title"]+" "+row["tags"]+" ")*3))
+                self.docs.append(terms)
+                self.df.update(terms.keys())
+
+    @staticmethod
+    def _words(text):
+        stop={"the","and","for","with","that","this","you","are","from","have",
+              "given","number","input","output","print","each","can","will","one"}
+        return [w for w in re.findall(r"[a-zа-яё]{3,}",text.lower()) if w not in stop]
+
+    def _lexical_scores(self,text,hints):
+        query=collections.Counter(self._words(text))
+        query.update(self._words((hints+" ")*4))
+        n=len(self.docs)
+        scores=np.zeros(n,dtype=float)
+        if not n:
+            return scores
+        for i,doc in enumerate(self.docs):
+            for term,count in query.items():
+                tf=doc.get(term,0)
+                if tf:
+                    scores[i] += (1+math.log(count)) * math.log(1+(n+0.5)/(self.df[term]+0.5)) * tf/(tf+1.5)
+            scores[i]/=math.sqrt(max(1,len(doc)))
+        best=float(scores.max()) if len(scores) else 0
+        return scores/best if best>0 else scores
     def search(self,statement,top_k=5,tests_per_task=3,max_chars=700):
         if not 1<=top_k<=30 or not 1<=tests_per_task<=10:
             raise ValueError("Invalid search limits")
         text,hints,tags,terms=query_features(statement)
-        q = self.model.encode([text],"query: ")[0]
-        semantic=self.vectors@q
-        scores=semantic.copy()
+        if self.model is None:
+            semantic=self._lexical_scores(text,hints)
+            if hints:
+                semantic=0.25*semantic+0.75*self._lexical_scores("",hints)
+            if not len(semantic) or not np.any(semantic>0):
+                return []
+            scores=semantic.copy()
+        else:
+            q = self.model.encode([text],"query: ")[0]
+            semantic=self.vectors@q
+            scores=semantic.copy()
+            if hints:
+                h=self.model.encode([hints],"query: ")[0]
+                scores=0.45*semantic+0.55*(self.vectors@h)
         if hints:
-            h=self.model.encode([hints],"query: ")[0]
-            scores=0.45*semantic+0.55*(self.vectors@h)
             metadata={r[0]:(r[1],r[2],r[3]) for r in self.db.execute("SELECT id,title,tags,statement FROM tasks")}
             for i,pid in enumerate(self.ids):
                 title,tasktags,body=metadata[str(pid)]
@@ -169,6 +219,7 @@ class CountertestSearch:
             pid=str(self.ids[i])
             task=dict(self.db.execute("SELECT id,title,tags,url,statement,input_spec FROM tasks WHERE id=?",(pid,)).fetchone())
             task["similarity"]=round(float(semantic[i]),4)
+            task["search_mode"]=self.mode
             task["ranking_score"]=round(float(scores[i]),4)
             task["countertests"]=[]
             seen=set()

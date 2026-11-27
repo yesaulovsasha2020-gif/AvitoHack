@@ -64,6 +64,10 @@ class SessionTests(unittest.TestCase):
 
     def test_protocol_and_feature_flags(self):
         self.assertEqual(parse_action('{"finish":true}')["finish"],True)
+        shorthand=parse_action('{"calls":[{"try_test":{"stdin":"1"}}]}')
+        self.assertEqual(shorthand["calls"],[{"tool":"try_test","args":{"stdin":"1"}}])
+        with self.assertRaises(ValueError):
+            parse_action('{"calls":[{"try_test":"bad"}]}')
         with self.assertRaises(ValueError):
             parse_action('{"calls":[]}')
         with tempfile.TemporaryDirectory() as name:
@@ -126,3 +130,22 @@ class RealLoopTests(unittest.TestCase):
             self.assertEqual(result["status"],"verified")
             self.assertEqual(quota.summary()["output"],30)
             self.assertEqual(s.store.verified(s.task,s.solution)[0]["verdict"],"RE")
+
+class SearchProgressTests(unittest.TestCase):
+    def test_final_json_after_code_fence(self):
+        fence=chr(96)*3
+        text="reason\n"+fence+"cpp\nint x=0;\n"+fence+"\n"+fence+"json\n"+'{"calls":[{"try_test":{"stdin":"1"}}]}'+"\n"+fence
+        action=parse_action(text)
+        self.assertEqual(action["calls"][0]["tool"],"try_test")
+
+    def test_duplicates_and_numeric_neighbors(self):
+        with tempfile.TemporaryDirectory() as name:
+            s=Session(name,"4-1",share=False)
+            first=s.call("try_test",{"stdin":"2 50\n25 25\n30 40\n"})
+            self.assertEqual(first["status"],"passed")
+            before=s.budget()["tests_left"]
+            self.assertEqual(s.call("try_test",{"stdin":"2 50\n25 25\n30 40\n"})["status"],"duplicate")
+            self.assertEqual(s.budget()["tests_left"],before)
+            result=s.call("neighbor_search",{"limit":12})
+            self.assertEqual(result["status"],"verified")
+            self.assertTrue(s.solved)

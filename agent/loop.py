@@ -1,5 +1,6 @@
 """Small model loop. JSON tool protocol works without native tool-call support."""
 import json
+import re
 import time
 from .session import TOOLS, dump, bounded, trace_append
 from .quota import Quota, QuotaExceeded
@@ -7,7 +8,14 @@ from . import model
 
 SYSTEM = """You are an algorithmic counterexample search agent. Given a problem statement
 and one submitted solution, find a valid input on which that solution fails.
-Read the code, form concrete bug hypotheses, and check them using real tools.
+Read the code, identify an exact suspicious line or algorithmic invariant, and test it.
+Do not spend rounds replaying statement examples. Use a single test only for a
+specific predicted failure. Otherwise use a batch of diverse valid boundary
+cases or a small randomized/exhaustive generator (16-64 cases). Include cases
+that distinguish the wrong behavior from the correct one, not only easy cases.
+After a passed test, change the input or hypothesis. Check the exact input
+constraints and code before alleging an off-by-one. For complexity bugs,
+generate maximum-size inputs with structure that forces worst-case work.
 Prioritize boundary cases, logic errors, integer overflow and asymptotic worst cases.
 A test must obey ALL input constraints. Do not rely on invalid formatting or UB
 from the judge. For multiple valid outputs, the judge uses semantic checks.
@@ -19,6 +27,9 @@ A passed test only rules out that input. Coverage and RAG are optional hints,
 not proofs. Use coverage when stuck; do not repeat already tried inputs.
 Stop when the target has a verified WA, RE or TLE, or the budget is exhausted.
 You have no access to the evaluator source or reference code.
+Tool call example for multiple test cases:
+{"hypothesis":"boundary cases","calls":[{"tool":"try_tests","args":{"inputs":[{"stdin":"..."},{"stdin":"..."}]}}]}
+Use actual valid stdin, not ellipses. Tool names and argument keys must match.
 Return ONLY a JSON object: {"hypothesis":"brief", "calls":[{"tool":"try_test",
 "args":{"stdin":"..."}}]}. Up to 3 calls per response. If giving up,
 return {"finish":true,"hypothesis":"brief reason"}. No prose outside JSON.
@@ -41,6 +52,11 @@ def messages(session,feedback=None,*,allow_rag=True,allow_coverage=True):
                  recent=recent,last_hypothesis=session.state.get("last_hypothesis",""))
     if "judge" in context:
         content["judge"]=context["judge"]
+    if session.state.get("stalled_rounds",0)>=2:
+        content["search_directive"]=(
+            "Previous single-input attempts failed. Use generate_and_test now. "
+            "Write Python producing 16-64 diverse VALID cases or enumerate a bounded input family. "
+            "Generate constrained instances by construction, and use large structured cases for slow algorithms.")
     if feedback:
         content["protocol_feedback"]=str(feedback)[:500]
     system=SYSTEM
@@ -60,6 +76,10 @@ def parse_action(content):
     if not isinstance(content,str) or len(content)>40000:
         raise ValueError("invalid response size")
     content=content.strip()
+    fence=chr(96)*3
+    fenced=re.search(r"(?:^|\n)"+fence+r"json[ \t]*\n(.*?)\n"+fence+r"\s*$",content,re.S|re.I)
+    if fenced:
+        content=fenced.group(1).strip()
     if content.startswith("\x60\x60\x60"):
         lines=content.splitlines()
         if len(lines)<3 or lines[-1].strip()!="\x60\x60\x60":
@@ -83,10 +103,21 @@ def parse_action(content):
     calls=action.get("calls")
     if not isinstance(calls,list) or not 1<=len(calls)<=3:
         raise ValueError("expected 1..3 calls")
-    if any(not isinstance(c,dict) or not isinstance(c.get("tool"),str)
-           or not isinstance(c.get("args"),dict) for c in calls):
-        raise ValueError("bad call format")
-    return action
+    normalized=[]
+    for c in calls:
+        if not isinstance(c,dict):
+            raise ValueError("bad call format")
+        if isinstance(c.get("tool"),str) and isinstance(c.get("args"),dict):
+            name,args=c["tool"],c["args"]
+        elif len(c)==1:
+            # Qwen sometimes emits {"try_test":{"stdin":"..."}}.
+            name,args=next(iter(c.items()))
+            if not isinstance(name,str) or not isinstance(args,dict):
+                raise ValueError("bad shorthand")
+        else:
+            raise ValueError("bad call format")
+        normalized.append({"tool":name,"args":args})
+    return dict(action,calls=normalized)
 
 
 def run_loop(session,*,quota=None,chat=None,max_rounds=10,max_tokens=1200,
@@ -153,13 +184,42 @@ def run_loop(session,*,quota=None,chat=None,max_rounds=10,max_tokens=1200,
             session.state["finished"]=True
             session.save()
             break
+        batch_used=False
         for c in action["calls"]:
+            if c["tool"] not in session.tools:
+                feedback="Unknown tool name; select a tool from the provided list."
+                continue
             if c["tool"] in disabled:
                 feedback="Requested tool is disabled in this experiment."
                 continue
             result=session.call(c["tool"],c["args"])
+            if c["tool"] in ("generate_and_test","try_tests") and result.get("checked",0)>1:
+                batch_used=True
             if session.solved or result["status"]=="budget_exceeded":
                 break
+        if not session.solved:
+            session.state["stalled_rounds"]=0 if batch_used else session.state.get("stalled_rounds",0)+1
+            if (session.state["stalled_rounds"]>=2 and not session.state.get("auto_neighbors")
+                and "neighbor_search" in session.tools and session.available()):
+                session.state["auto_neighbors"]=True
+                session.save()
+                session.call("neighbor_search",{"limit":24})
+            if (not session.solved and session.state["stalled_rounds"]>=3 and
+                allow_rag and not session.state.get("auto_rag") and session.available()):
+                session.state["auto_rag"]=True
+                session.save()
+                session.call("search_examples",{})
+            if (not session.solved and session.state["stalled_rounds"]>=4 and
+                allow_coverage and not session.state.get("auto_coverage") and session.available()):
+                session.state["auto_coverage"]=True
+                session.save()
+                fp=session.task.fingerprint(session.solution)
+                candidates=[r for r in reversed(session.store.records)
+                            if r["solution_id"]==session.id and r["fingerprint"]==fp
+                            and r["status"]=="passed" and r["input_bytes"]<=1024*1024]
+                if candidates:
+                    session.call("get_coverage",{"inputs":[{"input_id":candidates[0]["input_hash"]}]})
+            session.save()
     if session.solved:
         status="verified"
     elif status=="not_found" and getattr(session,"has_candidate",False):
