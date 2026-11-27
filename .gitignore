@@ -4,5 +4,8 @@ __pycache__/
 .env
 results/*
 !results/.gitkeep
+!results/README.md
 data/*
 !data/.gitkeep
+!data/problems.zip
+!data/problems/
