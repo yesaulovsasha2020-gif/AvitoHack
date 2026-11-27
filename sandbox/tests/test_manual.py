@@ -1,7 +1,7 @@
 from pathlib import Path
 import unittest
 
-from sandbox.manual import check_folder, run_solution
+from sandbox import check_folder, run_solution
 
 ROOT = Path(__file__).resolve().parents[2] / "data/problems"
 

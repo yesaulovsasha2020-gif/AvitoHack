@@ -85,7 +85,7 @@ python -m sandbox.manual data/problems/2 --file test.txt --valid --tokens
 Входы и семантика ответов произвольных задач автоматически не валидируются.
 По умолчанию 2 с CPU, 256 МиБ; --time, --memory меняют лимиты.
 
-Из Python: `from sandbox.manual import check_folder, run_solution`.
+Из Python: `from sandbox import check_folder, run_solution`.
 `check_folder(folder, test_input, solution=None, input_valid=True, comparison="tokens")`
 проверяет все или одно решение, `run_solution(folder, solution, test_input)`
 только запускает выбранный код. Для произвольного формата можно передать
