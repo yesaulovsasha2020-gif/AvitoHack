@@ -25,10 +25,9 @@ python -m unittest discover -s tests -v
 ```
 
 Каркас: `python main.py problem.json`, `python benchmark.py problems.jsonl`.
-Полный агент пока в разработке. Рабочая песочница находится в feature/sandbox:
+Полный агент пока в разработке. Для песочницы в feature/sandbox нужен запущенный Docker; образ собирается автоматически при первом запуске:
 
 ```bash
-docker build -t avitohack-sandbox:local sandbox
 python -m sandbox.demo
 python -m unittest discover -s sandbox/tests -v
 ```
