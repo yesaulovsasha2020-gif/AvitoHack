@@ -68,3 +68,25 @@ Wall guard не считается доказанным CPU TLE. Кэш дейс
 
 Это измерение накладных расходов на коротких программах, не ускорение
 самого алгоритма. Для повторного замера: python -m sandbox.bench.
+
+## Ручная проверка реальной задачи
+
+```bash
+python -m sandbox.manual data/problems/1 -i "1 2 1 1 1" --valid --tokens
+python -m sandbox.manual data/problems/1 1 -i "1 2 1 1 1" --valid --tokens
+python -m sandbox.manual data/problems/1 1 -i "1 2 1 1 1" --raw
+python -m sandbox.manual data/problems/1 correct -i "1 2 1 1 1"
+python -m sandbox.manual data/problems/2 --file test.txt --valid --tokens
+```
+
+Без -i/-f читает stdin. --json показывает полный результат.
+--valid означает ручную проверку допустимости входа, --tokens подтверждает
+однозначный ответ с токеновым сравнением. Без этих флагов WA не подтверждается.
+Входы и семантика ответов произвольных задач автоматически не валидируются.
+По умолчанию 2 с CPU, 256 МиБ; --time, --memory меняют лимиты.
+
+Из Python: `from sandbox.manual import check_folder, run_solution`.
+`check_folder(folder, test_input, solution=None, input_valid=True, comparison="tokens")`
+проверяет все или одно решение, `run_solution(folder, solution, test_input)`
+только запускает выбранный код. Для произвольного формата можно передать
+доверенные validator/checker.
