@@ -7,6 +7,40 @@ Docker должен быть установлен и доступен польз
     python -m sandbox.demo
     python -m unittest discover -s sandbox/tests -v
 
+## Быстрый старт для команды
+
+Открой `sandbox/playground.py` в PyCharm и нажми Run (или
+`python -m sandbox.playground` из корня проекта). Внизу файла можно оставить
+только интересующий пример. Нужен работающий Docker, образ собирается сам.
+
+```python
+from sandbox import check_folder, run_solution
+
+test = "1 2 1 1 1\\n"
+print(run_solution("data/problems/1", 1, test))
+results = check_folder("data/problems/1", test,
+                       input_valid=True, comparison="tokens")
+for name, r in results.items():
+    print(name, r["status"], r.get("verdict"))
+```
+
+Для одного решения укажи solution=1 в check_folder. В примерах:
+задача 1 — WA у решения 1; задача 2 на двух числах 10^9 — RE у 1 и TLE у 5.
+Валидатор задачи 1 в playground демонстрирует отклонение недопустимого входа.
+Он не подключается автоматически; передай validator=validator_1.
+
+| status | Значение |
+|---|---|
+| verified | Допустимый вход, ошибка подтверждена повторным запуском |
+| candidate | Возможная ошибка или результат без достаточной проверки |
+| passed | Конкретный тест пройден |
+| invalid | Валидатор отклонил вход, код не запущен |
+| error | Сбой эталона, компиляции или исполнителя |
+
+`verdict` содержит тип ошибки (WA, RE, TLE, MLE, OLE) либо отсутствует/None.
+У run/run_solution/run_script свой status исполнения: OK не доказывает правильность ответа.
+Автоматических валидаторов всех 10 задач пока нет.
+
 ## API
 
 - run(code, language, stdin="", timeout_s=1, memory_mb=256): C++17 (-O2) или Python.
