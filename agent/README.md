@@ -4,6 +4,37 @@ LLM-агент ищет допустимые контртесты к непра�
 Публичный контракт: `agent.search(problem, try_test)`.
 Реализация LLM пока в разработке.
 
+## Подключение Qwen
+
+Endpoint: `https://hack-contest.hse-hack-club.ru/v1/chat/completions`.
+Модель: `Qwen/Qwen3-Coder-Next`.
+
+Установи зависимости: `python -m pip install -r requirements.txt`.
+Положи ключ команды (одна строка, без кавычек) в
+`~/.config/avitohack/team_api_key` с правами 600 или установи переменную
+окружения `TEAM_API_KEY` (имеет приоритет). Не храни ключ в Git или
+синхронизируемом каталоге. Проектный .env автоматически не загружается.
+
+Проверка соединения: `python -m agent.model` — один реальный запрос,
+max_tokens=32. Запускать только во время активного этапа. Запрос расходует квоту;
+SDK не повторяет запросы автоматически. Импорт модуля запросов не делает.
+
+```python
+from agent.model import ask, chat
+
+print(ask("Ответь OK", max_tokens=32))
+
+# Для tool calling и учёта usage используй полный ответ:
+r = chat([{"role": "user", "content": "Найди контртест"}], max_tokens=2048)
+print(r.choices[0].message.content)
+print(r.usage)
+```
+
+`chat(..., stream=True)` возвращает поток SDK; tools и tool_choice можно
+передать через именованные параметры. Поддержка конкретных tools зависит
+от конкурсного API и ещё не проверена. search(problem, try_test) остаётся
+задачей разработчика агента: подключение модели не реализует цикл поиска.
+
 ## Как работать с песочницей
 
 Начни с [sandbox/playground.py](../sandbox/playground.py) и
