@@ -217,3 +217,17 @@ Compact-tools must retain relevant members of the shared feedback.MATH set,
 including in parallel primary/quick roles; calculation alone never writes a judge hit.
 Regression: python -m unittest discover -s anti_hash -v and
 PYTHONPATH=tests:. python -m unittest test_math_extensions_session -v.
+
+### Published public RAG bundle
+
+The explicitly authorized public retrieval distribution is
+retrieval/precomputed (not the mutable runtime cache). Do not add private
+contest data, secrets, quota, original raw archives or .cache. The bundle
+includes the exact public SQLite index and pinned model/tokenizer split into
+gzip parts, plus the vector matrix. Install with the same Python environment
+as the agent: pip install -r requirements.txt; python -m retrieval.setup
+--precomputed --replace-existing. Stop active runs before replacement;
+incompatible cache is backed up, never silently overwritten. A changed
+retrieval snapshot requires a fresh run. Verify with python -m
+retrieval.install_bundle --verify-only. The query token length remains 192
+for this published matrix; do not silently rebuild or mix vector versions.

@@ -53,7 +53,20 @@ def main():
     parser.add_argument("--download-only", action="store_true")
     parser.add_argument("--skip-codeflaws", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--lexical-only", action="store_true", help="Skip embedding model and vector build")
+    parser.add_argument("--precomputed", action="store_true", help="Install the published complete RAG bundle (default)")
+    parser.add_argument("--build-from-source", action="store_true", help="Download original source data and rebuild instead")
+    parser.add_argument("--replace-existing", action="store_true", help="Preserve incompatible cache as a backup and install bundle")
     args = parser.parse_args()
+    legacy = args.download_only or args.lexical_only or args.build_from_source
+    if args.precomputed and legacy:
+        parser.error("--precomputed cannot be combined with source/download/lexical options")
+    if args.replace_existing and legacy:
+        parser.error("--replace-existing is only for the precomputed bundle")
+    if not legacy:
+        from .install_bundle import install
+        import json
+        print(json.dumps(install(rag.ROOT, replace_existing=args.replace_existing), indent=2))
+        return
     files = FILES[:1] if args.lexical_only else FILES
     for name, url, algorithm, expected in files:
         download(rag.ROOT / name, url, algorithm, expected)

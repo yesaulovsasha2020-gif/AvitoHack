@@ -1,0 +1,94 @@
+{
+  "format": 1,
+  "files": [
+    {
+      "path": "index/codehacks.sqlite",
+      "sha256": "a4ffce4d96a181b693fe1a2424d1242d4cbb81a5ee1e098e53bae22eab45ff1e",
+      "size": 52580352,
+      "parts": [
+        {
+          "file": "assets/codehacks.sqlite.00.gz",
+          "encoding": "gzip",
+          "sha256": "e5a02e6513c6f9a81eccdc661e4d8c3001a927174424f62b8956d957437f3279",
+          "size": 6197635
+        },
+        {
+          "file": "assets/codehacks.sqlite.01.gz",
+          "encoding": "gzip",
+          "sha256": "2bed39ae5570cb5741fc0246aa9a8c424b16d62eeac8ca6f1b37b5064038e8af",
+          "size": 2871509
+        }
+      ]
+    },
+    {
+      "path": "index/vectors.npz",
+      "sha256": "949bf2cbf0f848d6978fd21c4efcc461c5601184392a856ead1bbfeb7ae292e5",
+      "size": 7436524,
+      "parts": [
+        {
+          "file": "vectors.npz",
+          "encoding": "raw",
+          "sha256": "949bf2cbf0f848d6978fd21c4efcc461c5601184392a856ead1bbfeb7ae292e5",
+          "size": 7436524
+        }
+      ]
+    },
+    {
+      "path": "model/model.onnx",
+      "sha256": "f80102d3f2a1229f387d3c81909990d8945513e347b0eab049f7de3c6f98c193",
+      "size": 118308185,
+      "parts": [
+        {
+          "file": "assets/model.onnx.00.gz",
+          "encoding": "gzip",
+          "sha256": "c2c3759ac22ce720f23c2f013b59198b143426b1699565b2a9cd285cea6fec63",
+          "size": 22432155
+        },
+        {
+          "file": "assets/model.onnx.01.gz",
+          "encoding": "gzip",
+          "sha256": "31e6aa7bfa886715cca66d3145de3c15833fa7395d9f4972662dabeda6e0bb0d",
+          "size": 22485224
+        },
+        {
+          "file": "assets/model.onnx.02.gz",
+          "encoding": "gzip",
+          "sha256": "a7deda804d1d2600816813611b771ba629e1bcc747763fe456e025690244f117",
+          "size": 22691788
+        },
+        {
+          "file": "assets/model.onnx.03.gz",
+          "encoding": "gzip",
+          "sha256": "d0900f64f01092128e7759bcac85a997bf2c69ab9ec8a7c9f7ac6ec058a90d71",
+          "size": 13517713
+        }
+      ]
+    },
+    {
+      "path": "model/tokenizer.json",
+      "sha256": "0b44a9d7b51c3c62626640cda0e2c2f70fdacdc25bbbd68038369d14ebdf4c39",
+      "size": 17082730,
+      "parts": [
+        {
+          "file": "assets/tokenizer.json.00.gz",
+          "encoding": "gzip",
+          "sha256": "4e08dcc3dd8336e246357139d9798655f639c0747e997ef63ce922b27e0ba256",
+          "size": 4024657
+        }
+      ]
+    },
+    {
+      "path": "extra-sources.json",
+      "sha256": "610d2bd6cbc98157da23088fd66f5ac631cb7e5300adcaf35c7e8939a02a25e2",
+      "size": 5825,
+      "parts": [
+        {
+          "file": "assets/extra-sources.json",
+          "encoding": "raw",
+          "sha256": "610d2bd6cbc98157da23088fd66f5ac631cb7e5300adcaf35c7e8939a02a25e2",
+          "size": 5825
+        }
+      ]
+    }
+  ]
+}

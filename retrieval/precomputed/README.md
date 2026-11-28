@@ -1,55 +1,56 @@
-# Precomputed expanded RAG vectors
+# Complete precomputed RAG bundle
 
-This explicitly requested publication contains the ready-to-use numeric
-vector matrix and ordered task IDs from the expanded public training index.
-It contains 4,384 vectors of dimension 384 (legacy max_length=192), including
-the original 4,177 embeddings and additional/relinked task embeddings.
-Model: multilingual E5-small, pinned revision in manifest.json.
+All public retrieval assets are checked in, not only the vector matrix.
+No original archives, contest submissions, private datasets, API credentials
+or quota files are included. The normalized public historical SQLite index
+and exact model/tokenizer bytes are gzip-compressed in parts smaller than
+the GitHub single-file limit. All checksums are in bundle.json and
+manifest.json. The installed files are byte-identical to the validated source.
 
-The SQLite database, normalized source archives, model/tokenizer files and
-raw data are not included. A vector index by itself cannot retrieve tests.
-Reconstruct the matching expanded database with retrieval/README.md and the
-source ranges/hashes in manifest.json. The original source attribution and
-dataset terms apply. Do not mix this matrix with a 512-token query encoder.
+## Install from repository root
 
-To install into a prepared matching cache without recomputing embeddings,
-from repository root (with numpy and existing model/tokenizer available):
+Use the same Python environment that runs the agent. Stop active benchmark
+runs before changing the cache; a changed retrieval snapshot requires a new run.
 
 ```bash
-export AVITOHACK_RETRIEVAL_HOME=/path/to/expanded-cache
-python - <<'PY'
-from pathlib import Path
-import hashlib,json,sqlite3,shutil
-import numpy as np
-from retrieval import rag
-from retrieval.extra_sources import sha_file
-bundle=Path("retrieval/precomputed")
-m=json.loads((bundle/"manifest.json").read_text())
-src=bundle/"vectors.npz"
-assert sha_file(src)==m["sha256"], "vector checksum mismatch"
-assert sha_file(rag.ROOT/"model"/"model.onnx")==m["model_sha256"], "model mismatch"
-assert sha_file(rag.ROOT/"model"/"tokenizer.json")==m["tokenizer_sha256"], "tokenizer mismatch"
-with sqlite3.connect(rag.DB.as_uri()+"?mode=ro",uri=True) as db:
-    rows=db.execute("SELECT t.id,t.title,t.tags,t.statement,t.input_spec FROM tasks t WHERE EXISTS(SELECT 1 FROM hacks h WHERE h.task_id=t.id) ORDER BY t.id").fetchall()
-h=hashlib.sha256()
-for row in rows:
-    h.update((json.dumps(list(row),ensure_ascii=True,separators=(",",":"))+"\n").encode())
-assert h.hexdigest()==m["task_rows_sha256"], "different indexed tasks or text; rebuild matching cache first"
-with np.load(src,allow_pickle=False) as data:
-    assert data["ids"].tolist()==[r[0] for r in rows]
-    assert data["vectors"].shape==(m["tasks"],m["dimension"])
-    assert np.isfinite(data["vectors"]).all()
-    assert rag.vector_length(data)==m["max_length"]
-if rag.VEC.exists():
-    assert sha_file(rag.VEC)==m["sha256"], "existing different index; use a new cache, do not overwrite"
-else:
-    tmp=rag.VEC.with_suffix(".install.npz")
-    shutil.copyfile(src,tmp)
-    tmp.replace(rag.VEC)
-print("Ready:",rag.VEC)
-PY
+python -m pip install -r requirements.txt
+python -m retrieval.setup --precomputed --replace-existing
+python -m retrieval.install_bundle --verify-only
 ```
 
-Use a new benchmark directory for any changed retrieval snapshot. No API
-requests are needed to load these vectors. No database or cache files other
-than the explicitly requested vector export are added to Git.
+By default the target is retrieval/.cache (or AVITOHACK_RETRIEVAL_HOME if set).
+Without --replace-existing, a different existing cache is not overwritten.
+With it, the old entire cache is moved to a sibling backup only after the
+new staged cache passes all verification, including real ONNX inference.
+A matching cache is reused. No network downloads or embedding computation
+are required for bundle installation itself; pip may need network access
+to install platform-specific dependencies. The regular setup command now
+defaults to the bundle. To build an independent fresh source index instead,
+use --build-from-source with a different AVITOHACK_RETRIEVAL_HOME.
+
+Verified counts: 4,384 tasks, 290,743 linked historical/additional stdin
+records, 4,384 float32 vectors of dimension 384. The published matrix uses
+max_length=192; the query encoder automatically uses that same setting.
+Additional ordinary/generated inputs are not verified counterexamples.
+
+## Sources and attribution
+
+* Max Hort and Leon Moonen, *Codehacks: A Dataset of Adversarial Tests For
+  Competitive Programming Problems Obtained From Codeforces*,
+  https://doi.org/10.6084/m9.figshare.24773754 — CC BY 4.0
+  (https://creativecommons.org/licenses/by/4.0/). Converted to SQLite,
+  with unsuccessful/unusable protocols excluded by the existing parser.
+* DeepMind CodeContests, https://huggingface.co/datasets/deepmind/code_contests
+  — CC BY 4.0; selected training generated/public stdin, no solutions or
+  private tests imported. Exact ranges and source revision in manifest.json.
+* HardTests Problems, https://huggingface.co/datasets/sigcp/hardtests_problems
+  — MIT per dataset card; selected training public stdin. Exact ranges
+  and source revision in manifest.json.
+* multilingual-E5-small (intfloat), https://huggingface.co/intfloat/multilingual-e5-small,
+  MIT; quantized ONNX conversion by Xenova at
+  https://huggingface.co/Xenova/multilingual-e5-small/tree/761b726dd34fb83930e26aab4e9ac3899aa1fa78.
+  See LICENSE-E5.txt (Microsoft unilm MIT notice). Model and tokenizer are
+  unmodified copies of the pinned files; only storage compression changed.
+
+See assets/extra-sources.json for additional data provenance. The source
+license terms and attribution continue to apply to the derived index.
