@@ -12,6 +12,8 @@ import sandbox
 import anti_hash
 from coverage_engine import CoverageTracker, collect
 import retrieval
+from .feedback import (ARTIFACT_TOOLS, ARTIFACT_MAX, PAGE_MAX, HISTORY_MAX,
+                       compact_result, compact_attempt, serialized, size)
 from evaluation.dataset import load_task, digest
 from evaluation.benchmark import check_group
 from evaluation.storage import RunStore, atomic_bytes, short, SCORING
@@ -31,7 +33,8 @@ TOOLS = {
     "search_examples": 'Retrieve historical similar tasks, {}. Only suggestions; adapt inputs.',
     "search_bugs": 'Retrieve similar bug patterns, {"hypothesis":"..."}. Advisory.',
     "neighbor_search": 'Search nearby valid numeric and structured inputs based on previous passed tests; {"limit":24}. Trusted local validator only.',
-    "history": 'Recent tool actions and test feedback, {"limit":6}.',
+    "history": 'Recent structured tool results, {"limit":6,"offset":0}. Pages exclude history/artifact reads; use next_offset for older entries.',
+    "get_artifact": 'Read a bounded JSON text page of a prior tool result in this session, {"artifact_id":"sha256","offset":0}. Follow next_offset until null; concatenate content before parsing JSON.',
     "budget": 'Remaining calls, tests and active time, {}.',
     "diagnose": 'Advisory isolated runtime diagnostics on 1..3 valid inputs: {"inputs":[{"stdin":"..."} or {"input_id":"..."}],"profile":"auto"}. C++ profiles auto/ubsan/asan; Python auto/python_dev. Reports suspicious lines, never a judge verdict. Recheck with try_test.',
     "analyze_source": 'Python only: isolated AST analysis of the target, {}. Static hints are hypotheses, never proof of a bug.',
@@ -119,12 +122,54 @@ class Session:
         b=self.budget()
         return b["calls_left"]>0 and b["tests_left"]>0 and b["active_seconds_left"]>0
 
-    def trace(self,limit=6):
+    def trace(self,limit=6,*,exclude=()):
         if not self.trace_path.exists():
             return []
         from collections import deque
         with self.trace_path.open(encoding="utf-8") as file:
-            return [json.loads(line) for line in deque(file,maxlen=limit) if line.strip()]
+            if not exclude:
+                return [json.loads(line) for line in deque(file,maxlen=limit) if line.strip()]
+            return list(deque((r for r in (json.loads(line) for line in file if line.strip())
+                               if r["tool"] not in exclude), maxlen=limit))
+
+    def _artifact(self, tool, result):
+        # Only already model-visible tool outputs; no judge/source files or paths.
+        if tool not in ARTIFACT_TOOLS:
+            return None
+        raw=serialized(result).encode("ascii")
+        if len(raw)>ARTIFACT_MAX:
+            return None
+        key=digest(raw)
+        path=self.state_path.parent/"feedback-artifacts"/(key+".json")
+        if not path.exists():
+            atomic_bytes(path,raw)
+        return {"artifact_id":key,"total_chars":len(raw)}
+
+    def _get_artifact(self,args):
+        if set(args)-{"artifact_id","offset"}:
+            raise ToolInputError("unknown artifact arguments")
+        key=args.get("artifact_id")
+        offset=args.get("offset",0)
+        if not isinstance(key,str) or not re.fullmatch(r"[a-f0-9]{64}",key):
+            raise ToolInputError("invalid artifact ID")
+        if type(offset) is not int or not 0<=offset<=ARTIFACT_MAX:
+            raise ToolInputError("invalid artifact offset")
+        path=self.state_path.parent/"feedback-artifacts"/(key+".json")
+        try:
+            with path.open("rb") as f:
+                raw=f.read(ARTIFACT_MAX+1)
+            if len(raw)>ARTIFACT_MAX or digest(raw)!=key:
+                raise ValueError("invalid artifact")
+            content=raw.decode("ascii")
+        except (OSError,ValueError):
+            return {"status":"unavailable","reason":"unknown or corrupted session artifact"}
+        if offset>len(content):
+            raise ToolInputError("offset exceeds artifact size")
+        # Bound encoded JSON size too (quotes/backslashes can expand).
+        end=min(len(content),offset+PAGE_MAX)
+        return {"status":"ok","artifact_id":key,"offset":offset,
+                "next_offset":end if end<len(content) else None,"total_chars":len(content),
+                "content":content[offset:end]}
 
     def _input(self,item):
         if not isinstance(item,dict) or set(item) not in ({"stdin"},{"input_id"}):
@@ -396,12 +441,25 @@ class Session:
                 raise
             except Exception as exc:
                 return {"status":"unavailable","reason":type(exc).__name__}
+        if name=="get_artifact":
+            return self._get_artifact(args)
         if name=="history":
+            if set(args)-{"limit","offset"}:
+                raise ToolInputError("unknown history arguments")
             limit=args.get("limit",6)
-            if type(limit) is not int or not 1<=limit<=10:
-                raise ToolInputError("limit must be 1..10")
-            return {"status":"ok","history":[{"tool":r["tool"],"result":r["result"]}
-                                              for r in self.trace(limit)]}
+            offset=args.get("offset",0)
+            if type(limit) is not int or not 1<=limit<=10 or type(offset) is not int or not 0<=offset<=1000:
+                raise ToolInputError("history limit 1..10, offset 0..1000")
+            rows=list(reversed(self.trace(limit+offset+1,exclude=("history","get_artifact"))))[offset:]
+            out={"status":"ok","history":[]}
+            for row in rows[:limit]:
+                entry=compact_attempt(row)
+                if size(dict(out,history=out["history"]+[entry]))>HISTORY_MAX-100:
+                    break
+                out["history"].append(entry)
+            n=len(out["history"])
+            out["next_offset"]=offset+n if n and len(rows)>n else None
+            return out
         if name=="budget":
             return {"status":"ok",**self.budget()}
         raise ToolInputError("unknown tool")
@@ -426,7 +484,21 @@ class Session:
         finally:
             self.state["active_s"]+=time.monotonic()-start
             self.save()
-        result=bounded(result)
+        # Persist before any legacy transport truncation. Preserve the existing
+        # direct-call contract for normal-size results.
+        if name in ARTIFACT_TOOLS:
+            projected=compact_result(name,result)
+            if projected!=result:
+                try:
+                    artifact=self._artifact(name,result)
+                except (OSError,ValueError):
+                    artifact=None
+                if artifact:
+                    result=dict(result,artifact=artifact)
+            if size(result)>MAX_FEEDBACK:
+                result=compact_result(name,result)
+        else:
+            result=bounded(result)
         result["budget"]=self.budget()
         if hasattr(self,"live_log"):
             detail={k:result[k] for k in ("status","verdict","checked","counts","reason","input_preview","all_verified_solutions","verified_solutions") if k in result}

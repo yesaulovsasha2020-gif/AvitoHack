@@ -21,6 +21,7 @@ from .launch import task_map, fingerprint, write_json, export_run
 from .loop import run_loop
 from .setup_protocol import parse_setup
 from .api_errors import error_info
+from .protocol import completion_content
 from .night import run_lock
 from .offline import sample_candidates
 from .quota import Quota, QuotaExceeded
@@ -351,17 +352,17 @@ def setup(root,task,cfg,state,quota,request,deadline,notify=print):
         state["setup_rounds"]=next_round
         state.pop("setup_api_error",None)
         save_state(root,pid,state)
-        try:
-            content=response.choices[0].message.content
-        except (AttributeError,IndexError):
-            content=None
+        content,finish_reason=completion_content(response)
         trace_append(folder(root,pid)/"setup-responses.jsonl",{
-            "round":state["setup_rounds"],"reservation_id":key,"response":content,
+            "round":state["setup_rounds"],"request":state["setup_requests"],"reservation_id":key,"response":content,
+            "finish_reason":finish_reason,
             "usage":{"input":getattr(usage,"prompt_tokens",None),"output":getattr(usage,"completion_tokens",None)}})
         feedback={}
         try:
-            if getattr(response.choices[0],"finish_reason",None)=="length":
+            if finish_reason=="length":
                 raise ValueError("output token limit reached; return shorter complete setup JSON")
+            if content is None or not content.strip():
+                raise ValueError("empty completion content; return complete setup JSON")
             value=parse_setup(content,generator_only=need_generator and not need_validator and not need_comparison)
 
             judge_args={}

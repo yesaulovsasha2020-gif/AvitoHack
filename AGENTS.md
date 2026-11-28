@@ -96,6 +96,14 @@ Targeted search: модель возвращает JSON object с hypothesis и 
 
 При готовом supplied/local judge порядок bench: samples → bootstrap → rag → setup → random → targeted → done. При отсутствующем validator/comparison setup идёт перед bootstrap/rag. Сначала проход с first_rounds по всем выбранным задачам и оставшимся решениям, затем увеличение потолка на один раунд за глобальный проход. Сессии задач остаются изолированными; process_task по-прежнему работает только с одной задачей. Python автоматически запускает подготовленные дешёвые тесты; LLM используется для анализа и генерации. Не повторяй известные неудачные попытки. RAG предоставляет исторические входы, а не доверенный ожидаемый ответ.
 
+## Структурированная обратная связь инструментов
+
+- `agent/feedback.py` формирует типизированные summaries для recent_attempts/recent/history: сохраняй целые пары коллизий, параметры, input_id, сообщения и номера строк диагностики. Не заменяй результаты слепым JSON preview.
+- Если результат не помещается, `Session` сохраняет разрешённые tool outputs в `sessions/<mode>/<solution>/feedback-artifacts/<sha256>.json`. `get_artifact({"artifact_id":"...","offset":0})` возвращает до 1200 символов сериализованного JSON; следуй next_offset, пока он не null. Размер артефакта ограничен 128000 символами. Не принимай пути к файлам, не открывай чужую сессию и не добавляй предоставленный эталон в артефакты. Вызовы чтения расходуют обычный call budget, не judge-test.
+- `history({"limit":6,"offset":0})` возвращает структурированную страницу от новых результатов к старым; чтение history/get_artifact не включается в неё. Следуй next_offset для более старых записей.
+- `completion_content` безопасно разбирает пустые choices и отсутствующий content. Полученный неполный completion расходует фактический usage и один предусмотренный раунд, сохраняет feedback; finish_reason=length не исполняется. Транспортные ошибки по-прежнему не расходуют search/setup round и сохраняют uncertain reservation. Скрытых API retries нет.
+- Регрессии: `PYTHONPATH=tests:. python -m unittest test_audit_feedback test_math_session test_protocol -v`; настоящий Docker + mock API: `AVITOHACK_TEST_AUDIT_DOCKER=1 PYTHONPATH=tests:. python -m unittest test_audit_feedback -v`.
+
 ## Бюджет и возобновление
 
 - Жёсткий общий лимит разработки — 200000 выходных токенов, накопительно, включая uncertain reservations. Не создавай новый quota-файл для обхода лимита.

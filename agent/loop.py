@@ -2,11 +2,12 @@
 import json
 from pathlib import Path
 import time
-from .session import TOOLS, dump, bounded, trace_append
+from .session import TOOLS, dump, trace_append
 from .quota import Quota, QuotaExceeded
 from . import model
-from .protocol import parse_action, contract
+from .protocol import parse_action, contract, completion_content
 from .api_errors import error_info
+from .feedback import compact_attempt, compact_result
 
 SYSTEM = Path(__file__).with_name("QWEN_PROMPT.txt").read_text(encoding="utf-8")
 
@@ -29,7 +30,7 @@ def messages(session,feedback=None,*,allow_rag=True,allow_coverage=True,allow_di
     # chat transcript; history is accessible via the history tool.
     recent=[]
     for r in context["recent"][-3:]:
-        recent.append({"tool":r["tool"],"result":bounded(r["result"],2800)})
+        recent.append({"tool":r["tool"],"result":compact_result(r["tool"],r["result"])})
     content=dict(problem=context["problem"],tools=tools,budget=context["budget"],
                  recent=recent,output_contract=contract(tools),last_hypothesis=session.state.get("last_hypothesis",""))
     if "judge" in context:
@@ -38,8 +39,7 @@ def messages(session,feedback=None,*,allow_rag=True,allow_coverage=True,allow_di
         content["math_hints"]=context["math_hints"]
     if hasattr(session,"benchmark_context"):
         content["task_progress"]=session.benchmark_context
-        content["recent_attempts"]=[{"tool":r["tool"],"args":bounded(r.get("args") or {},300),
-                                      "result":bounded(r["result"],500)} for r in session.trace(2)]
+        content["recent_attempts"]=[compact_attempt(r) for r in session.trace(2)]
         # Avoid repeating complete tool results in the request.
         content.pop("recent",None)
     content["failed_hypotheses"]=session.state.get("failed_hypotheses",[])[-2:]
@@ -171,18 +171,15 @@ def run_loop(session,*,quota=None,chat=None,max_rounds=10,max_tokens=1200,
         session.state["rounds"]=next_round
         session.state.pop("last_api_error",None)
         session.save()
-        try:
-            raw_content=response.choices[0].message.content
-        except (AttributeError,IndexError):
-            raw_content=None
+        raw_content,finish_reason=completion_content(response)
         trace_append(session.state_path.parent/"rounds.jsonl",{
             "round":session.state["rounds"],"reservation_id":key,
             "usage": {"input":getattr(usage,"prompt_tokens",None),
                       "output":getattr(usage,"completion_tokens",None)},
-            "response":raw_content[:40000] if isinstance(raw_content,str) else None})
+            "response":raw_content[:40000] if isinstance(raw_content,str) else None,
+            "finish_reason":finish_reason})
         if hasattr(session,"live_log"):
             session.live_log(f"[{session.id}] Qwen tokens {getattr(usage,'prompt_tokens',None)}/{getattr(usage,'completion_tokens',None)}")
-        finish_reason=getattr(response.choices[0],"finish_reason",None) if getattr(response,"choices",None) else None
         try:
             if finish_reason=="length":
                 raise ValueError("output token limit reached; return a shorter complete JSON action")

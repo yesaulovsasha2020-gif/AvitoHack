@@ -3,6 +3,16 @@ import json
 import re
 
 
+def completion_content(response):
+    """Extract optional completion fields without indexing absent choices."""
+    choices=getattr(response,"choices",None)
+    choice=choices[0] if isinstance(choices,(list,tuple)) and choices else None
+    content=getattr(getattr(choice,"message",None),"content",None)
+    finish=getattr(choice,"finish_reason",None)
+    return (content if isinstance(content,str) else None,
+            finish if isinstance(finish,str) else None)
+
+
 def decode_object(content, limit=40000):
     if not isinstance(content, str) or len(content) > limit:
         raise ValueError("response must be bounded text")
