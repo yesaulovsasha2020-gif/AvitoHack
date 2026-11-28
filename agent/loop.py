@@ -41,6 +41,7 @@ def messages(session,feedback=None,*,allow_rag=True,allow_coverage=True):
     if not allow_rag:
         tools.pop("search_examples")
         tools.pop("search_bugs")
+        tools.pop("rag_replay",None)
     if not allow_coverage:
         tools.pop("get_coverage")
     # Keep full problem/source but short recent feedback. No ever-growing
@@ -134,7 +135,7 @@ def run_loop(session,*,quota=None,chat=None,max_rounds=10,max_tokens=1200,
     session.save()
     disabled=set()
     if not allow_rag:
-        disabled.update(("search_examples","search_bugs"))
+        disabled.update(("search_examples","search_bugs","rag_replay"))
     if not allow_coverage:
         disabled.add("get_coverage")
     while (not session.solved and session.available() and not session.state["finished"]
@@ -206,6 +207,12 @@ def run_loop(session,*,quota=None,chat=None,max_rounds=10,max_tokens=1200,
                 session.state["auto_neighbors"]=True
                 session.save()
                 session.call("neighbor_search",{"limit":24})
+            if (not session.solved and session.state["stalled_rounds"]>=3
+                and allow_rag and ready and not session.state.get("auto_rag_replay")
+                and "rag_replay" in session.tools and session.available()):
+                session.state["auto_rag_replay"]=True
+                session.save()
+                session.call("rag_replay",{"limit":12,"method":"adapted"})
             if (not session.solved and session.state["stalled_rounds"]>=3 and
                 allow_rag and not session.state.get("auto_rag") and session.available()):
                 session.state["auto_rag"]=True

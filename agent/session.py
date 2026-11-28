@@ -23,9 +23,10 @@ MAX_FEEDBACK = 9000
 TOOLS = {
     "try_test": 'Check one input, {"stdin":"..."} or {"input_id":"sha256"}.',
     "try_tests": 'Check a batch, {"inputs":[{"stdin":"..."},{"input_id":"..."}], "stop_on_hit":true}. Max 64.',
-    "generate_and_test": 'Run isolated Python generator; print ONE JSON array of stdin strings using json.dumps. {"code":"...", "stop_on_hit":true}. Max 64 tests. No files/network.',
+    "generate_and_test": 'Run isolated Python generator; print ONE JSON array of stdin strings using json.dumps. {"code":"...", "stop_on_hit":true,"templates":true}. Max 64 tests. Optional stress library (stress.arrays(n,lo,hi,seed), stress.graphs(n,kind,extra,seed), stress.strings(n,alphabet,seed), stress.matrices(rows,cols,lo,hi,seed), stress.numbers(lo,hi), stress.intervals(n,lo,hi,seed)). All except graphs/numbers yield collections. Graph kinds path/star/tree/cycle/complete/connected. Serialize according to task constraints. No files/network.',
     "run_solution": 'Run target without comparison, {"stdin":"..."} or {"input_id":"..."}.',
     "get_coverage": 'Collect target coverage on up to 8 valid inputs, {"inputs":[{"input_id":"..."}]}. Advisory, not judge.',
+    "rag_replay": 'Replay genuine retrieved historical countertests with the current judge. {"limit":12,"method":"adapted"}; methods direct/adapted/mutated. External tasks need an installed/supplied validator and examples. No model calls.',
     "search_examples": 'Retrieve historical similar tasks, {}. Only suggestions; adapt inputs.',
     "search_bugs": 'Retrieve similar bug patterns, {"hypothesis":"..."}. Advisory.',
     "neighbor_search": 'Search nearby valid numeric and structured inputs based on previous passed tests; {"limit":24}. Trusted local validator only.',
@@ -274,6 +275,9 @@ class Session:
         return self._batch([{"stdin":s} for s in result],True,"neighbor_search",start)
 
     def _dispatch(self,name,args,start):
+        if name=="rag_replay":
+            from .rag_replay import session_replay
+            return session_replay(self,args,start)
         if name=="neighbor_search":
             return self._neighbors(args,start)
         if name=="try_test":
@@ -283,11 +287,21 @@ class Session:
                 raise ToolInputError("unknown arguments")
             return self._batch(args.get("inputs"),args.get("stop_on_hit",True),name,start)
         if name=="generate_and_test":
-            if set(args)-{"code","stop_on_hit"}:
+            if set(args)-{"code","stop_on_hit","templates"}:
                 raise ToolInputError("unknown arguments")
             code=args.get("code")
             if not isinstance(code,str) or not 1<=len(code)<=MAX_GENERATOR:
                 raise ToolInputError("invalid generator source length")
+            templates=args.get("templates",False)
+            if type(templates) is not bool:
+                raise ToolInputError("templates must be boolean")
+            if templates:
+                library=Path(__file__).with_name("stress_templates.py").read_text(encoding="utf-8")
+                # All library loading and arbitrary generator execution occur
+                # inside the same existing Docker sandbox, never on the host.
+                code=("import types as _types\nstress=_types.ModuleType('stress')\n"
+                      "exec(compile("+repr(library)+",'stress_templates.py','exec'),stress.__dict__)\n"
+                      "exec(compile("+repr(code)+",'generator.py','exec'),globals())\n")
             r=sandbox.run_script(code,timeout_s=8,memory_mb=256)
             if r["status"]!="OK":
                 return {"status":"generator_error","execution":r["status"],
