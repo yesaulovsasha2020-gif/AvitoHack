@@ -2,7 +2,8 @@
 import hashlib
 import json
 
-MATH={"find_hash_collision","find_double_hash_collision","aggregate_examples"}
+MATH={"find_hash_collision","find_double_hash_collision","aggregate_examples",
+      "math_operation","hashmap_attack","hash_preimage"}
 JUDGE={"try_test","try_tests","generate_and_test","stress_test","neighbor_search","rag_replay"}
 
 
@@ -13,6 +14,13 @@ def observation(tool,result):
         prepared={k:result[k] for k in ("strings","hashes","parameters","base","mod","examples") if k in result}
         if not prepared and result.get("artifact"):
             prepared=result["artifact"]
+    if actual in {"math_operation","hashmap_attack","hash_preimage"} and result.get("status") in ("ok","found"):
+        # A successful bounded computation prepares evidence, not a judge hit.
+        # Artifact identity is stable across compact feedback/history.
+        if result.get("artifact"):
+            prepared=result["artifact"]
+        else:
+            prepared={k:v for k,v in result.items() if k not in ("budget","next_action","advisory")}
     if actual in ("diagnose","analyze_source"):
         reports=result.get("reports",[result])
         findings=[{"input_id":r.get("input_id"),"findings":r["findings"]} for r in reports if r.get("findings")]
@@ -76,8 +84,12 @@ def procedures(problem,tools):
             selected["cpp_runtime"]="Use UBSan for arithmetic/undefined behavior and ASan for memory errors. Choose a valid input reaching the suspicious line; recheck ordinary execution."
         elif language=="python":
             selected["python_runtime"]="Use AST hints to choose a suspicious operation, then dev-mode traceback on valid input. Python dev-mode does not detect general logical errors."
-    if MATH.intersection(tools):
-        selected["math_fragments"]="Extract actual hash parameters, arithmetic, alphabet and allowed lengths. A verified_collision proves only hash equality; serialize complete valid stdin and ask the ordinary judge."
+    if {"find_hash_collision","find_double_hash_collision","aggregate_examples","hash_preimage"}.intersection(tools):
+        selected["math_fragments"]="Match actual encoding, hash parameters, alphabet and lengths. A mathematical match is not a judge verdict; serialize valid stdin."
+    if "math_operation" in tools:
+        selected["number_theory"]="Compute exact integer constraints; choose legal solutions from the returned progression. No_solution applies only to the supplied equation."
+    if "hashmap_attack" in tools:
+        selected["bucket_model"]="Use only the actual local container assumptions and legal key range. A fixed synthetic bucket collision does not establish real resizing behavior or CPU TLE."
     if "stress_test" in tools:
         selected["shared_generator"]="Reuse the installed generator with new seeds before rewriting it. Mix small boundary/exhaustive families with valid large structures for complexity bugs."
     return selected

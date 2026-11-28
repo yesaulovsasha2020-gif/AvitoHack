@@ -7,7 +7,7 @@ from .quota import Quota, QuotaExceeded
 from . import model
 from .protocol import parse_action, contract, completion_content, test_plan
 from .api_errors import error_info
-from .feedback import compact_attempt, compact_result, compact_prompt_feedback, prompt_rows
+from .feedback import compact_attempt, compact_result, compact_prompt_feedback, prompt_rows, MATH
 from .search_state import observation,record_round,procedures,plan_feedback
 
 SYSTEM = Path(__file__).with_name("QWEN_PROMPT.txt").read_text(encoding="utf-8")
@@ -25,8 +25,7 @@ def messages(session,feedback=None,*,allow_rag=True,allow_coverage=True,allow_di
         tools.pop("analyze_source",None)
     if getattr(session,"compact_tools",False):
         keep={"try_tests","generate_and_test","stress_help","stress_test","budget","get_artifact","history",
-              "find_hash_collision","find_double_hash_collision","aggregate_examples",
-              "diagnose","analyze_source"}
+              "diagnose","analyze_source"} | MATH
         tools={k:v for k,v in tools.items() if k in keep}
     if hasattr(session,"benchmark_context"):
         for name in ("budget","neighbor_search","rag_replay","analyze_source","try_test"):

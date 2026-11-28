@@ -56,9 +56,9 @@
       "unordered_map",
       "unordered_set"
     ],
-    "hint": "Hash containers can have implementation-dependent worst-case performance. Compare permitted distributions, sizes and duplicates under the actual isolated judge; confirm CPU TLE, not wall timeout.",
+    "hint": "For local contest hash containers, test permitted distributions. hashmap_attack constructs keys for a fixed identity-hash bucket model only; actual hashing/resizing is implementation-dependent. Confirm CPU TLE with the ordinary judge.",
     "source": "https://codeforces.com/blog/entry/62393",
-    "tool": null
+    "tool": "hashmap_attack"
   },
   {
     "id": "xor_aggregate",
@@ -81,5 +81,55 @@
     "hint": "Distinct multisets can have the same sum and length. Check whether the solution incorrectly treats this summary as a unique representation.",
     "source": null,
     "tool": "aggregate_examples"
+  },
+  {
+    "id": "number_theory",
+    "signals": [
+      "gcd",
+      "lcm",
+      "egcd",
+      "extended_gcd",
+      "__gcd",
+      "std::gcd",
+      "std::lcm",
+      "mod",
+      "modulo",
+      "modulus",
+      "powmod",
+      "modinv",
+      "inverse",
+      "crt",
+      "diophantine",
+      "prime",
+      "primes",
+      "factorization",
+      "factorize",
+      "нод",
+      "нок",
+      "простое число",
+      "простые числа",
+      "остаток",
+      "по модулю",
+      "диофантово"
+    ],
+    "hint": "Use exact math_operation arithmetic for relevant divisibility, modular constraints, primes and factors; calculations are not a counterexample.",
+    "source": null,
+    "tool": "math_operation"
+  },
+  {
+    "id": "hash_preimage",
+    "signals": [
+      "hash",
+      "hashes",
+      "rolling_hash",
+      "polyhash",
+      "polynomial",
+      "хеш",
+      "hash1",
+      "hash2"
+    ],
+    "hint": "If the target compares to a specific polynomial hash, hash_preimage can search a bounded finite alphabet/length domain. Respect actual encoding and check truncation.",
+    "source": null,
+    "tool": "hash_preimage"
   }
 ]

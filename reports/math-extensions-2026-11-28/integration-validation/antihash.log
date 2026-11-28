@@ -1,0 +1,33 @@
+test_adapter (test_anti_hash.AntiHashTests) ... ok
+test_aggregate (test_anti_hash.AntiHashTests) ... ok
+test_detector (test_anti_hash.AntiHashTests) ... ok
+test_double_adapter_and_suffix (test_anti_hash.AntiHashTests) ... ok
+test_double_detector (test_anti_hash.AntiHashTests) ... ok
+test_double_exhaustion_and_invalid (test_anti_hash.AntiHashTests) ... ok
+test_double_large_composition (test_anti_hash.AntiHashTests) ... ok
+test_double_large_suffix (test_anti_hash.AntiHashTests) ... ok
+test_double_small (test_anti_hash.AntiHashTests) ... ok
+test_fixed_small_mods (test_anti_hash.AntiHashTests) ... ok
+test_invalid (test_anti_hash.AntiHashTests) ... ok
+test_large_prime (test_anti_hash.AntiHashTests) ... ok
+test_not_found (test_anti_hash.AntiHashTests) ... ok
+test_overflow (test_anti_hash.AntiHashTests) ... ok
+test_redundant_hash_budget_and_explicit_methods (test_anti_hash.AntiHashTests) ... ok
+test_redundant_hashes_use_full_available_prefix (test_anti_hash.AntiHashTests) ... ok
+test_suffix_and_first (test_anti_hash.AntiHashTests) ... ok
+test_progressions_and_policy (test_extensions.BucketTests) ... ok
+test_rejects_bad_bounds (test_extensions.BucketTests) ... ok
+test_diophantine_signed_zero_and_family (test_extensions.NumberTheoryTests) ... ok
+test_generalized_crt (test_extensions.NumberTheoryTests) ... ok
+test_inverse_powmod_and_congruence_exhaustive (test_extensions.NumberTheoryTests) ... ok
+test_large_bounds_and_malformed (test_extensions.NumberTheoryTests) ... ok
+test_prime_and_factorization (test_extensions.NumberTheoryTests) ... ok
+test_signed_gcd_lcm_bezout (test_extensions.NumberTheoryTests) ... ok
+test_budget_and_time_distinguish_incomplete (test_extensions.PreimageTests) ... ok
+test_exhaustive_matches_and_fixed_length (test_extensions.PreimageTests) ... ok
+test_invalid_args (test_extensions.PreimageTests) ... ok
+
+----------------------------------------------------------------------
+Ran 28 tests in 0.984s
+
+OK

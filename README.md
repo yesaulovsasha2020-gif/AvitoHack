@@ -193,3 +193,10 @@ New bounded graph fragments: connected parallel edges, layered equal shortest pa
 ## Lean-agent
 
 В task-oriented benchmark Qwen получает сокращённый каталог: try_tests, generate_and_test, stress_test (при наличии генератора), stress_help, search_examples, run_solution, history, get_artifact, разрешённые diagnostics/coverage и релевантные math tools. RAG replay, neighbor_search и Python AST выполняет контроллер; budget уже включён в контекст. Для внешних задач сохранены инструменты judge. Старый try_test совместимо преобразуется в одноэлементный try_tests. Старые ручные CLI сохранены. Новый прогон — новый каталог, прежняя общая quota.
+
+Optional relevant math tools now also include `math_operation` (exact number
+theory), `hashmap_attack` (synthetic fixed-bucket key progression) and
+`hash_preimage` (bounded finite polynomial-hash search). These prepare
+advisory fragments, not confirmed countertests. See [anti_hash/README.md](anti_hash/README.md).
+
+Совместимость математических инструментов с обеими ролями параллельного поиска и compact-tools проверена; [отчёт объединённой версии](reports/math-extensions-2026-11-28/README.md).
