@@ -39,11 +39,16 @@
       "hash2",
       "mod1",
       "mod2",
-      "pair<"
+      "hash_1",
+      "hash_2",
+      "mod_1",
+      "mod_2",
+      "base1",
+      "base2"
     ],
-    "hint": "A collision in one component is insufficient. Verify all compared components. Consider composition or lattice methods for fixed bases/moduli; the local tool does not implement these advanced methods.",
+    "hint": "Verify collisions in both polynomial components. Use bounded direct search or compose equal-length blocks colliding in one hash and search the other. Composition often requires longer strings; respect the allowed input length. Lattice reduction is not implemented.",
     "source": "https://codeforces.com/blog/entry/129538",
-    "tool": null
+    "tool": "find_double_hash_collision"
   },
   {
     "id": "unordered_container",

@@ -1,4 +1,5 @@
 import unittest
+from anti_hash import find_double_hash_collision
 from anti_hash import detect, find_hash_collision, aggregate_examples, tool_call
 
 
@@ -67,6 +68,67 @@ class AntiHashTests(unittest.TestCase):
         ids = {x["id"] for x in detect("uint64_t hash; unordered_map<int,int> m;")}
         self.assertTrue({"rolling_birthday","overflow_thue_morse","unordered_container"} <= ids)
         self.assertEqual(detect("int main() { return 0; }"), [])
+
+    def assert_double_pair(self, r, params, alphabet, length):
+        self.assertEqual(r["status"], "found", r)
+        a,b = r["strings"]
+        self.assertNotEqual(a,b)
+        self.assertEqual(len(a),length)
+        self.assertEqual(len(b),length)
+        self.assertTrue(set(a+b) <= set(alphabet))
+        values = [[sum(ord(c)*pow(base,length-i-1,mod)
+                        for i,c in enumerate(s))%mod for base,mod in params]
+                  for s in (a,b)]
+        self.assertEqual(values[0],values[1])
+        self.assertEqual(values,r["hashes"])
+
+    def test_double_small(self):
+        r=find_double_hash_collision(31,101,37,103,length=8,budget=10000)
+        self.assert_double_pair(r,[(31,101),(37,103)],"abcdefghijklmnopqrstuvwxyz",8)
+        self.assertLessEqual(r["attempts"],10000)
+
+    def test_double_large_composition(self):
+        r=find_double_hash_collision(31,1000000007,37,1000000009,length=160,seed=7)
+        self.assert_double_pair(r,[(31,1000000007),(37,1000000009)],
+                                "abcdefghijklmnopqrstuvwxyz",160)
+        self.assertEqual(r["method"],"compose")
+        self.assertLessEqual(r["attempts"],200000)
+
+    def test_double_large_suffix(self):
+        r=find_double_hash_collision(911382323,1000000007,972663749,1000000009,
+                                     length=192,seed=7,suffix="abc",different_first=True)
+        self.assert_double_pair(r,[(911382323,1000000007),(972663749,1000000009)],
+                                "abcdefghijklmnopqrstuvwxyz",192)
+        a,b=r["strings"]
+        self.assertNotEqual(a[0],b[0])
+        self.assertTrue(a.endswith("abc") and b.endswith("abc"))
+        self.assertLessEqual(r["attempts"],200000)
+
+    def test_double_detector(self):
+        self.assertTrue(any(x["tool"]=="find_double_hash_collision"
+                            for x in detect("int mod1, mod2;")))
+        self.assertEqual(detect("std::pair<int,int> x;"),[])
+
+    def test_double_exhaustion_and_invalid(self):
+        r=find_double_hash_collision(31,1000000007,37,1000000009,
+                                     alphabet="ab",length=1,budget=2)
+        self.assertEqual(r["status"],"not_found")
+        self.assertNotIn("strings",r)
+        self.assertLessEqual(r["attempts"],2)
+        for args in ({"mod2":1},{"budget":200001},{"length":0},
+                     {"alphabet":"aa"},{"different_first":1},{"suffix":"?"},{"method":"bad"}):
+            result=tool_call("find_double_hash_collision",
+                             dict({"base1":31,"mod1":101,"base2":37,"mod2":103},**args))
+            self.assertEqual(result["status"],"invalid",result)
+
+    def test_double_adapter_and_suffix(self):
+        r=tool_call("find_double_hash_collision",{"base1":31,"mod1":101,
+                    "base2":37,"mod2":103,"length":10,"budget":20000,
+                    "suffix":"abc","different_first":True})
+        self.assert_double_pair(r,[(31,101),(37,103)],"abcdefghijklmnopqrstuvwxyz",10)
+        a,b=r["strings"]
+        self.assertNotEqual(a[0],b[0])
+        self.assertTrue(a.endswith("abc") and b.endswith("abc"))
 
     def test_adapter(self):
         r=tool_call("find_hash_collision", {"base":31,"mod":101,"length":5})
