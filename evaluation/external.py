@@ -180,7 +180,10 @@ def expected_output(task,stdin,generated):
     if sample is not None and sample["stdout"] is not None:
         return sample["stdout"],"official_sample"
     if "oracle" in task.supplied:
-        r=execute(task.supplied["oracle"],stdin,timeout=max(8,task.judge["time_limit_s"]))
+        # Supplied reference uses the declared task memory, not execute's
+        # default. The existing reference time allowance remains unchanged.
+        r=execute(task.supplied["oracle"],stdin,timeout=max(8,task.judge["time_limit_s"]),
+                  memory=task.judge["memory_limit_mb"])
         if r["status"]=="OK":
             return r["stdout"],"trusted_oracle" if task.trusted else "provisional_oracle"
         return None,"oracle_failed"
