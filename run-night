@@ -2,12 +2,17 @@
 # Run from any directory. No API calls unless the "run" subcommand is chosen.
 set -euo pipefail
 cd "$(dirname "$(readlink -f "$0")")"
+module=agent.launch
+if [[ "${1:-}" == benchmark ]]; then
+    module=agent.bench
+    shift
+fi
 if [[ -n "${AVITOHACK_PYTHON:-}" ]]; then
-    exec "$AVITOHACK_PYTHON" -m agent.launch "$@"
+    exec "$AVITOHACK_PYTHON" -m "$module" "$@"
 fi
 for py in .venv/bin/python "$HOME/Development/AvitoHack/.venv/bin/python" python3; do
     if "$py" -c 'import numpy, openai' >/dev/null 2>&1; then
-        exec "$py" -m agent.launch "$@"
+        exec "$py" -m "$module" "$@"
     fi
 done
 echo 'Python with numpy/openai not found. Install requirements.txt or set AVITOHACK_PYTHON.' >&2

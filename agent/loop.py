@@ -39,11 +39,11 @@ def messages(session,feedback=None,*,allow_rag=True,allow_coverage=True):
     context=session.context()
     tools=dict(context["tools"])
     if not allow_rag:
-        tools.pop("search_examples")
-        tools.pop("search_bugs")
+        tools.pop("search_examples",None)
+        tools.pop("search_bugs",None)
         tools.pop("rag_replay",None)
     if not allow_coverage:
-        tools.pop("get_coverage")
+        tools.pop("get_coverage",None)
     # Keep full problem/source but short recent feedback. No ever-growing
     # chat transcript; history is accessible via the history tool.
     recent=[]
@@ -53,6 +53,12 @@ def messages(session,feedback=None,*,allow_rag=True,allow_coverage=True):
                  recent=recent,last_hypothesis=session.state.get("last_hypothesis",""))
     if "judge" in context:
         content["judge"]=context["judge"]
+    if hasattr(session,"benchmark_context"):
+        content["task_progress"]=session.benchmark_context
+        content["recent_attempts"]=[{"tool":r["tool"],"args":bounded(r.get("args") or {},500),
+                                      "result":bounded(r["result"],900)} for r in session.trace(4)]
+        # Avoid repeating complete tool results in the request.
+        content.pop("recent",None)
     if session.state.get("stalled_rounds",0)>=2:
         content["search_directive"]=(
             "Previous single-input attempts failed. Use generate_and_test now. "
@@ -61,15 +67,30 @@ def messages(session,feedback=None,*,allow_rag=True,allow_coverage=True):
     if feedback:
         content["protocol_feedback"]=str(feedback)[:500]
     system=SYSTEM
+    if hasattr(session,"benchmark_context"):
+        system += ("\nAnalyze the actual submitted code carefully before selecting a tool. "
+                   "State a concrete faulty invariant or line and predict the failure. "
+                   "The controller chooses the next unsolved submission. Task preparation "
+                   "and shared automatic tests have already been attempted. Do not recreate "
+                   "a provided reference or repeat completed searches. Focus on the current solution; "
+                   "prefer systematic families, especially for complexity bugs.")
     if context["problem"].get("judge_mode")=="external":
-        system += (
-            "\nExternal task: a trusted evaluator may be absent. Use install_judge to propose "
-            "an isolated validator and independent oracle(s), and if necessary a semantic checker. "
-            "Generated judge outputs are provisional evidence, not proof. For a unique-output "
-            "problem you may propose tokens comparison. Prefer independently designed oracles "
-            "that do not copy the target code. When you have a reproducible candidate with "
-            "strong evidence, you may finish even if verified is impossible. Do not claim "
-            "a candidate is verified. For multiple valid outputs use semantic checker.")
+        if hasattr(session,"benchmark_context") and "oracle" in context.get("judge",{}).get("supplied_components",[]):
+            system += (
+                "\nThe organizer's correct reference is already installed. Do NOT write a new "
+                "oracle or attempt to change the supplied reference. If missing or incorrect, "
+                "repair only the input validator or semantic checker with install_judge. "
+                "Use tokens comparison only for unique outputs. Generated validation/checking "
+                "is provisional; never claim an unreviewed candidate is verified.")
+        else:
+            system += (
+                "\nExternal task: a trusted evaluator may be absent. Use install_judge to propose "
+                "an isolated validator and independent oracle(s), and if necessary a semantic checker. "
+                "Generated judge outputs are provisional evidence, not proof. For a unique-output "
+                "problem you may propose tokens comparison. Prefer independently designed oracles "
+                "that do not copy the target code. When you have a reproducible candidate with "
+                "strong evidence, you may finish even if verified is impossible. Do not claim "
+                "a candidate is verified. For multiple valid outputs use semantic checker.")
     return [{"role":"system","content":system},{"role":"user","content":dump(content)}]
 
 
@@ -122,7 +143,7 @@ def parse_action(content):
 
 
 def run_loop(session,*,quota=None,chat=None,max_rounds=10,max_tokens=1200,
-             deadline=None,allow_rag=True,allow_coverage=True):
+             deadline=None,allow_rag=True,allow_coverage=True,stop_on_candidate=False):
     """Run Qwen (or injected test backend) through exactly the manual tools."""
     quota=quota if quota is not None else Quota()
     chat=chat if chat is not None else model.chat
@@ -138,11 +159,15 @@ def run_loop(session,*,quota=None,chat=None,max_rounds=10,max_tokens=1200,
         disabled.update(("search_examples","search_bugs","rag_replay"))
     if not allow_coverage:
         disabled.add("get_coverage")
-    while (not session.solved and session.available() and not session.state["finished"]
+    def done():
+        return session.solved or (stop_on_candidate and getattr(session,"has_candidate",False))
+    while (not done() and session.available() and not session.state["finished"]
            and session.state["rounds"]<max_rounds):
         if deadline is not None and time.monotonic()>=deadline:
             status="deadline"
             break
+        if hasattr(session,"benchmark_context") and hasattr(quota,"remaining"):
+            session.benchmark_context["token_budgets"]=quota.remaining()
         request=messages(session,feedback,allow_rag=allow_rag,allow_coverage=allow_coverage)
         try:
             key,cap=quota.reserve(request,max_tokens)
@@ -151,6 +176,10 @@ def run_loop(session,*,quota=None,chat=None,max_rounds=10,max_tokens=1200,
             break
         session.state["rounds"]+=1
         session.save()
+        if hasattr(session,"benchmark_context"):
+            trace_append(session.state_path.parent/"requests.jsonl",{
+                "round":session.state["rounds"],"reservation_id":key,"max_tokens":cap,
+                "messages":request})
         try:
             response=chat(request,max_tokens=cap,stream=False)
         except Exception as exc:
@@ -159,6 +188,9 @@ def run_loop(session,*,quota=None,chat=None,max_rounds=10,max_tokens=1200,
             session.state["last_api_error"]={"type":type(exc).__name__,
                                             "status_code":getattr(exc,"status_code",None)}
             session.save()
+            trace_append(session.state_path.parent/"rounds.jsonl",{
+                "round":session.state["rounds"],"reservation_id":key,
+                "api_error":session.state["last_api_error"]})
             break
         usage=getattr(response,"usage",None)
         quota.settle(key,usage)
@@ -193,12 +225,12 @@ def run_loop(session,*,quota=None,chat=None,max_rounds=10,max_tokens=1200,
             if c["tool"] in disabled:
                 feedback="Requested tool is disabled in this experiment."
                 continue
-            result=session.call(c["tool"],c["args"])
+            result=session.call(c["tool"],c["args"],origin="model")
             if c["tool"] in ("generate_and_test","try_tests") and result.get("checked",0)>1:
                 batch_used=True
-            if session.solved or result["status"]=="budget_exceeded":
+            if done() or result["status"]=="budget_exceeded":
                 break
-        if not session.solved:
+        if not done():
             session.state["stalled_rounds"]=0 if batch_used else session.state.get("stalled_rounds",0)+1
             external=session.problem.get("judge_mode")=="external"
             ready=not external or "validator" in session.task.supplied or "validator" in session.generated
@@ -206,19 +238,19 @@ def run_loop(session,*,quota=None,chat=None,max_rounds=10,max_tokens=1200,
                 and "neighbor_search" in session.tools and session.available() and ready):
                 session.state["auto_neighbors"]=True
                 session.save()
-                session.call("neighbor_search",{"limit":24})
-            if (not session.solved and session.state["stalled_rounds"]>=3
+                session.call("neighbor_search",{"limit":24},origin="auto")
+            if (not done() and session.state["stalled_rounds"]>=3
                 and allow_rag and ready and not session.state.get("auto_rag_replay")
                 and "rag_replay" in session.tools and session.available()):
                 session.state["auto_rag_replay"]=True
                 session.save()
-                session.call("rag_replay",{"limit":12,"method":"adapted"})
-            if (not session.solved and session.state["stalled_rounds"]>=3 and
+                session.call("rag_replay",{"limit":12,"method":"adapted"},origin="auto")
+            if (not done() and session.state["stalled_rounds"]>=3 and
                 allow_rag and not session.state.get("auto_rag") and session.available()):
                 session.state["auto_rag"]=True
                 session.save()
-                session.call("search_examples",{})
-            if (not session.solved and session.state["stalled_rounds"]>=4 and
+                session.call("search_examples",{},origin="auto")
+            if (not done() and session.state["stalled_rounds"]>=4 and
                 allow_coverage and not session.state.get("auto_coverage") and session.available()):
                 session.state["auto_coverage"]=True
                 session.save()
@@ -227,12 +259,14 @@ def run_loop(session,*,quota=None,chat=None,max_rounds=10,max_tokens=1200,
                             if r["solution_id"]==session.id and r["fingerprint"]==fp
                             and r["status"]=="passed" and r["input_bytes"]<=1024*1024]
                 if candidates:
-                    session.call("get_coverage",{"inputs":[{"input_id":candidates[0]["input_hash"]}]})
+                    session.call("get_coverage",{"inputs":[{"input_id":candidates[0]["input_hash"]}]},origin="auto")
             session.save()
     if session.solved:
         status="verified"
     elif status=="not_found" and getattr(session,"has_candidate",False):
         status="candidate"
+    elif status=="not_found" and hasattr(session,"benchmark_context") and session.state["finished"]:
+        status="model_finished"
     elif status=="not_found" and (not session.available() or session.state["rounds"]>=max_rounds):
         status="budget_exceeded"
     return dict(solution_id=session.id,status=status,budget=session.budget(),

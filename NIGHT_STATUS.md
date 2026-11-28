@@ -90,3 +90,9 @@
 - В agent loop добавлен rag_replay, автоматический replay при stagnation, отключаемый --no-rag. Для unknown tasks с validator фильтрация по формату предварительная; статус provisional не повышается.
 - Универсальная библиотека stress_templates с 6 типами генераторов, доступная внутри generate_and_test при templates=true. Нет task IDs/хардкода тестов. 97/97 автотестов, в том числе реальный Docker. Новых запросов Qwen нет. Эффект библиотеки на Qwen не проверен.
 - Лексическая релевантность слабая для нескольких русских задач, форматная совместимость низкая. Семантическую адаптацию посредством Qwen пока не измеряли.
+
+## Финальная структура benchmark
+- agent.bench: отдельные задачи с предоставленным эталоном, общая подготовка генератора/валидатора, samples + mutations + RAG + seeded stress, справедливые проходы только по оставшимся решениям, task/solution/global quota. Полные запросы и ответы, origins model/auto, report.md, timeline.md, report.json.
+- ./run-night benchmark plan/run/report/export; описание BENCHMARK.md. Импорт внешних задач с --include-reference.
+- Демонстрация results/benchmark-smoke-v1: 3/5 на задаче 2, real Docker + mock API, без расхода Qwen. Не оценка автономного Qwen.
+- Полный бенчмарк оставлен пользователю; закрытый набор и официальный формат не проверены.

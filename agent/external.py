@@ -123,6 +123,12 @@ class ExternalSession(Session):
         solutions=self.task.solutions if self.state["config"]["share"] else [self.solution]
         for s in solutions:
             old=self.store.lookup(self.task,s,stdin)
+            if getattr(self,"skip_solved",False) and (self.store.verified(self.task,s) or
+                    (getattr(self,"skip_candidates",False) and any(
+                        r.get("evidence",{}).get("validity") in ACCEPTED_VALIDITY
+                        for r in candidate_rows(self.store,self.task,s)))):
+                checked[s["id"]]={"status":"already_solved","input_hash":digest(stdin)}
+                continue
             if old and old["status"]=="verified":
                 checked[s["id"]]=old
                 continue
@@ -136,7 +142,7 @@ class ExternalSession(Session):
             result.setdefault("evidence",{})["judge_revision"]=revision
             if result["evidence"].get("validity")=="provisional_validator":
                 result["evidence"]["sample_check"]=self.state.get("judge_sample_check")
-            checked[s["id"]]=self.store.append(self.task,s,stdin,result,strategy=self.mode+":"+strategy)
+            checked[s["id"]]=self.store.append(self.task,s,stdin,result,strategy=self.check_strategy(strategy))
         target=checked[self.id]
         verdicts={sid:r.get("verdict") for sid,r in checked.items() if r["status"]=="verified"}
         return {"status":target["status"],"verdict":target.get("verdict"),

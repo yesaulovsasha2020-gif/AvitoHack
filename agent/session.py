@@ -44,7 +44,7 @@ def dump(value):
 
 def trace_append(path, value):
     with path.open("a",encoding="utf-8") as file:
-        file.write(dump(value)+"\n")
+        file.write(dump({"at":time.time(),**value})+"\n")
         file.flush()
         import os
         os.fsync(file.fileno())
@@ -141,6 +141,11 @@ class Session:
         self.state["tests"]+=1
         self.save()
 
+    def check_strategy(self,strategy):
+        if hasattr(self,"benchmark_stage"):
+            return getattr(self,"call_origin","auto")+":"+self.benchmark_stage+":"+strategy
+        return self.mode+":"+strategy
+
     def _check(self,stdin,strategy):
         previous=self.store.lookup(self.task,self.solution,stdin)
         if previous is not None and previous["status"] in ("passed","invalid"):
@@ -151,7 +156,8 @@ class Session:
         self._consume_test()
         rows=check_group(self.task,stdin,self.store,
                          solution_id=None if self.state["config"]["share"] else self.id,
-                         strategy=self.mode+":"+strategy)
+                         strategy=self.check_strategy(strategy),
+                         unsolved_only=getattr(self,"skip_solved",False))
         target=rows[self.id]
         verdicts={sid:r.get("verdict") for sid,r in rows.items()
                   if r["status"]=="verified"}
@@ -176,7 +182,7 @@ class Session:
         seen=set()
         cfg=self.state["config"]
         for stdin in texts:
-            if self.budget()["tests_left"]<=0 or (
+            if self.budget()["tests_left"]<=0 or time.monotonic()>=getattr(self,"hard_deadline",float("inf")) or (
                 self.state["active_s"]+time.monotonic()-start>=cfg["max_time"]):
                 break
             key=digest(stdin)
@@ -275,6 +281,17 @@ class Session:
         return self._batch([{"stdin":s} for s in result],True,"neighbor_search",start)
 
     def _dispatch(self,name,args,start):
+        if name=="stress_test" and hasattr(self,"benchmark_generator"):
+            from .generator import generate
+            if set(args)-{"seed","count","stop_on_hit"}:
+                raise ToolInputError("invalid stress_test arguments")
+            count=args.get("count",32)
+            if type(count) is not int or not 1<=count<=64:
+                raise ToolInputError("count must be 1..64")
+            cases,info=generate(self.benchmark_generator,args.get("seed",0),count)
+            if cases is None:
+                return info
+            return self._batch([{"stdin":s} for s in cases],args.get("stop_on_hit",True),"stress_test",start)
         if name=="rag_replay":
             from .rag_replay import session_replay
             return session_replay(self,args,start)
@@ -345,11 +362,12 @@ class Session:
             return {"status":"ok",**self.budget()}
         raise ToolInputError("unknown tool")
 
-    def call(self,name,args):
+    def call(self,name,args,*,origin="manual"):
         if not self.available():
             return {"status":"budget_exceeded",**self.budget()}
         start=time.monotonic()
         self.state["calls"]+=1
+        self.call_origin=origin
         self.save()
         try:
             if not isinstance(name,str) or not isinstance(args,dict):
@@ -366,7 +384,9 @@ class Session:
         result["budget"]=self.budget()
         # Tool args are limited by the caller; only store previews for large
         # literals, exact inputs are already persisted in the corpus.
-        trace_append(self.trace_path,{"tool":name,"args":bounded(args,18000) if isinstance(args,dict) else None,
+        trace_append(self.trace_path,{"tool":name,"origin":origin,
+                                      "round":self.state["rounds"],"elapsed_s":round(time.monotonic()-start,3),
+                                      "args":bounded(args,18000) if isinstance(args,dict) else None,
                                       "result":result})
         return result
 

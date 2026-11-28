@@ -1,0 +1,174 @@
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from types import SimpleNamespace
+from zipfile import ZipFile
+
+from agent.bench import config_for,execute,scope_for,scope_root
+from agent.launch import task_map,manifest_from_folder,export_run
+from agent.quota import Quota,QuotaExceeded
+from evaluation.dataset import DATA
+from evaluation.external import load_manifest
+from test_external_agent import fixture,VALIDATOR,ORACLE,SRC
+
+
+def reply(value,output=10):
+    return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(
+        content=json.dumps(value)))],usage=SimpleNamespace(prompt_tokens=20,completion_tokens=output))
+
+
+class BenchmarkTests(unittest.TestCase):
+    def config(self,tasks,ids,manifest=None,trust=False,**options):
+        defaults=dict(random_tests=0,bootstrap_tests=0,rag_tests=0,rag=False,coverage=False,
+                      first_rounds=1,max_rounds=2,max_tokens=50,auto_seconds=60,max_time=60)
+        return config_for(tasks,ids,manifest,trust,**(defaults|options))
+
+    def test_scopes_are_persistent_and_atomic(self):
+        with tempfile.TemporaryDirectory() as name:
+            path=Path(name)/"quota.json"
+            q=Quota(path,output_limit=1000)
+            scopes={"task":{"output":60},"solution":{"output":30}}
+            key,cap=q.reserve([{"role":"user","content":"test"}],100,scopes=scopes)
+            self.assertEqual(cap,30)
+            q.settle(key,{"prompt_tokens":12,"completion_tokens":20})
+            q=Quota(path,output_limit=1000)
+            key,cap=q.reserve([],100,scopes=scopes)
+            self.assertEqual(cap,10)
+            q.settle(key)
+            self.assertEqual(q.scoped_summary("solution")["output"],30)
+            with self.assertRaisesRegex(QuotaExceeded,"scope output: solution"):
+                q.reserve([],1,scopes=scopes)
+            key,cap=q.reserve([],100,scopes={"task":{"output":60},"other":{"output":100}})
+            self.assertEqual(cap,30)
+            q.settle(key)
+            self.assertEqual(q.scoped_summary("task")["output"],60)
+            self.assertEqual(q.scoped_summary("task")["uncertain"],2)
+
+    def test_round_robin_and_resume_and_task_isolation(self):
+        with tempfile.TemporaryDirectory() as name:
+            root=Path(name)/"run"
+            tasks=task_map()
+            cfg=self.config(tasks,["2","4"])
+            q=Quota(Path(name)/"quota.json",output_limit=5000)
+            calls=[]
+            def chat(messages,**kwargs):
+                p=json.loads(messages[1]["content"])
+                self.assertNotIn("reference_code",p["problem"])
+                self.assertIn("token_budgets",p["task_progress"])
+                sid=p["problem"]["id"]
+                calls.append(sid)
+                if sid.startswith("2-"):
+                    return reply({"hypothesis":"test repeated input","calls":[{"tool":"try_test","args":{"stdin":"12\n14\n"}}]})
+                return reply({"finish":True,"hypothesis":"no hypothesis"})
+            r=execute(root,tasks,cfg,q,chat=chat,notify=lambda _:None)
+            self.assertEqual(r["stop_reason"],"complete")
+            self.assertEqual(calls[:5],["2-1","2-2","2-3","2-4","2-5"])
+            self.assertEqual(calls[-5:],["4-1","4-2","4-3","4-4","4-5"])
+            self.assertTrue(all(x.startswith("2-") for x in calls[:-5]))
+            self.assertEqual(r["run_usage"]["requests"],len(calls))
+            self.assertTrue((root/"report.md").exists())
+            self.assertIn("model:try_test",r["tools"])
+            self.assertIn("auto:try_tests",r["tools"])
+            request=(root/"sessions/qwen/2-1/requests.jsonl").read_text()
+            self.assertIn("Analyze the actual submitted code",request)
+            self.assertNotIn("reference_code",request)
+            count=len(calls)
+            r2=execute(root,tasks,cfg,q,chat=chat,notify=lambda _:None)
+            self.assertEqual(len(calls),count)
+            self.assertEqual(r2["run_usage"],r["run_usage"])
+            with self.assertRaises(ValueError):
+                execute(root,tasks,dict(cfg,max_rounds=3),q,chat=chat)
+
+    def test_shared_generator_and_skip_solved_targets(self):
+        with tempfile.TemporaryDirectory() as name:
+            root=Path(name)/"run"
+            tasks=task_map()
+            cfg=self.config(tasks,["2"],random_tests=4,batch=4,max_rounds=1)
+            q=Quota(Path(name)/"quota.json",output_limit=10000)
+            called=[]
+            def chat(messages,**kwargs):
+                p=json.loads(messages[1]["content"])
+                if "requested" in p:
+                    called.append("setup")
+                    self.assertFalse(p["requested"]["validator"])
+                    self.assertTrue(p["requested"]["generator"])
+                    self.assertNotIn("problem",p)
+                    return reply({"generator":"import json\nprint(json.dumps(['1\\n1\\n','7\\n7\\n','213\\n413\\n','1\\n2\\n'][:count]))"})
+                called.append(p["problem"]["id"])
+                return reply({"finish":True,"hypothesis":"stop"})
+            r=execute(root,tasks,cfg,q,chat=chat,notify=lambda _:None)
+            self.assertEqual(called.count("setup"),1)
+            self.assertEqual(r["tasks"]["2"]["solutions"]["2-1"]["status"],"verified")
+            self.assertNotIn("2-1",called)
+            self.assertIn("auto:stress_test",r["tools"])
+            self.assertEqual(r["tools"]["model:install_generator"],1)
+            self.assertTrue((root/"tasks/2/generator.py").is_file())
+            self.assertEqual(r["tasks"]["2"]["solutions"]["2-1"]["first_verified_strategy"],"auto:random:stress_test")
+            exported=export_run(root,{"2":tasks["2"]},"local")
+            self.assertGreaterEqual(exported["count"],1)
+
+    def test_external_supplied_reference_provisional_validator(self):
+        with tempfile.TemporaryDirectory() as name:
+            path=Path(name)
+            f=fixture(path/"manifest.json")
+            data=json.loads(f.read_text())
+            data["problems"][0]["oracle"]=SRC(ORACLE)
+            f.write_text(json.dumps(data))
+            tasks=load_manifest(f,trust_judge=True)
+            cfg=self.config(tasks,["71"],str(f),True,random_tests=2,batch=2,max_rounds=1)
+            q=Quota(path/"quota.json",output_limit=10000)
+            called=[]
+            def chat(messages,**kwargs):
+                p=json.loads(messages[1]["content"])
+                called.append(p)
+                self.assertTrue(p["requested"]["validator"])
+                self.assertNotIn(ORACLE,json.dumps(messages))
+                return reply({"validator":VALIDATOR,
+                              "generator":"import json;print(json.dumps(['1 9\\n','3 2\\n'][:count]))"})
+            r=execute(path/"run",tasks,cfg,q,chat=chat,notify=lambda _:None)
+            self.assertEqual(len(called),1)
+            self.assertEqual(r["score"],{"verified":0,"candidate":1,"unsolved":0,"total":1})
+            self.assertEqual(r["tools"]["model:install_judge"],1)
+            self.assertEqual(export_run(path/"run",tasks,"external")["verified"],0)
+            candidate=export_run(path/"run",tasks,"external",True)
+            self.assertEqual(candidate["candidates"],1)
+            self.assertEqual(candidate["entries"]["71-1.in"]["evidence"]["expected_source"],"trusted_oracle")
+
+    def test_import_reference_only_explicitly(self):
+        d=manifest_from_folder(DATA,2,256,include_reference=True,default_comparison="tokens")
+        self.assertEqual(len(d["problems"]),10)
+        self.assertTrue(all("oracle" in t and len(t["solutions"])==5 for t in d["problems"]))
+        self.assertEqual(d["problems"][2]["time_limit_s"],.5)
+        self.assertEqual(d["problems"][0]["comparison"],"tokens")
+
+    def test_api_error_resume(self):
+        with tempfile.TemporaryDirectory() as name:
+            root=Path(name)/"run"
+            tasks=task_map()
+            cfg=self.config(tasks,["2"],max_rounds=1)
+            q=Quota(Path(name)/"quota.json",output_limit=10000)
+            def fail(messages,**kwargs):
+                raise RuntimeError("offline")
+            r=execute(root,tasks,cfg,q,chat=fail,notify=lambda _:None)
+            self.assertEqual(r["stop_reason"],"api_error")
+            self.assertEqual(r["run_usage"]["uncertain"],1)
+            called=[]
+            def resume(messages,**kwargs):
+                called.append(json.loads(messages[1]["content"])["problem"]["id"])
+                return reply({"finish":True,"hypothesis":"no test"})
+            r=execute(root,tasks,cfg,q,chat=resume,notify=lambda _:None)
+            self.assertEqual(r["stop_reason"],"complete")
+            self.assertNotIn("2-1",called)
+            self.assertEqual(r["run_usage"]["uncertain"],1)
+            errors=(root/"sessions/qwen/2-1/rounds.jsonl").read_text()
+            self.assertIn("api_error",errors)
+
+    def test_reject_solution_selector_and_missing_reference(self):
+        tasks=task_map()
+        with self.assertRaises(ValueError):
+            self.config(tasks,["2-1"])
+        with tempfile.TemporaryDirectory() as name:
+            f=fixture(Path(name)/"manifest.json")
+            with self.assertRaisesRegex(ValueError,"requires an organizer-supplied reference"):
+                self.config(load_manifest(f),["71"],str(f))

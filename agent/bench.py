@@ -1,0 +1,739 @@
+"""Task-oriented benchmark for contest problems with supplied reference answers.
+
+One task at a time; shared preparation and automatic probes, then fair
+round-robin model slices on unsolved submissions only. No API in plan/report.
+The existing sandbox, quota, corpus and tool registry remain authoritative.
+"""
+import argparse
+from collections import Counter
+import json
+from pathlib import Path
+import time
+
+from evaluation.dataset import digest, examples
+from evaluation.storage import RunStore
+from evaluation.external import ExternalTask, validator_result
+from evaluation import benchmark
+from . import contest, model
+from .external import ExternalSession, ACCEPTED_VALIDITY, candidate_rows
+from .generator import generate
+from .launch import task_map, fingerprint, write_json, export_run
+from .loop import run_loop
+from .night import run_lock
+from .offline import sample_candidates
+from .quota import Quota, QuotaExceeded
+from .session import Session, trace_append, bounded, dump
+
+
+DEFAULTS=dict(task_output=20000,task_input=60000,setup_output=5000,
+              solution_output=6000,setup_rounds=2,first_rounds=2,max_rounds=6,
+              max_tokens=1600,random_tests=128,batch=32,bootstrap_tests=24,
+              rag_tests=24,auto_seconds=180,max_tests=192,max_calls=40,
+              max_time=240,rag=True,coverage=True,stop_on_candidate=True)
+
+STRESS_TOOL=('Run the task-shared installed generator in Docker with '
+             '{"seed":1,"count":32,"stop_on_hit":true}. Max 64; change seed '
+             'for new inputs. Input generation is not proof of validity.')
+
+
+def config_for(tasks,targets,manifest,trust,**opts):
+    cfg=dict(DEFAULTS,**opts)
+    ids=targets or list(tasks)
+    if len(set(ids))!=len(ids) or any(pid not in tasks for pid in ids):
+        raise ValueError("benchmark selectors must be distinct task IDs, not solution IDs")
+    if manifest:
+        for pid in ids:
+            if "oracle" not in tasks[pid].supplied:
+                raise ValueError(f"{pid}: benchmark requires an organizer-supplied reference (oracle)")
+    for k in ("task_output","task_input","setup_output","solution_output","setup_rounds",
+              "first_rounds","max_rounds","max_tokens","batch","max_tests",
+              "max_calls","auto_seconds","max_time"):
+        if type(cfg[k]) is not int or cfg[k]<1:
+            raise ValueError("invalid "+k)
+    for k in ("random_tests","bootstrap_tests","rag_tests"):
+        if type(cfg[k]) is not int or cfg[k]<0:
+            raise ValueError("invalid "+k)
+    if not (cfg["task_output"]<=200000 and cfg["task_input"]<=1997645
+            and cfg["setup_output"]<=cfg["task_output"] and cfg["solution_output"]<=cfg["task_output"]
+            and cfg["first_rounds"]<=cfg["max_rounds"]<=100
+            and cfg["setup_rounds"]<=8 and cfg["max_tokens"]<=4096
+            and cfg["batch"]<=64 and cfg["bootstrap_tests"]<=64 and cfg["rag_tests"]<=64
+            and cfg["random_tests"]<=5000 and cfg["max_tests"]<=10000
+            and cfg["max_calls"]<=1000 and cfg["max_time"]<=3600 and cfg["auto_seconds"]<=3600):
+        raise ValueError("inconsistent benchmark limits")
+    return dict(cfg,version=1,kind="external" if manifest else "local",
+                dataset_fingerprint=fingerprint({pid:tasks[pid] for pid in ids}),
+                targets=ids,trust_judge=bool(trust))
+
+
+class ScopedQuota:
+    def __init__(self,quota,scopes):
+        self.quota=quota
+        self.scopes=scopes
+        self.blocked=None
+
+    def reserve(self,messages,max_tokens):
+        self.blocked=None
+        try:
+            return self.quota.reserve(messages,max_tokens,scopes=self.scopes)
+        except QuotaExceeded as exc:
+            self.blocked=str(exc)
+            raise
+
+    def settle(self,key,usage=None):
+        return self.quota.settle(key,usage)
+
+    def summary(self):
+        return self.quota.summary()
+
+    def remaining(self):
+        result={}
+        for scope,limits in self.scopes.items():
+            if limits:
+                usage=self.quota.scoped_summary(scope)
+                result[scope.rsplit(":",1)[-1]]={k:max(0,v-usage[k]) for k,v in limits.items()}
+        return result
+
+
+def scope_root(root):
+    return "benchmark:"+digest(str(Path(root).resolve()))[:24]
+
+
+def scope_for(root,pid):
+    return scope_root(root)+":task:"+pid
+
+
+def quota_for(root,pid,cfg,quota,phase):
+    task=scope_for(root,pid)
+    limits={scope_root(root):{},task:{"input":cfg["task_input"],"output":cfg["task_output"]}}
+    if phase=="setup":
+        limits[task+":setup"]={"output":cfg["setup_output"]}
+    else:
+        limits[task+":solution:"+phase]={"output":cfg["solution_output"]}
+    return ScopedQuota(quota,limits)
+
+
+def folder(root,pid):
+    p=root/"tasks"/pid
+    p.mkdir(parents=True,exist_ok=True)
+    return p
+
+
+def read_state(root,pid):
+    path=folder(root,pid)/"state.json"
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {
+        "stage":"samples","setup_rounds":0,"seed":0,"generated_requested":0,
+        "blocked_solutions":[],"finished":False}
+
+
+def save_state(root,pid,state):
+    write_json(folder(root,pid)/"state.json",state)
+
+
+def event(root,pid,kind,**data):
+    trace_append(root/"events.jsonl",dict(at=time.time(),task=pid,event=kind,**data))
+
+
+def task_samples(task):
+    return [s["stdin"] for s in task.samples] if isinstance(task,ExternalTask) else examples(task)
+
+
+def eligible_candidates(store,task,sol):
+    if not isinstance(task,ExternalTask):
+        return []
+    return [r for r in candidate_rows(store,task,sol)
+            if r.get("evidence",{}).get("validity") in ACCEPTED_VALIDITY]
+
+
+def solved_or_candidate(store,task,sol,cfg):
+    return bool(store.verified(task,sol) or
+                (cfg["stop_on_candidate"] and eligible_candidates(store,task,sol)))
+
+
+def remaining(root,task,cfg):
+    store=RunStore(root)
+    return [s["id"] for s in task.solutions if not solved_or_candidate(store,task,s,cfg)]
+
+
+def session_for(root,task,sid,cfg,mode,deadline):
+    cls=ExternalSession if isinstance(task,ExternalTask) else Session
+    # Automatic work gets its own session budget, separate from targeted LLM.
+    auto=mode=="manual"
+    s=cls(root,sid,task=task,mode=mode,share=True,
+          max_tests=max(256,cfg["random_tests"]+cfg["bootstrap_tests"]+cfg["rag_tests"]+64) if auto else cfg["max_tests"],
+          max_calls=min(1000,max(40,cfg["random_tests"]+16)) if auto else cfg["max_calls"],
+          max_time=cfg["auto_seconds"] if auto else cfg["max_time"])
+    s.skip_solved=True
+    s.skip_candidates=cfg["stop_on_candidate"]
+    s.hard_deadline=deadline
+    s.benchmark_stage="targeted" if mode=="qwen" else read_state(root,task.id)["stage"]
+    if isinstance(s,ExternalSession) and "oracle" in task.supplied:
+        s.tools["install_judge"]=(
+            'Install or repair provisional validator/checker only: '
+            '{"validator":"Python code printing VALID or INVALID",'
+            '"comparison":"tokens or unknown","checker":"Python semantic checker code"}. '
+            'Include only needed fields. The organizer reference is already installed; do not generate an oracle.')
+    if isinstance(s,ExternalSession) and s.shared_path.exists():
+        shared=json.loads(s.shared_path.read_text(encoding="utf-8"))
+        if shared.get("judge_revision")!=s.state.get("judge_revision"):
+            s.read_revision(shared["judge_revision"])
+            s.state.update(shared)
+            s.save()
+    path=folder(root,task.id)/"generator.py"
+    if path.exists():
+        s.benchmark_generator=path.read_text(encoding="utf-8")
+        s.tools["stress_test"]=STRESS_TOOL
+    if not cfg["rag"]:
+        for name in ("rag_replay","search_examples","search_bugs"):
+            s.tools.pop(name,None)
+    if not cfg["coverage"]:
+        s.tools.pop("get_coverage",None)
+    return s
+
+
+def auto_remaining_seconds(root,task,cfg):
+    states=root/"sessions"/"manual"
+    used=0
+    for sol in task.solutions:
+        p=states/sol["id"]/"state.json"
+        if p.exists():
+            used+=json.loads(p.read_text(encoding="utf-8"))["active_s"]
+    return max(0,cfg["auto_seconds"]-used)
+
+
+def auto_session(root,task,cfg,deadline):
+    left=auto_remaining_seconds(root,task,cfg)
+    if left<=0:
+        return None
+    for sid in remaining(root,task,cfg):
+        s=session_for(root,task,sid,cfg,"manual",min(deadline,time.monotonic()+left))
+        if s.available():
+            return s
+    return None
+
+
+def auto_call(root,task,cfg,deadline,name,args):
+    s=auto_session(root,task,cfg,deadline)
+    if s is None:
+        return {"status":"auto_budget_or_done"}
+    result=s.call(name,args,origin="auto")
+    event(root,task.id,"auto_tool",solution=s.id,tool=name,
+          status=result["status"],checked=result.get("checked",0),
+          verified=result.get("all_verified_solutions",[]))
+    return result
+
+
+def setup_prompt(task,s,need_validator,need_generator,need_comparison,feedback):
+    system=("You prepare reusable input-testing tools for ONE programming task. "
+            "Read the entire statement carefully. Identify format, every bound and "
+            "structural invariant. The controller already has the provided correct "
+            "reference; NEVER write another reference solution. "
+            "Return one JSON object with the requested fields only. "
+            "A validator is Python code reading stdin and printing exactly VALID or INVALID; "
+            "handle malformed input and enforce all constraints. "
+            "A generator is Python code executed in Docker with globals seed (int), "
+            "count (1..64), and stress (library). Print ONE JSON array of 1..count "
+            "complete distinct stdin strings. Seed random.Random(seed). Mix boundary "
+            "cases, random small examples, adversarial structures and occasional "
+            "large cases within output limits. Ensure all generated inputs are valid. "
+            "Use stress.arrays, stress.graphs, stress.strings, stress.matrices, "
+            "stress.numbers or stress.intervals where helpful; serialize for this task. "
+            "Do not hardcode the public samples. No network, filesystem or secrets. "
+            "If comparison is requested, choose tokens only when the statement "
+            "requires a unique token sequence; otherwise unknown and, if possible, "
+            "provide checker Python code reading JSON {stdin,actual,expected}, "
+            "printing ACCEPT or REJECT. A generated checker/validator is provisional.")
+    payload=dict(statement=task.statement,time_limit_s=task.judge["time_limit_s"],
+                 memory_limit_mb=task.judge["memory_limit_mb"],
+                 requested={"validator":need_validator,"generator":need_generator,
+                            "comparison":need_comparison},
+                 samples=[x[:1600] for x in task_samples(task)[:4]],
+                 previous_feedback=feedback)
+    return [{"role":"system","content":system},{"role":"user","content":dump(payload)}]
+
+
+def parse_setup(content):
+    if not isinstance(content,str) or len(content)>80000:
+        raise ValueError("invalid setup response")
+    content=content.strip()
+    if content.startswith(chr(96)*3):
+        lines=content.splitlines()
+        if len(lines)<3 or lines[-1].strip()!=chr(96)*3:
+            raise ValueError("incomplete fence")
+        content="\n".join(lines[1:-1])
+    value=json.loads(content)
+    if not isinstance(value,dict) or set(value)-{"validator","generator","comparison","checker"}:
+        raise ValueError("unexpected setup fields")
+    return value
+
+
+def install_generator(root,task,s,code):
+    cases,info=generate(code,0,8)
+    if cases is None:
+        return info
+    if isinstance(task,ExternalTask):
+        validator=task.supplied.get("validator") or s.generated.get("validator")
+        if not validator:
+            return {"status":"generator_error","reason":"validator unavailable"}
+        valid=sum(validator_result(validator,x) is True for x in cases)
+    else:
+        valid=sum(task.judge["validator"](x) for x in cases)
+    if not valid:
+        return {"status":"generator_error","reason":"no valid smoke inputs",
+                "valid":0,"generated":len(cases)}
+    from evaluation.storage import atomic_bytes
+    atomic_bytes(folder(root,task.id)/"generator.py",code.encode("utf-8"))
+    return {"status":"generator_installed","valid":valid,"generated":len(cases),
+            "sha256":digest(code),"warning":"sample checks do not prove generator correctness"}
+
+
+def setup(root,task,cfg,state,quota,request,deadline):
+    """Bounded mandatory shared preparation; never ask for a new reference."""
+    pid=task.id
+    if not remaining(root,task,cfg):
+        return "ok"
+    while state["setup_rounds"]<cfg["setup_rounds"]:
+        if time.monotonic()>=deadline:
+            return "deadline"
+        sid=remaining(root,task,cfg)[0]
+        s=session_for(root,task,sid,cfg,"manual",deadline)
+        external=isinstance(task,ExternalTask)
+        need_validator=external and "validator" not in task.supplied and "validator" not in s.generated
+        need_comparison=(external and task.judge["comparison"]=="unknown"
+                         and "checker" not in task.supplied and "checker" not in s.generated
+                         and s.generated.get("comparison")!="tokens")
+        need_generator=bool(cfg["random_tests"] and not (folder(root,pid)/"generator.py").exists())
+        if not (need_validator or need_generator or need_comparison):
+            break
+        msgs=setup_prompt(task,s,need_validator,need_generator,need_comparison,state.get("setup_feedback"))
+        sq=quota_for(root,pid,cfg,quota,"setup")
+        try:
+            key,cap=sq.reserve(msgs,min(4096,cfg["setup_output"]))
+        except QuotaExceeded:
+            return "setup_budget" if sq.blocked.startswith("scope ") else "quota_exceeded"
+        state["setup_rounds"]+=1
+        save_state(root,pid,state)
+        trace_append(folder(root,pid)/"setup-requests.jsonl",{
+            "round":state["setup_rounds"],"reservation_id":key,"max_tokens":cap,"messages":msgs})
+        try:
+            response=request(msgs,max_tokens=cap,stream=False)
+        except Exception as exc:
+            sq.settle(key)
+            event(root,pid,"setup_api_error",type=type(exc).__name__,status_code=getattr(exc,"status_code",None))
+            return "api_error"
+        usage=getattr(response,"usage",None)
+        sq.settle(key,usage)
+        try:
+            content=response.choices[0].message.content
+        except (AttributeError,IndexError):
+            content=None
+        trace_append(folder(root,pid)/"setup-responses.jsonl",{
+            "round":state["setup_rounds"],"reservation_id":key,"response":content,
+            "usage":{"input":getattr(usage,"prompt_tokens",None),"output":getattr(usage,"completion_tokens",None)}})
+        feedback={}
+        try:
+            value=parse_setup(content)
+            judge_args={}
+            if need_validator and "validator" in value:
+                judge_args["validator"]=value["validator"]
+            if need_comparison:
+                for k in ("comparison","checker"):
+                    if k in value:
+                        judge_args[k]=value[k]
+            if judge_args:
+                feedback["judge"]=s.call("install_judge",judge_args,origin="model")
+            if need_generator and "generator" in value:
+                feedback["generator"]=install_generator(root,task,s,value["generator"])
+                event(root,pid,"install_generator",origin="model",result=feedback["generator"])
+            if not feedback:
+                feedback={"error":"no requested components supplied"}
+        except (ValueError,TypeError) as exc:
+            feedback={"error":str(exc)[:300]}
+        state["setup_feedback"]=bounded(feedback,2400)
+        save_state(root,pid,state)
+        event(root,pid,"setup_attempt",round=state["setup_rounds"],feedback=state["setup_feedback"])
+    return "ok"
+
+
+def task_context(root,task,cfg,state,sid):
+    store=RunStore(root)
+    stats=Counter(r["strategy"] for r in store.records if r["problem_id"]==task.id)
+    # Share a compact, factual summary of the target's already tested inputs.
+    # No source code or outcomes from other tasks are included.
+    tested=[]
+    seen=set()
+    target=next(s for s in task.solutions if s["id"]==sid)
+    for row in reversed(store.records):
+        if row["solution_id"]!=sid or row["fingerprint"]!=task.fingerprint(target):
+            continue
+        key=row["input_hash"]
+        if key in seen:
+            continue
+        seen.add(key)
+        try:
+            inp=store.read_input(task.id,key)
+        except (OSError,ValueError):
+            continue
+        tested.append({"input_id":key,"input_preview":inp[:160],
+                       "status":row["status"],"verdict":row.get("verdict"),
+                       "strategy":row["strategy"],"actual":str(row.get("actual",""))[:100],
+                       "expected":str(row.get("expected",""))[:100]})
+        if len(tested)>=4:
+            break
+    return {"stage":"targeted_search","verified_solutions":[s["id"] for s in task.solutions
+                if store.verified(task,s)],"remaining_count":len(remaining(root,task,cfg)),
+            "checks_by_strategy":dict(stats),"recent_target_inputs":tested,
+            "shared_generator_installed":(folder(root,task.id)/"generator.py").exists(),
+            "setup_status":state.get("setup_result"),"auto_stages_completed":state.get("auto_completed",[])}
+
+
+def process_task(root,task,cfg,quota,request,deadline,notify):
+    pid=task.id
+    state=read_state(root,pid)
+    if state["finished"]:
+        return "complete"
+    stages=("samples","setup","bootstrap","rag","random","targeted")
+    while state["stage"]!="done":
+        if time.monotonic()>=deadline:
+            return "deadline"
+        if not remaining(root,task,cfg):
+            state.update(stage="done",finished=True,stop_reason="all_targets_have_tests")
+            save_state(root,pid,state)
+            break
+        stage=state["stage"]
+        event(root,pid,"stage_start",stage=stage)
+        if stage=="samples":
+            cases=task_samples(task)
+            for i in range(0,len(cases),64):
+                if time.monotonic()>=deadline:
+                    return "deadline"
+                auto_call(root,task,cfg,deadline,"try_tests",{"inputs":[{"stdin":x} for x in cases[i:i+64]],"stop_on_hit":False})
+        elif stage=="setup":
+            status=setup(root,task,cfg,state,quota,request,deadline)
+            state["setup_result"]=status
+            save_state(root,pid,state)
+            if status in ("quota_exceeded","api_error","deadline"):
+                return status
+            # A supplied reference is mandatory; a failed generated validator
+            # does not make arbitrary inputs valid. Leave repairs to targeted search.
+        elif stage=="bootstrap":
+            if cfg["bootstrap_tests"]:
+                if isinstance(task,ExternalTask):
+                    auto_call(root,task,cfg,deadline,"neighbor_search",{"limit":cfg["bootstrap_tests"]})
+                else:
+                    cases=sample_candidates(task,"mixed",cfg["bootstrap_tests"])
+                    if cases:
+                        auto_call(root,task,cfg,deadline,"try_tests",{"inputs":[{"stdin":x} for x in cases],"stop_on_hit":False})
+        elif stage=="rag":
+            if cfg["rag"] and cfg["rag_tests"]:
+                auto_call(root,task,cfg,deadline,"rag_replay",
+                          {"limit":cfg["rag_tests"],"method":"adapted","stop_on_hit":False})
+        elif stage=="random":
+            while state["generated_requested"]<cfg["random_tests"] and (folder(root,pid)/"generator.py").exists():
+                if time.monotonic()>=deadline:
+                    return "deadline"
+                n=min(cfg["batch"],cfg["random_tests"]-state["generated_requested"])
+                result=auto_call(root,task,cfg,deadline,"stress_test",
+                                 {"seed":state["seed"],"count":n,"stop_on_hit":False})
+                if time.monotonic()>=deadline:
+                    return "deadline"
+                if result["status"] in ("auto_budget_or_done","generator_error","tool_error","invalid_tool_call","budget_exceeded"):
+                    event(root,pid,"auto_random_stop",status=result["status"])
+                    break
+                state["seed"]+=1
+                state["generated_requested"]+=n
+                save_state(root,pid,state)
+        elif stage=="targeted":
+            # Round-robin within one task. First give every unsolved solution
+            # the same initial ceiling, then one extra round per pass.
+            ceilings=[cfg["first_rounds"]]+list(range(cfg["first_rounds"]+1,cfg["max_rounds"]+1))
+            for ceiling in ceilings:
+                for sid in remaining(root,task,cfg):
+                    if time.monotonic()>=deadline:
+                        return "deadline"
+                    if sid in state["blocked_solutions"]:
+                        continue
+                    s=session_for(root,task,sid,cfg,"qwen",deadline)
+                    if s.state["rounds"]>=ceiling or s.state["finished"] or not s.available():
+                        continue
+                    # Re-evaluate after a sibling was solved by an earlier slice.
+                    if solved_or_candidate(s.store,task,s.solution,cfg):
+                        continue
+                    s.benchmark_context=task_context(root,task,cfg,state,sid)
+                    if "rag" in state.get("auto_completed",[]):
+                        s.state["auto_rag_replay"]=True
+                        s.save()
+                    sq=quota_for(root,pid,cfg,quota,sid)
+                    event(root,pid,"target_slice",solution=sid,ceiling=ceiling,rounds_before=s.state["rounds"])
+                    result=run_loop(s,quota=sq,chat=request,max_rounds=ceiling,max_tokens=cfg["max_tokens"],
+                                    deadline=deadline,allow_rag=cfg["rag"],allow_coverage=cfg["coverage"],
+                                    stop_on_candidate=cfg["stop_on_candidate"])
+                    event(root,pid,"target_result",solution=sid,ceiling=ceiling,
+                          status=result["status"],rounds=result["budget"]["rounds"],blocked=sq.blocked)
+                    notify(f"{pid} / {sid}: {result['status']} (rounds {result['budget']['rounds']})")
+                    if result["status"] in ("api_error","deadline"):
+                        return result["status"]
+                    if result["status"]=="quota_exceeded":
+                        if not sq.blocked or not sq.blocked.startswith("scope "):
+                            return "quota_exceeded"
+                        if ":solution:" in sq.blocked:
+                            state["blocked_solutions"].append(sid)
+                            save_state(root,pid,state)
+                        else:
+                            state.update(stage="done",finished=True,stop_reason="task_budget")
+                            save_state(root,pid,state)
+                            return "complete"
+            state.update(stage="done",finished=True,stop_reason="rounds_or_target_budget")
+            save_state(root,pid,state)
+            break
+        if time.monotonic()>=deadline:
+            return "deadline"
+        if stage in ("samples","bootstrap","rag","random"):
+            state.setdefault("auto_completed",[])
+            if stage not in state["auto_completed"]:
+                state["auto_completed"].append(stage)
+        state["stage"]=stages[stages.index(stage)+1]
+        save_state(root,pid,state)
+        event(root,pid,"stage_end",stage=stage,remaining=len(remaining(root,task,cfg)))
+    event(root,pid,"task_end",reason=state.get("stop_reason"),remaining=len(remaining(root,task,cfg)))
+    return "complete"
+
+
+def rows_from(path):
+    if not path.exists():
+        return []
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+
+
+def write_transcript(root,tasks,cfg):
+    """Human-readable chronological excerpts; raw JSONL contains full records."""
+    events=[]
+    for pid in cfg["targets"]:
+        for row in rows_from(root/"tasks"/pid/"setup-responses.jsonl"):
+            events.append((row.get("at",0),f"Task {pid} | setup round {row.get('round')}",
+                           {"usage":row.get("usage"),"response":row.get("response")}))
+        for sol in tasks[pid].solutions:
+            sid=sol["id"]
+            for mode in ("manual","qwen"):
+                d=root/"sessions"/mode/sid
+                for row in rows_from(d/"rounds.jsonl"):
+                    events.append((row.get("at",0),f"{sid} | model round {row.get('round')}",
+                                   {k:v for k,v in row.items() if k not in ("at","reservation_id","round")}))
+                for row in rows_from(d/"trace.jsonl"):
+                    events.append((row.get("at",0),f"{sid} | {row.get('origin','manual')} | {row['tool']}",
+                                   {k:v for k,v in row.items() if k not in ("at","origin","tool")}))
+    for row in rows_from(root/"events.jsonl"):
+        events.append((row.get("at",0),f"Task {row['task']} | controller | {row['event']}",
+                       {k:v for k,v in row.items() if k not in ("at","task","event")}))
+    lines=["# Benchmark timeline","","Chronological model responses, tools and controller decisions.",
+           "Long values are shortened here. Full requests and responses are in the raw JSONL files.",""]
+    for timestamp,title,value in sorted(events,key=lambda e:e[0]):
+        text=json.dumps(value,ensure_ascii=False,indent=2)
+        if len(text)>12000:
+            text=text[:12000]+"\n[truncated; see raw JSONL]"
+        # Use a fence longer than any run of backticks in generated source.
+        import re
+        fence=chr(96)*max(3,1+max((len(m.group()) for m in re.finditer(r"`+",text)),default=0))
+        stamp=time.strftime("%Y-%m-%d %H:%M:%S",time.localtime(timestamp)) if timestamp else "unknown time"
+        lines.extend([f"## {stamp} — {title}","",fence+"json",text,fence,""])
+    from evaluation.storage import atomic_bytes
+    atomic_bytes(root/"timeline.md",("\n".join(lines)+"\n").encode("utf-8"))
+
+
+def make_report(root,tasks,cfg,quota,stop):
+    root=Path(root)
+    store=RunStore(root)
+    selected={pid:tasks[pid] for pid in cfg["targets"]}
+    report={"stop_reason":stop,"kind":cfg["kind"],"config":cfg,
+            "run_usage":quota.scoped_summary(scope_root(root)),"global_quota":quota.summary(),
+            "tasks":{},"tools":{}}
+    total=Counter()
+    all_tools=Counter()
+    timeline=[]
+    for pid,task in selected.items():
+        state=read_state(root,pid)
+        records=[r for r in store.records if r["problem_id"]==pid]
+        details={"state":state,"usage":quota.scoped_summary(scope_for(root,pid)),
+                 "checks":len(records),"checks_by_strategy":dict(Counter(r["strategy"] for r in records)),
+                 "checks_by_status":dict(Counter(r["status"] for r in records)),"solutions":{}}
+        tools=Counter()
+        for sol in task.solutions:
+            sid=sol["id"]
+            good=store.verified(task,sol)
+            candidates=eligible_candidates(store,task,sol)
+            status="verified" if good else "candidate" if candidates else "unsolved"
+            total[status]+=1
+            r=(good or candidates or [{}])[0]
+            first=next((x for x in records if x["solution_id"]==sid and x["status"]=="verified"),None)
+            solrow={"status":status,"verdict":r.get("verdict"),"input_id":r.get("input_hash"),
+                    "input_bytes":r.get("input_bytes"),"best_strategy":r.get("strategy"),
+                    "first_verified_strategy":first.get("strategy") if first else None,
+                    "usage":quota.scoped_summary(scope_for(root,pid)+":solution:"+sid),
+                    "checks":sum(x["solution_id"]==sid for x in records),"tools":{}}
+            st=Counter()
+            for mode in ("manual","qwen"):
+                d=root/"sessions"/mode/sid
+                for tr in rows_from(d/"trace.jsonl"):
+                    origin=tr.get("origin","manual")
+                    k=origin+":"+tr["tool"]
+                    st[k]+=1
+                    result=tr.get("result",{})
+                    timeline.append((tr.get("at",0),pid,sid,mode,tr.get("round",0),origin,tr["tool"],
+                                     result.get("status"),result.get("checked"),tr.get("elapsed_s")))
+                if (d/"state.json").exists():
+                    solrow[mode+"_state"]=json.loads((d/"state.json").read_text())
+            solrow["tools"]=dict(st)
+            tools.update(st)
+            details["solutions"][sid]=solrow
+        setup_events=[e for e in rows_from(root/"events.jsonl") if e.get("task")==pid and e.get("event")=="install_generator"]
+        if setup_events:
+            tools["model:install_generator"]+=len(setup_events)
+        details["tools"]=dict(tools)
+        all_tools.update(tools)
+        report["tasks"][pid]=details
+    report["score"]={k:total[k] for k in ("verified","candidate","unsolved")}
+    report["score"]["total"]=sum(total.values())
+    report["tools"]=dict(all_tools)
+    archives={}
+    for filename in ("submission.report.json","submission.zip.report.json","candidates.zip.report.json"):
+        path=root/filename
+        if path.exists():
+            data=json.loads(path.read_text(encoding="utf-8"))
+            archives[filename]={k:v for k,v in data.items() if k in ("zip","count","verified","candidates","failed_rechecks")}
+    report["archives"]=archives
+    write_json(root/"report.json",report)
+    lines=["# Benchmark report","",
+           f"Stop: {stop} | dataset: {cfg['kind']}",
+           f"Verified: {total['verified']} / {sum(total.values())}; provisional: {total['candidate']}; unsolved: {total['unsolved']}",
+           f"Qwen usage (this run, including reservations): {report['run_usage']['input']} input / {report['run_usage']['output']} output; {report['run_usage']['requests']} requests",
+           "", "## Tool usage","", "| Origin / tool | Calls |","|---|---:|"]
+    lines.extend(f"| {k} | {v} |" for k,v in sorted(all_tools.items()))
+    for pid,d in report["tasks"].items():
+        lines.extend(["",f"## Task {pid}","",
+            f"Stage: {d['state']['stage']}; checks: {d['checks']}; input/output tokens: {d['usage']['input']}/{d['usage']['output']}",
+            "", "| Solution | Result | Verdict | First verified by | Best strategy | Output tokens | Checks |",
+            "|---|---|---|---|---|---:|---:|"])
+        for sid,r in d["solutions"].items():
+            lines.append(f"| {sid} | {r['status']} | {r['verdict'] or '-'} | {r['first_verified_strategy'] or '-'} | {r['best_strategy'] or '-'} | {r['usage']['output']} | {r['checks']} |")
+        lines.extend(["","Tool calls: "+(", ".join(f"{k}={v}" for k,v in sorted(d["tools"].items())) or "none"),
+                      f"Preparation: tasks/{pid}/setup-requests.jsonl, setup-responses.jsonl, generator.py (when present)"])
+    lines.extend(["","## Tool log (all sessions)","",
+                  "| Task | Solution | Session | Round | Origin | Tool | Status | Checked | Seconds |",
+                  "|---|---|---|---:|---|---|---|---:|---:|"])
+    lines.extend("| "+" | ".join("-" if x is None else str(x) for x in row[1:])+" |" for row in sorted(timeline,key=lambda r:r[0]))
+    if archives:
+        lines.extend(["","## Export results","",json.dumps(archives,ensure_ascii=False),""])
+    lines.extend(["","## Raw logs","",
+                  "[timeline.md](timeline.md): readable chronological model responses, tool calls and controller decisions.",
+                  "events.jsonl: task stages and scheduler decisions.",
+                  "sessions/qwen/<solution>/requests.jsonl: complete model requests.",
+                  "sessions/qwen/<solution>/rounds.jsonl: raw model answers, usage, API errors.",
+                  "sessions/{qwen,manual}/<solution>/trace.jsonl: tool arguments and bounded results.",
+                  "sessions/{qwen,manual}/<solution>/rag-provenance.jsonl: original and adapted input IDs.",
+                  "checks.jsonl: each judge result; corpus/<task>/<hash>.in: exact input.",
+                  "A provisional candidate is not a verified countertest. No secrets are recorded by the runner."])
+    from evaluation.storage import atomic_bytes
+    atomic_bytes(root/"report.md",("\n".join(lines)+"\n").encode())
+    write_transcript(root,tasks,cfg)
+    return report
+
+
+def execute(root,tasks,cfg,quota,*,wall_seconds=3600,chat=None,notify=print):
+    root=Path(root)
+    with run_lock(root):
+        plan=root/"benchmark-plan.json"
+        if plan.exists():
+            if json.loads(plan.read_text())!=cfg:
+                raise ValueError("benchmark plan changed; use a new run directory")
+        else:
+            if any((root/x).exists() for x in ("plan.json","checks.jsonl","sessions","tasks")):
+                raise ValueError("use a new independent benchmark directory")
+            write_json(plan,cfg)
+        deadline=time.monotonic()+wall_seconds
+        def request(msgs,**kw):
+            if chat is not None:
+                return chat(msgs,**kw)
+            return model.chat(msgs,timeout=max(1,min(90,deadline-time.monotonic())),**kw)
+        stop="complete"
+        try:
+            for pid in cfg["targets"]:
+                if time.monotonic()>=deadline:
+                    stop="deadline"
+                    break
+                notify(f"Task {pid}")
+                result=process_task(root,tasks[pid],cfg,quota,request,deadline,notify)
+                make_report(root,tasks,cfg,quota,result)
+                if result!="complete":
+                    stop=result
+                    break
+        except KeyboardInterrupt:
+            stop="interrupted"
+        except Exception as exc:
+            event(root,"-","runner_error",type=type(exc).__name__,reason=str(exc)[:400])
+            make_report(root,tasks,cfg,quota,"runner_error")
+            raise
+        return make_report(root,tasks,cfg,quota,stop)
+
+
+def cli(argv=None):
+    p=argparse.ArgumentParser(description=__doc__)
+    sub=p.add_subparsers(dest="cmd",required=True)
+    for name in ("plan","run","report","export"):
+        a=sub.add_parser(name)
+        a.add_argument("--run",required=True)
+        a.add_argument("--manifest")
+        a.add_argument("--trust-manifest-judge",action="store_true")
+        a.add_argument("--output-budget",type=int,default=200000)
+        if name in ("plan","run"):
+            a.add_argument("tasks",nargs="*")
+            for key,default in DEFAULTS.items():
+                if type(default) is int:
+                    a.add_argument("--"+key.replace("_","-"),type=int,default=default)
+            a.add_argument("--no-rag",action="store_true")
+            a.add_argument("--no-coverage",action="store_true")
+            a.add_argument("--strict-only",action="store_true",help="do not stop on provisional candidates")
+        if name=="run":
+            a.add_argument("--wall-seconds",type=int,default=3600)
+            a.add_argument("--export",action="store_true")
+        if name in ("run","export"):
+            a.add_argument("--include-candidates",action="store_true",
+                           help="write separate provisional candidates.zip, never merge into verified ZIP")
+    a=p.parse_args(argv)
+    root=Path(a.run)
+    tasks=task_map(a.manifest,a.trust_manifest_judge)
+    quota=Quota(output_limit=a.output_budget)
+    if a.cmd in ("plan","run"):
+        opts={k:getattr(a,k) for k,v in DEFAULTS.items() if type(v) is int}
+        opts.update(rag=not a.no_rag,coverage=not a.no_coverage,stop_on_candidate=not a.strict_only)
+        cfg=config_for(tasks,a.tasks,a.manifest,a.trust_manifest_judge,**opts)
+        if a.cmd=="plan":
+            print(json.dumps(cfg,ensure_ascii=False,indent=2))
+            return
+        if a.wall_seconds<1:
+            p.error("wall-seconds must be positive")
+        result=execute(root,tasks,cfg,quota,wall_seconds=a.wall_seconds,notify=lambda x:print(x,flush=True))
+        print("STOP:",result["stop_reason"],"SCORE:",result["score"],"REPORT:",root/"report.md",flush=True)
+        if not a.export:
+            return
+    else:
+        cfg=json.loads((root/"benchmark-plan.json").read_text())
+        if cfg["dataset_fingerprint"]!=fingerprint({pid:tasks[pid] for pid in cfg["targets"]}) or cfg["kind"]!=("external" if a.manifest else "local"):
+            p.error("dataset differs from saved benchmark")
+        if a.cmd=="report":
+            with run_lock(root):
+                previous=json.loads((root/"report.json").read_text()) if (root/"report.json").exists() else {}
+                result=make_report(root,tasks,cfg,quota,previous.get("stop_reason","incomplete"))
+            print(json.dumps({"score":result["score"],"tools":result["tools"],"usage":result["run_usage"]},indent=2))
+            print(root/"report.md")
+            return
+    chosen={pid:tasks[pid] for pid in cfg["targets"]}
+    print("VERIFIED ZIP:",export_run(root,chosen,cfg["kind"])["zip"])
+    if a.include_candidates and cfg["kind"]=="external":
+        print("CANDIDATES ZIP:",export_run(root,chosen,cfg["kind"],True)["zip"])
+    with run_lock(root):
+        previous=json.loads((root/"report.json").read_text()) if (root/"report.json").exists() else {}
+        make_report(root,tasks,cfg,quota,previous.get("stop_reason","incomplete"))
+
+
+if __name__=="__main__":
+    cli()

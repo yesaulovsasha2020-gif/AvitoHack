@@ -24,7 +24,7 @@ def write_json(path,value):
     atomic_bytes(path,(json.dumps(value,ensure_ascii=False,indent=2)+"\n").encode("utf-8"))
 
 
-def manifest_from_folder(root,default_time,default_memory):
+def manifest_from_folder(root,default_time,default_memory,*,include_reference=False,default_comparison="unknown"):
     """Adapt the repository's numbered folder layout, not an assumed official format."""
     root=Path(root)
     rows=[]
@@ -35,7 +35,7 @@ def manifest_from_folder(root,default_time,default_memory):
         statement=(folder/"statement.md").read_text(encoding="utf-8")
         metadata=folder/"task.json"
         meta=json.loads(metadata.read_text(encoding="utf-8")) if metadata.is_file() else {}
-        if set(meta)-{"time_limit_s","memory_limit_mb","comparison","samples"}:
+        if set(meta)-{"time_limit_s","memory_limit_mb","comparison","samples","validator","checker"}:
             raise ValueError(f"{pid}: unsupported task.json keys")
         samples=meta.get("samples")
         if samples is None:
@@ -61,7 +61,17 @@ def manifest_from_folder(root,default_time,default_memory):
         rows.append(dict(id=pid,statement=statement,solutions=solutions,samples=samples,
                          time_limit_s=meta.get("time_limit_s",time_limit),
                          memory_limit_mb=meta.get("memory_limit_mb",memory_limit),
-                         comparison=meta.get("comparison","unknown")))
+                         comparison=meta.get("comparison",default_comparison)))
+        if include_reference:
+            refs=[p for p in folder.iterdir() if p.name in (pid+"-correct.py",pid+"-correct.cpp")]
+            if len(refs)!=1:
+                raise ValueError(f"{pid}: exactly one {pid}-correct.py/.cpp is required")
+            ref=refs[0]
+            rows[-1]["oracle"]={"code":ref.read_text(encoding="utf-8"),
+                                "language":"python" if ref.suffix==".py" else "cpp"}
+        for k in ("validator","checker"):
+            if k in meta:
+                rows[-1][k]=meta[k]
     if not rows:
         raise ValueError("no numbered task folders")
     return {"problems":rows}
@@ -244,6 +254,8 @@ def cli(argv=None):
     a.add_argument("folder");a.add_argument("output")
     a.add_argument("--default-time",type=float,required=True)
     a.add_argument("--default-memory",type=int,required=True)
+    a.add_argument("--include-reference",action="store_true")
+    a.add_argument("--default-comparison",choices=("unknown","tokens"),default="unknown")
     for name in ("plan","run","status","export"):
         a=sub.add_parser(name)
         a.add_argument("--run",required=True)
@@ -273,7 +285,9 @@ def cli(argv=None):
         print(json.dumps(result,ensure_ascii=False,indent=2))
         return 0 if result["ready"] else 1
     if args.cmd=="prepare":
-        data=manifest_from_folder(args.folder,args.default_time,args.default_memory)
+        data=manifest_from_folder(args.folder,args.default_time,args.default_memory,
+                                  include_reference=args.include_reference,
+                                  default_comparison=args.default_comparison)
         output=Path(args.output)
         if output.exists():
             p.error("output already exists")

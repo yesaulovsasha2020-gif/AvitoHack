@@ -62,7 +62,7 @@ class Quota:
                     input_left=max(0,INPUT_LIMIT-sums["input"]),
                     input_hour_left=max(0,INPUT_HOUR-sums["input_hour"]))
 
-    def reserve(self,messages,max_tokens):
+    def reserve(self,messages,max_tokens,*,scopes=None):
         if type(max_tokens) is not int or max_tokens<1:
             raise ValueError("invalid max_tokens")
         # No local exact model tokenizer: reserve serialized UTF-8 bytes plus
@@ -75,10 +75,30 @@ class Quota:
             cap=min(max_tokens,self.output_limit-totals["output"],OUTPUT_HOUR-totals["output_hour"])
             if cap<1:
                 raise QuotaExceeded("output quota exhausted")
+            # Scope limits are checked atomically with the global reservation.
+            # They include uncertain requests and survive restart.
+            for scope,limits in (scopes or {}).items():
+                rows=[r for r in state["requests"] if scope in r.get("scopes",[])]
+                if "input" in limits and estimate>limits["input"]-sum(r["input"] for r in rows):
+                    raise QuotaExceeded("scope input: "+scope)
+                if "output" in limits:
+                    cap=min(cap,limits["output"]-sum(r["output"] for r in rows))
+                    if cap<1:
+                        raise QuotaExceeded("scope output: "+scope)
             key=uuid.uuid4().hex
-            state["requests"].append(dict(id=key,at=self.clock(),input=estimate,
-                                          output=cap,status="reserved"))
+            row=dict(id=key,at=self.clock(),input=estimate,output=cap,status="reserved")
+            if scopes:
+                row["scopes"]=list(scopes)
+            state["requests"].append(row)
         return key,cap
+
+    def scoped_summary(self,scope):
+        with self._locked() as state:
+            rows=[r for r in state["requests"] if scope in r.get("scopes",[])]
+            return {"input":sum(r["input"] for r in rows),
+                    "output":sum(r["output"] for r in rows),
+                    "requests":len(rows),
+                    "uncertain":sum(r["status"]!="settled" for r in rows)}
 
     def settle(self,key,usage=None):
         with self._locked() as state:

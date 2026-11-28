@@ -208,7 +208,7 @@ def session_replay(session,args,start):
     from .session import ToolInputError, trace_append
     limit=args.get("limit",12)
     mode=args.get("method","adapted")
-    if set(args)-{"limit","method"} or type(limit) is not int or not 1<=limit<=64:
+    if set(args)-{"limit","method","stop_on_hit"} or type(limit) is not int or not 1<=limit<=64:
         raise ToolInputError("invalid replay limit")
     if mode not in ("direct","adapted","mutated"):
         raise ToolInputError("invalid replay method")
@@ -245,7 +245,7 @@ def session_replay(session,args,start):
         target_id=session.store.save_input(task.id,row["candidate"])
         trace_append(provenance,{k:v for k,v in row.items() if k not in ("input","candidate")}|
                      {"source_input_id":source_id,"target_input_id":target_id})
-    result=session._batch([{"stdin":r["candidate"]} for r in selected],True,"rag_replay",start)
+    result=session._batch([{"stdin":r["candidate"]} for r in selected],args.get("stop_on_hit",True),"rag_replay",start)
     result["retrieval_stats"]=stats
     result["layout_only_filter"]=not trusted_local
     return result
