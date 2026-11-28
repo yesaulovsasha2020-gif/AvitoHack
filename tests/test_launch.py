@@ -1,3 +1,6 @@
+from dataclasses import replace
+from evaluation.dataset import load_task
+
 import json
 from pathlib import Path
 import tempfile
@@ -15,6 +18,13 @@ from evaluation.external import load_manifest
 def reply(value):
     return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(
         content=json.dumps(value)))],usage=SimpleNamespace(prompt_tokens=20,completion_tokens=10))
+
+
+def portable_runtime_task():
+    task=load_task("2")
+    solutions=[dict(s,language="python",code="raise ZeroDivisionError('fixture')") if s["id"]=="2-1" else s
+               for s in task.solutions]
+    return replace(task,solutions=solutions)
 
 
 class LaunchTests(unittest.TestCase):
@@ -36,6 +46,7 @@ class LaunchTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as name:
             root=Path(name)
             tasks=task_map()
+            tasks["2"]=portable_runtime_task()
             config=config_for(tasks,["2-1","4-1"],None,False,
                               share=False,rag=False,coverage=False,max_rounds=4)
             quota=Quota(root/"quota.json",output_limit=100)
@@ -70,6 +81,7 @@ class LaunchTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as name:
             root=Path(name)
             tasks=task_map()
+            tasks["2"]=portable_runtime_task()
             cfg=config_for(tasks,["2-1","4-1"],None,False,share=False,rag=False,
                            coverage=False,max_rounds=4,max_tokens=50)
             quota=Quota(root/"quota.json",output_limit=500)

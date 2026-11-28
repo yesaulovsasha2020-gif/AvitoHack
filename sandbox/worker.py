@@ -42,19 +42,28 @@ def cleanup_children():
 
 
 def cached_execute(req):
+    diagnostic = req.get("diagnostic")
+    if diagnostic and (req["mode"], diagnostic) not in (
+        ("cpp", "ubsan"), ("cpp", "asan"), ("python", "python_dev")
+    ):
+        raise ValueError("invalid diagnostic request")
     if req["mode"] != "cpp":
         return dict(execute(req), stage="run")
-    key = hashlib.sha256(req["code"].encode()).hexdigest()
+    key = hashlib.sha256((req["code"] + "\0" + str(diagnostic)).encode()).hexdigest()
     hit = key in CACHE
     if not hit:
-        compiled = execute(dict(mode="compile", code=req["code"], timeout_s=30, memory_mb=768))
+        compiled = execute(dict(mode="compile", code=req["code"], timeout_s=30, memory_mb=768,
+                                diagnostic=diagnostic))
         if compiled["status"] != "OK":
             return dict(compiled, stage="compile")
-        CACHE[key] = compiled["binary"]
-        while len(CACHE) > 32 or sum(map(len, CACHE.values())) > CACHE_BYTES:
+        CACHE[key] = {"binary": compiled["binary"], "warnings": compiled.get("stderr", "")}
+        while len(CACHE) > 32 or sum(len(v["binary"]) for v in CACHE.values()) > CACHE_BYTES:
             CACHE.popitem(last=False)
     CACHE.move_to_end(key)
-    return dict(execute(dict(req, binary=CACHE[key])), stage="run", compile_cache_hit=hit)
+    result = dict(execute(dict(req, binary=CACHE[key]["binary"])), stage="run", compile_cache_hit=hit)
+    if diagnostic:
+        result["compiler_stderr"] = CACHE[key]["warnings"]
+    return result
 
 
 def oom_events():
@@ -69,6 +78,7 @@ def execute(req):
     mode = req["mode"]
     limit = req["timeout_s"]
     memory = req["memory_mb"]
+    diagnostic = req.get("diagnostic")
     name = tempfile.mkdtemp(dir="/tmp")
     try:
         root = Path(name)
@@ -80,6 +90,10 @@ def execute(req):
             source = root / "main.cpp"
             source.write_text(req["code"], encoding="utf-8")
             cmd = ["g++", "-std=c++17", "-O2", "-pipe", str(source), "-o", str(work / "program")]
+            if diagnostic:
+                sanitizers = "address,undefined" if diagnostic == "asan" else "undefined"
+                cmd += ["-O1", "-g", "-Wall", "-Wextra", "-fno-omit-frame-pointer",
+                        "-fsanitize=" + sanitizers, "-fno-sanitize-recover=all"]
         elif mode == "cpp":
             program = root / "program"
             program.write_bytes(base64.b64decode(req["binary"], validate=True))
@@ -89,13 +103,17 @@ def execute(req):
             source = root / "main.py"
             source.write_text(req["code"], encoding="utf-8")
             cmd = ["python3", "-I", "-B", str(source)]
+            if diagnostic == "python_dev":
+                cmd = ["python3", "-I", "-B", "-X", "dev", "-X", "faulthandler",
+                       "/opt/sandbox/python_diagnostic.py", str(source), str(limit)]
         else:
             raise ValueError("unknown mode")
 
         def limits():
             cpu = max(1, math.ceil(limit))
             resource.setrlimit(resource.RLIMIT_CPU, (cpu, cpu + 1))
-            resource.setrlimit(resource.RLIMIT_AS, (memory * 1024**2,) * 2)
+            if not (diagnostic == "asan" and mode == "cpp"):
+                resource.setrlimit(resource.RLIMIT_AS, (memory * 1024**2,) * 2)
             resource.setrlimit(resource.RLIMIT_FSIZE, (MAX_OUTPUT,) * 2)
             resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
 
@@ -105,10 +123,14 @@ def execute(req):
         with tempfile.TemporaryFile() as inp, tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
             inp.write(req.get("stdin", "").encode("utf-8"))
             inp.seek(0)
+            env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": str(work),
+                   "LANG": "C.UTF-8", "TMPDIR": str(work)}
+            if diagnostic:
+                env.update(UBSAN_OPTIONS="halt_on_error=1:print_stacktrace=1",
+                           ASAN_OPTIONS="detect_leaks=0:halt_on_error=1:allocator_may_return_null=1")
             proc = subprocess.Popen(
                 cmd, stdin=inp, stdout=out, stderr=err, cwd=WORKSPACE if WORKSPACE is not None else work,
-                env={"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": str(work),
-                     "LANG": "C.UTF-8", "TMPDIR": str(work)},
+                env=env,
                 user=UID, group=UID, extra_groups=[], start_new_session=True,
                 preexec_fn=limits,
             )

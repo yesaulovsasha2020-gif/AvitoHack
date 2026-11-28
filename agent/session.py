@@ -32,6 +32,8 @@ TOOLS = {
     "neighbor_search": 'Search nearby valid numeric and structured inputs based on previous passed tests; {"limit":24}. Trusted local validator only.',
     "history": 'Recent tool actions and test feedback, {"limit":6}.',
     "budget": 'Remaining calls, tests and active time, {}.',
+    "diagnose": 'Advisory isolated runtime diagnostics on 1..3 valid inputs: {"inputs":[{"stdin":"..."} or {"input_id":"..."}],"profile":"auto"}. C++ profiles auto/ubsan/asan; Python auto/python_dev. Reports suspicious lines, never a judge verdict. Recheck with try_test.',
+    "analyze_source": 'Python only: isolated AST analysis of the target, {}. Static hints are hypotheses, never proof of a bug.',
 }
 
 class ToolInputError(ValueError):
@@ -68,6 +70,8 @@ class Session:
             raise ValueError("bad session limits")
         self.task = task if task is not None else load_task(solution_id.split("-")[0])
         self.tools = dict(TOOLS)
+        if self.task.agent_problem(solution_id)["language"] not in ("python", "py", "python3"):
+            self.tools.pop("analyze_source", None)
         if not callable(self.task.judge.get("validator")):
             self.tools.pop("neighbor_search",None)
         self.problem = self.task.agent_problem(solution_id)
@@ -280,7 +284,46 @@ class Session:
             return {"status":"unavailable","reason":"no new valid neighboring inputs"}
         return self._batch([{"stdin":s} for s in result],True,"neighbor_search",start)
 
+    def _diagnose(self,args,start):
+        from sandbox.diagnostics import diagnose
+        if set(args)-{"inputs","profile"}:
+            raise ToolInputError("unknown diagnostic arguments")
+        inputs=args.get("inputs")
+        if not isinstance(inputs,list) or not 1<=len(inputs)<=3:
+            raise ToolInputError("diagnose requires 1..3 inputs")
+        profile=args.get("profile","auto")
+        language=self.problem["language"]
+        allowed=("auto","python_dev") if language=="python" else ("auto","ubsan","asan")
+        if profile not in allowed:
+            raise ToolInputError("profile does not match the target language")
+        texts=[self._input(item) for item in inputs]
+        if any(len(text.encode("utf-8"))>65536 for text in texts):
+            raise ToolInputError("diagnostic inputs must not exceed 64 KiB")
+        reports=[]
+        for text in texts:
+            if not self.available() or time.monotonic()>=getattr(self,"hard_deadline",float("inf")):
+                break
+            if self.problem.get("judge_mode")=="external":
+                valid=self._valid(text) in ("official_sample","trusted_validator","provisional_validator")
+            else:
+                valid=self.task.judge["validator"](text)
+            if not valid:
+                reports.append({"status":"unavailable","reason":"diagnostics require accepted valid input"})
+                continue
+            self._consume_test()
+            key=self.store.save_input(self.task.id,text)
+            report=diagnose(self.problem["code"],language,text,profile)
+            reports.append(dict(report,input_id=key))
+        return {"status":"ok","advisory":True,"reports":reports}
+
     def _dispatch(self,name,args,start):
+        if name=="diagnose":
+            return self._diagnose(args,start)
+        if name=="analyze_source":
+            if args or self.problem["language"]!="python":
+                raise ToolInputError("analyze_source expects Python and no arguments")
+            from sandbox.diagnostics import inspect_python
+            return inspect_python(self.problem["code"])
         if name=="stress_test" and hasattr(self,"benchmark_generator"):
             from .generator import generate
             if set(args)-{"seed","count","stop_on_hit"}:

@@ -19,6 +19,8 @@ def search_countertests(statement: str, top_k: int = 3, tests_per_task: int = 2,
     for task in _searcher.search(statement, top_k, tests_per_task, max_input_chars):
         item = {k: task[k] for k in ("id", "title", "url", "tags", "similarity")}
         item["search_mode"] = task.get("search_mode","embedding")
+        if task.get("embedding_max_tokens") is not None:
+            item["embedding_max_tokens"] = task["embedding_max_tokens"]
         item["source_statement_excerpt"] = task["statement"][:350]
         item["source_input_excerpt"] = task["input_spec"][:250]
         item["countertests"] = []

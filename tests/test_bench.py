@@ -218,7 +218,7 @@ class BenchmarkTests(unittest.TestCase):
                 return reply({"finish":True,"hypothesis":"no test"})
             r=execute(root,tasks,cfg,q,chat=resume,notify=lambda _:None)
             self.assertEqual(r["stop_reason"],"complete")
-            self.assertNotIn("2-1",called)
+            self.assertIn("2-1",called)
             self.assertEqual(r["run_usage"]["uncertain"],1)
             errors=(root/"sessions/qwen/2-1/rounds.jsonl").read_text()
             self.assertIn("api_error",errors)
@@ -231,3 +231,56 @@ class BenchmarkTests(unittest.TestCase):
             f=fixture(Path(name)/"manifest.json")
             with self.assertRaisesRegex(ValueError,"requires an organizer-supplied reference"):
                 self.config(load_manifest(f),["71"],str(f))
+
+    def test_setup_api_failure_preserves_the_only_setup_round(self):
+        with tempfile.TemporaryDirectory() as name:
+            root=Path(name)/"run"
+            tasks=task_map()
+            cfg=self.config(tasks,["2"],random_tests=2,setup_rounds=1,diagnostics=False)
+            quota=Quota(Path(name)/"quota.json",output_limit=20000)
+            def fail(*args,**kwargs):
+                raise RuntimeError("temporary setup failure")
+            self.assertEqual(execute(root,tasks,cfg,quota,chat=fail,notify=lambda _:None)["stop_reason"],"api_error")
+            state=json.loads((root/"tasks/2/state.json").read_text())
+            self.assertEqual(state["setup_rounds"],0)
+            setup_calls=[]
+            def resume(messages,**kwargs):
+                content=json.loads(messages[1]["content"])
+                if "requested" in content:
+                    setup_calls.append(1)
+                    return reply({"generator":"import json;print(json.dumps(['12\\n14\\n','7\\n9\\n'][:count]))"})
+                return reply({"finish":True})
+            execute(root,tasks,cfg,quota,chat=resume,notify=lambda _:None)
+            self.assertEqual(setup_calls,[1])
+            self.assertTrue((root/"tasks/2/generator.py").exists())
+            self.assertEqual(quota.summary()["uncertain"],1)
+
+    def test_unseen_task_diagnostics_then_ordinary_verification_and_export(self):
+        with tempfile.TemporaryDirectory() as name:
+            path=Path(name)
+            manifest={"problems":[{"id":"901","statement":"Read one integer x, 1 <= x <= 9. Print floor(7/x).",
+                "comparison":"tokens","samples":[{"stdin":"1\n","stdout":"7\n"}],
+                "oracle":SRC("# PRIVATE_REFERENCE\nprint(7//int(input()))"),
+                "validator":SRC("import sys\ns=sys.stdin.read().split()\nprint('VALID' if len(s)==1 and s[0].isdigit() and 1<=int(s[0])<=9 else 'INVALID')"),
+                "solutions":[{"id":"901-1",**SRC("x=int(input());print(7//x if x==1 else 0)")}]}]}
+            f=path/"manifest.json";f.write_text(json.dumps(manifest))
+            tasks=load_manifest(f,trust_judge=True)
+            cfg=self.config(tasks,["901"],str(f),True,diagnostics=True,max_rounds=1)
+            seen=[]
+            def chat(messages,**kwargs):
+                seen.append(messages)
+                payload=json.loads(messages[1]["content"])
+                self.assertIn("diagnose",payload["tools"])
+                self.assertIn("python_ast",json.dumps(payload))
+                self.assertNotIn("PRIVATE_REFERENCE",json.dumps(messages))
+                return reply({"hypothesis":"The branch ignores x > 1","calls":[
+                    {"tool":"diagnose","args":{"inputs":[{"stdin":"2\n"}]}},
+                    {"tool":"try_test","args":{"stdin":"2\n"}}]})
+            root=path/"run"
+            result=execute(root,tasks,cfg,Quota(path/"quota.json"),chat=chat,notify=lambda _:None)
+            self.assertEqual(result["score"],{"verified":1,"candidate":0,"unsolved":0,"total":1})
+            self.assertEqual(len(seen),1)
+            exported=export_run(root,tasks,"external")
+            self.assertEqual(exported["verified"],1)
+            with ZipFile(root/"submission.zip") as z:
+                self.assertEqual(z.namelist(),["901-1.in"])

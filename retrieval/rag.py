@@ -6,6 +6,19 @@ from html.parser import HTMLParser
 ROOT = Path(os.environ.get("AVITOHACK_RETRIEVAL_HOME", str(Path(__file__).resolve().parent / ".cache"))).expanduser().resolve()
 DB = ROOT / "index" / "codehacks.sqlite"
 VEC = ROOT / "index" / "vectors.npz"
+EMBED_MAX_LENGTH = 512
+EMBED_VERSION = "e5-small:761b726dd34fb83930e26aab4e9ac3899aa1fa78:mean-l2"
+
+
+def vector_length(data):
+    # Old indexes used 192 tokens. Their query encoding must remain compatible
+    # until an explicit rebuild; never silently mix old passages/new queries.
+    value = int(data["max_length"]) if "max_length" in data else 192
+    if not 32 <= value <= 512:
+        raise ValueError("invalid vector tokenizer length")
+    if "embedding_version" in data and str(data["embedding_version"]) != EMBED_VERSION:
+        raise ValueError("incompatible embedding version")
+    return value
 
 class Plain(HTMLParser):
     def __init__(self):
@@ -70,11 +83,11 @@ def build():
     tmp.replace(DB)
 
 class Embedder:
-    def __init__(self):
+    def __init__(self, max_length=EMBED_MAX_LENGTH):
         import onnxruntime as ort
         from tokenizers import Tokenizer
         self.tok = Tokenizer.from_file(str(ROOT/"model"/"tokenizer.json"))
-        self.tok.enable_truncation(max_length=192)
+        self.tok.enable_truncation(max_length=max_length)
         self.tok.enable_padding(pad_id=1,pad_token="<pad>")
         options = ort.SessionOptions()
         options.intra_op_num_threads = 4
@@ -91,7 +104,7 @@ class Embedder:
         out = out.astype(np.float32)
         return out / np.maximum(np.linalg.norm(out,axis=1,keepdims=True),1e-12)
 
-def build_vectors(limit=None):
+def build_vectors(limit=None, rebuild=False):
     db = sqlite3.connect(DB)
     rows = db.execute("SELECT t.id,t.title,t.tags,t.statement,t.input_spec FROM tasks t WHERE EXISTS(SELECT 1 FROM hacks h WHERE h.task_id=t.id) ORDER BY t.id").fetchall()
     if limit:
@@ -99,8 +112,10 @@ def build_vectors(limit=None):
     model = Embedder()
     ids = []
     vs = []
-    if VEC.exists():
+    if VEC.exists() and not rebuild:
         prior = np.load(VEC,allow_pickle=False)
+        if vector_length(prior) != EMBED_MAX_LENGTH:
+            raise RuntimeError("Legacy 192-token index: use python -m retrieval.rag embed --rebuild")
         ids = prior["ids"].tolist()
         vs = [prior["vectors"]]
         if len(ids) > len(rows) or ids != [r[0] for r in rows[:len(ids)]]:
@@ -112,7 +127,8 @@ def build_vectors(limit=None):
         ids.extend(r[0] for r in chunk)
         if len(ids)%256==0 or len(ids)==len(rows):
             tmp = VEC.with_suffix(".tmp.npz")
-            np.savez(tmp,ids=np.asarray(ids),vectors=np.concatenate(vs))
+            np.savez(tmp,ids=np.asarray(ids),vectors=np.concatenate(vs),
+                     max_length=np.asarray(EMBED_MAX_LENGTH),embedding_version=np.asarray(EMBED_VERSION))
             tmp.replace(VEC)
             print("Embedded",len(ids),"/",len(rows),flush=True)
 
@@ -144,14 +160,18 @@ class CountertestSearch:
         self.db.row_factory = sqlite3.Row
         self.model = None
         self.mode = "lexical"
+        self.max_length = None
         if VEC.is_file() and (ROOT/"model"/"model.onnx").is_file() and (ROOT/"model"/"tokenizer.json").is_file():
             try:
-                self.model = Embedder()
                 with np.load(VEC,allow_pickle=False) as data:
+                    self.max_length = vector_length(data)
                     self.ids = data["ids"]
                     self.vectors = data["vectors"]
+                if self.ids.ndim != 1 or self.vectors.shape != (len(self.ids), 384):
+                    raise ValueError("invalid vector index shape")
+                self.model = Embedder(max_length=self.max_length)
                 self.mode = "embedding"
-            except (ImportError, OSError, RuntimeError, ValueError):
+            except (ImportError, OSError, RuntimeError, ValueError, KeyError, zipfile.BadZipFile):
                 self.model = None
         if self.model is None:
             rows = self.db.execute("""SELECT id,title,tags,statement,input_spec FROM tasks t
@@ -220,6 +240,7 @@ class CountertestSearch:
             task=dict(self.db.execute("SELECT id,title,tags,url,statement,input_spec FROM tasks WHERE id=?",(pid,)).fetchone())
             task["similarity"]=round(float(semantic[i]),4)
             task["search_mode"]=self.mode
+            task["embedding_max_tokens"]=self.max_length
             task["ranking_score"]=round(float(scores[i]),4)
             task["countertests"]=[]
             seen=set()
@@ -249,10 +270,11 @@ def main():
     sub=p.add_subparsers(dest="cmd",required=True)
     sub.add_parser("build")
     b=sub.add_parser("embed"); b.add_argument("--limit",type=int)
+    b.add_argument("--rebuild",action="store_true",help="explicitly rebuild vectors with the current tokenizer settings")
     q=sub.add_parser("search"); q.add_argument("query",nargs="?"); q.add_argument("--file",type=Path); q.add_argument("--top-k",type=int,default=5); q.add_argument("--tests",type=int,default=3)
     a=p.parse_args()
     if a.cmd=="build": build()
-    elif a.cmd=="embed": build_vectors(a.limit)
+    elif a.cmd=="embed": build_vectors(a.limit,rebuild=a.rebuild)
     else:
         text=a.file.read_text() if a.file else a.query
         if not text: p.error("provide a query or --file")

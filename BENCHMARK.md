@@ -1,5 +1,18 @@
 # Финальный бенчмарк агента
 
+## Экспериментальная диагностика
+
+В ветке `codex/qwen-diagnostics` task-oriented benchmark по умолчанию добавляет
+один диагностический проход перед первым раундом оставшегося решения. Qwen
+получает UBSan/ASan отчёты C++ либо AST/dev-mode/traceback Python через инструменты
+diagnose/analyze_source. Диагностические сообщения — advisory, не verified.
+Подробнее: [agent/DIAGNOSTICS.md](agent/DIAGNOSTICS.md).
+
+Для отключения используйте `--no-diagnostics` в plan/run с отдельным каталогом.
+Сохраняются все накопительные output/combined бюджеты и неопределённые резервы.
+Сбой API больше не расходует rounds/setup_rounds; Retry-After учитывается при resume.
+Старые планы и новые режимы не смешивать: создавайте новый каталог прогона.
+
 ## Быстрый запуск
 
 На домашнем ПК:

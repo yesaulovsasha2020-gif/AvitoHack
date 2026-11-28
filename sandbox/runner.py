@@ -28,7 +28,7 @@ def _image_id():
     """Content-addressed image: rebuild only when Dockerfile/worker changes."""
     override = os.environ.get("AVITOHACK_SANDBOX_IMAGE")
     root = Path(__file__).resolve().parent
-    sources = {n: (root / n).read_bytes() for n in ("Dockerfile", "worker.py")}
+    sources = {n: (root / n).read_bytes() for n in ("Dockerfile", "worker.py", "python_diagnostic.py")}
     digest = hashlib.sha256(b"".join(n.encode() + b"\0" + s for n, s in sources.items())).hexdigest()[:20]
     tag = override or f"avitohack-sandbox:{digest}"
     with _IMAGE_LOCK:
@@ -203,7 +203,14 @@ class Sandbox:
             return _error("Workspace accepts run_script only")
         return self._run(code, language, stdin, timeout_s, memory_mb)
 
-    def _run(self, code, language, stdin, timeout_s, memory_mb):
+    def run_diagnostic(self, code, language, stdin="", *, profile="ubsan", timeout_s=4, memory_mb=768):
+        if self._workspace:
+            return _error("Diagnostics cannot use a persistent generator workspace")
+        if (language, profile) not in (("cpp", "ubsan"), ("cpp", "asan"), ("python", "python_dev")):
+            return _error("unsupported diagnostic profile")
+        return self._run(code, language, stdin, timeout_s, memory_mb, profile)
+
+    def _run(self, code, language, stdin, timeout_s, memory_mb, diagnostic=None):
         if not isinstance(code, str) or not isinstance(stdin, str):
             return _error("code and stdin must be strings")
         if len(stdin.encode("utf-8")) > MAX_INPUT or len(code.encode("utf-8")) > MAX_INPUT:
@@ -216,8 +223,10 @@ class Sandbox:
         mode = aliases.get(language.lower()) if isinstance(language, str) else None
         if mode is None:
             return _error("unsupported language")
-        return self._request(dict(mode=mode, code=code, stdin=stdin,
-                                  timeout_s=timeout_s, memory_mb=memory_mb))
+        request = dict(mode=mode, code=code, stdin=stdin, timeout_s=timeout_s, memory_mb=memory_mb)
+        if diagnostic:
+            request["diagnostic"] = diagnostic
+        return self._request(request)
 
     def run_script(self, code: str, stdin: str = "", *, timeout_s: float = 10.0,
                    memory_mb: int = 256) -> dict:

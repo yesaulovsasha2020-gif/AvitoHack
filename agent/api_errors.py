@@ -1,0 +1,23 @@
+"""Persist retry timing without retrying requests or exposing response bodies."""
+from email.utils import parsedate_to_datetime
+import math
+import time
+
+
+def error_info(exc):
+    now = time.time()
+    status = getattr(exc, "status_code", None)
+    info = {"type": type(exc).__name__, "status_code": status if type(status) is int else None}
+    headers = getattr(getattr(exc, "response", None), "headers", {}) or {}
+    value = headers.get("retry-after") or headers.get("Retry-After")
+    if value is not None:
+        try:
+            delay = float(value)
+        except (TypeError, ValueError):
+            try:
+                delay = parsedate_to_datetime(str(value)).timestamp() - now
+            except (TypeError, ValueError, OverflowError):
+                delay = 0
+        if math.isfinite(delay) and delay > 0:
+            info["retry_at"] = now + delay
+    return info
