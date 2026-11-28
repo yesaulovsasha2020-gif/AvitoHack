@@ -7,7 +7,7 @@ JUDGE={"try_test","try_tests","generate_and_test","stress_test","neighbor_search
 
 
 def observation(tool,result):
-    actual=result.get("last_tool",tool) if tool=="code_mode" else tool
+    actual=tool
     prepared=None
     if actual in MATH and (result.get("status")=="found" or result.get("verified_collision") or result.get("examples")):
         prepared={k:result[k] for k in ("strings","hashes","parameters","base","mod","examples") if k in result}

@@ -24,7 +24,7 @@ cd AvitoHack
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
-python -m retrieval.setup --lexical-only --skip-codeflaws
+python -m retrieval.setup --lexical-only
 ```
 
 Ключ команды задаётся через `TEAM_API_KEY` или приватный файл `~/.config/avitohack/team_api_key` с правами 600. Ключи и quota не добавлять в Git. Endpoint: `https://hack-contest.hse-hack-club.ru/v1`, модель: `Qwen/Qwen3-Coder-Next`. Сервер принимает новые запросы только во время активного этапа.
@@ -145,9 +145,8 @@ git diff --check
 
 Основная точка входа — `./run-night benchmark` (`agent/bench.py`), не ранние `main.py`/`benchmark.py`. Активные задания команды: [tasks/README.md](tasks/README.md). C++ static analyzer — отдельная работа другого участника; в этой ветке подключена runtime-диагностика.
 
-### Локальный Code Mode и память проверки
+### Память проверки
 
-`AVITOHACK_CODE_MODE=1` включает ограниченные цепочки инструментов (найти коллизию → собрать stdin → обычный judge) без промежуточного API-запроса. По умолчанию режим выключен; эксперимент должен иметь отдельный run. Cloudflare для локального Python/Docker pipeline не требуется. [Контракт](code_mode/README.md).
 
 Харнесс передаёт только релевантные короткие `search_procedures`. `pending_evidence` означает подготовленную, ещё не проверенную находку; она не попадает в failed_hypotheses. После проверки без попадания сохраняется tested_no_hit, а не утверждение, что вся гипотеза опровергнута. Бесплатные доступные проверки проходят по всем задачам до первой платной подготовки. Лимиты раундов, вызовов и квоты сохраняются.
 
@@ -155,7 +154,7 @@ Targeted prompt сохраняет полные условие и исходни
 
 ### Проверенная интеграция и результаты
 
-Актуальная сборка объединяет audit-fixes, локальный Code Mode и stress-toolkit. [Состав, проверки, ограничения и новый release-бенчмарк](reports/release-integrated/README.md). Архивный результат 31/50 находится в [отдельной папке](reports/benchmark-31-of-50/README.md).
+Актуальная сборка объединяет audit-fixes и stress-toolkit. [Состав, проверки, ограничения и новый release-бенчмарк](reports/release-integrated/README.md). Архивный результат 31/50 находится в [отдельной папке](reports/benchmark-31-of-50/README.md).
 
 `--compact-tools` — экспериментальный сокращённый каталог модели; сохраняет релевантные math tools и включённую диагностику. По умолчанию используется полный каталог.
 
@@ -177,3 +176,7 @@ New bounded graph fragments: connected parallel edges, layered equal shortest pa
 ### Генераторы и дисциплина поиска
 
 [Свежий разбор задач 8/3/9](reports/search-discipline-2026-11-28/README.md): исправлен отказ от полезной гипотезы после INVALID, добавлены helpers полного counted stdin, длинных десятичных токенов и строк с общими префиксами. Stress доступен по умолчанию и через import stress в Docker. Прирост автономного качества новой версии пока не измерен.
+
+## Lean-agent
+
+В task-oriented benchmark Qwen получает сокращённый каталог: try_tests, generate_and_test, stress_test (при наличии генератора), stress_help, search_examples, run_solution, history, get_artifact, разрешённые diagnostics/coverage и релевантные math tools. RAG replay, neighbor_search и Python AST выполняет контроллер; budget уже включён в контекст. Для внешних задач сохранены инструменты judge. Старый try_test совместимо преобразуется в одноэлементный try_tests. Старые ручные CLI сохранены. Новый прогон — новый каталог, прежняя общая quota.

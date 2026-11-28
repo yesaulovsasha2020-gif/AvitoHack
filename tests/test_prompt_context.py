@@ -92,7 +92,7 @@ class PromptContextTests(unittest.TestCase):
     def test_pending_survives_history_reads_and_truncated_completion(self):
         with TemporaryDirectory() as d:
             root = Path(d)
-            s = Session(root / "run", "2-1", task=hash_task(), mode="qwen", code_mode=False)
+            s = Session(root / "run", "2-1", task=hash_task(), mode="qwen")
             s.benchmark_context = {}
             result = s.call("find_hash_collision", {"base": 31, "mod": 101, "length": 8})
             self.assertEqual(result["status"], "found")
@@ -100,7 +100,7 @@ class PromptContextTests(unittest.TestCase):
             s.save()
             for _ in range(3):
                 s.call("history", {"limit": 1})
-            s = Session(root / "run", "2-1", task=hash_task(), mode="qwen", code_mode=False)
+            s = Session(root / "run", "2-1", task=hash_task(), mode="qwen")
             s.benchmark_context = {}
             p = json.loads(messages(s)[1]["content"])
             self.assertIn("pending_evidence", p)
@@ -127,15 +127,15 @@ class PromptContextTests(unittest.TestCase):
                 p = json.loads(req[1]["content"])
                 for name in ("diagnose", "search_examples", "get_coverage"):
                     self.assertNotIn(name, p["tools"])
-                self.assertIn("try_test", p["tools"])
+                self.assertIn("try_tests", p["tools"])
                 return reply({"hypothesis": "word " * 55, "calls": [
                     {"tool": "diagnose", "args": {}},
                     {"tool": "search_examples", "args": {}},
-                    {"tool": "budget", "args": {}}]})
+                    {"tool": "history", "args": {}}]})
             with patch.object(s, "call", wraps=s.call) as call:
                 run_loop(s, quota=Quota(root / "quota.json"), chat=chat, max_rounds=1,
                          allow_rag=False, allow_coverage=False, allow_diagnostics=False)
-                self.assertEqual([x.args[0] for x in call.call_args_list], ["budget"])
+                self.assertEqual([x.args[0] for x in call.call_args_list], ["history"])
             self.assertEqual(s.state.get("protocol_errors", 0), 0)
             self.assertEqual(len(s.state["last_hypothesis"].split()), 55)
 

@@ -40,7 +40,6 @@ TOOLS = {
     "get_coverage": 'Collect target coverage on up to 8 valid inputs, {"inputs":[{"input_id":"..."}]}. Advisory, not judge.',
     "rag_replay": 'Replay genuine retrieved historical countertests with the current judge. {"limit":12,"method":"adapted"}; methods direct/adapted/mutated. External tasks need an installed/supplied validator and examples. No model calls.',
     "search_examples": 'Retrieve historical similar tasks, {}. Only suggestions; adapt inputs.',
-    "search_bugs": 'Retrieve similar bug patterns, {"hypothesis":"..."}. Advisory.',
     "neighbor_search": 'Search nearby valid numeric and structured inputs based on previous passed tests; {"limit":24}. Trusted local validator only.',
     "history": 'Recent structured tool results, {"limit":6,"offset":0}. Pages exclude history/artifact reads; use next_offset for older entries.',
     "get_artifact": 'Read a bounded JSON text page of a prior tool result in this session, {"artifact_id":"sha256","offset":0}. Follow next_offset until null; concatenate content before parsing JSON.',
@@ -74,7 +73,7 @@ def bounded(value,limit=MAX_FEEDBACK):
 
 class Session:
     def __init__(self,run_dir,solution_id,*,mode="manual",max_tests=96,max_calls=32,
-                 max_time=240,share=True,task=None,code_mode=None):
+                 max_time=240,share=True,task=None):
         if not re.fullmatch(r"[1-9][0-9]{0,5}-[1-9][0-9]{0,5}",solution_id):
             raise ValueError("invalid solution ID")
         if mode not in ("manual","qwen"):
@@ -83,14 +82,6 @@ class Session:
             raise ValueError("bad session limits")
         self.task = task if task is not None else load_task(solution_id.split("-")[0])
         self.tools = dict(TOOLS)
-        self.code_mode_enabled = (os.environ.get("AVITOHACK_CODE_MODE") == "1"
-                                  if code_mode is None else code_mode)
-        if type(self.code_mode_enabled) is not bool:
-            raise ValueError("code_mode must be boolean")
-        if self.code_mode_enabled:
-            from code_mode import DESCRIPTION
-            self.tools.update(anti_hash.TOOLS)
-            self.tools["code_mode"] = DESCRIPTION
         if self.task.agent_problem(solution_id)["language"] not in ("python", "py", "python3"):
             self.tools.pop("analyze_source", None)
         if not callable(self.task.judge.get("validator")):
@@ -112,8 +103,6 @@ class Session:
         self.trace_path = folder/"trace.jsonl"
         config = dict(fingerprint=self.task.fingerprint(self.solution),mode=mode,
                       share=share,max_tests=max_tests,max_calls=max_calls,max_time=max_time)
-        if self.code_mode_enabled:
-            config["code_mode"] = True
         if self.state_path.exists():
             self.state = json.loads(self.state_path.read_text(encoding="utf-8"))
             if self.state["config"] != config:
@@ -507,15 +496,6 @@ class Session:
         return {"status":"ok","advisory":True,"reports":reports}
 
     def _dispatch(self,name,args,start):
-        if name=="code_mode":
-            if not self.code_mode_enabled:
-                raise ToolInputError("Code Mode is disabled")
-            from code_mode import execute
-            return execute(args,lambda tool,params:self.call(tool,params,origin=self.call_origin),
-                           enabled=set(self.tools)&set(getattr(self,"model_enabled_tools",self.tools)),
-                           available=lambda:self.available() and time.monotonic()<getattr(self,"hard_deadline",float("inf")),
-                           solved=lambda:self.solved,
-                           stop_on_candidate=getattr(self,"skip_candidates",True))
         if name=="stress_help":
             from .stress_catalog import help_for
             if set(args)-{"category"}:
@@ -609,20 +589,12 @@ class Session:
             return self._run_solution(self._input(args))
         if name=="get_coverage":
             return self._coverage(args)
-        if name in ("search_examples","search_bugs"):
+        if name=="search_examples":
+            if args:
+                raise ToolInputError("no arguments expected")
             try:
-                if name=="search_examples":
-                    if args:
-                        raise ToolInputError("no arguments expected")
-                    context=retrieval.search_examples(self.problem,max_result_chars=2500)
-                else:
-                    hypothesis=args.get("hypothesis","")
-                    if not isinstance(hypothesis,str) or len(hypothesis)>1000:
-                        raise ToolInputError("invalid hypothesis")
-                    context=retrieval.search_bugs(self.problem,hypothesis,max_result_chars=2500)
+                context=retrieval.search_examples(self.problem,max_result_chars=2500)
                 return {"status":"ok" if context else "unavailable","context":context}
-            except ToolInputError:
-                raise
             except Exception as exc:
                 return {"status":"unavailable","reason":type(exc).__name__}
         if name=="get_artifact":
@@ -652,7 +624,6 @@ class Session:
         if not self.available():
             return {"status":"budget_exceeded",**self.budget()}
         start=time.monotonic()
-        active_before=self.state["active_s"]
         self.state["calls"]+=1
         self.call_origin=origin
         self.save()
@@ -668,9 +639,6 @@ class Session:
             result={"status":"tool_error","reason":type(exc).__name__}
         finally:
             elapsed=time.monotonic()-start
-            if name=="code_mode":
-                nested=self.state["active_s"]-active_before
-                elapsed=max(0.0,elapsed-nested)
             self.state["active_s"]+=elapsed
             self.save()
         # Persist before any legacy transport truncation. Preserve the existing

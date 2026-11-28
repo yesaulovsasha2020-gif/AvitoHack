@@ -83,7 +83,6 @@ def runtime_snapshot(*, verify_embedding=False):
         "vectors": VEC,
         "model": ROOT / "model" / "model.onnx",
         "tokenizer": ROOT / "model" / "tokenizer.json",
-        "codeflaws": ROOT / "index" / "codeflaws.sqlite",
     }
     files = {name: _file_identity(path) for name, path in paths.items()}
     packages = {"numpy": getattr(np, "__version__", None),
@@ -156,7 +155,6 @@ def runtime_snapshot(*, verify_embedding=False):
         "replay": _file_identity(code_root / "agent" / "rag_replay.py"),
         "retrieval_api": _file_identity(code_root / "retrieval" / "__init__.py"),
         "agent_tool": _file_identity(code_root / "retrieval" / "agent_tool.py"),
-        "codeflaws": _file_identity(code_root / "retrieval" / "codeflaws.py"),
     }
     material = {
         "root": str(ROOT),

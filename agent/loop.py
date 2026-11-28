@@ -17,7 +17,6 @@ def messages(session,feedback=None,*,allow_rag=True,allow_coverage=True,allow_di
     tools=dict(context["tools"])
     if not allow_rag:
         tools.pop("search_examples",None)
-        tools.pop("search_bugs",None)
         tools.pop("rag_replay",None)
     if not allow_coverage:
         tools.pop("get_coverage",None)
@@ -26,9 +25,12 @@ def messages(session,feedback=None,*,allow_rag=True,allow_coverage=True,allow_di
         tools.pop("analyze_source",None)
     if getattr(session,"compact_tools",False):
         keep={"try_tests","generate_and_test","stress_help","stress_test","budget","get_artifact","history",
-              "code_mode","find_hash_collision","find_double_hash_collision","aggregate_examples",
+              "find_hash_collision","find_double_hash_collision","aggregate_examples",
               "diagnose","analyze_source"}
         tools={k:v for k,v in tools.items() if k in keep}
+    if hasattr(session,"benchmark_context"):
+        for name in ("budget","neighbor_search","rag_replay","analyze_source","try_test"):
+            tools.pop(name,None)
     pending=session.state.get("pending_evidence")
     if session.state.get("stalled_rounds",0)>=2 and not pending:
         tools.pop("try_test",None)
@@ -142,7 +144,7 @@ def run_loop(session,*,quota=None,chat=None,max_rounds=10,max_tokens=1200,
     session.save()
     disabled=set()
     if not allow_rag:
-        disabled.update(("search_examples","search_bugs","rag_replay"))
+        disabled.update(("search_examples","rag_replay"))
     if not allow_coverage:
         disabled.add("get_coverage")
     if not allow_diagnostics:
@@ -242,6 +244,9 @@ def run_loop(session,*,quota=None,chat=None,max_rounds=10,max_tokens=1200,
         batch_used=False
         outcomes=[]
         for c in action["calls"]:
+            if (c["tool"]=="try_test" and "try_test" not in offered_tools
+                    and "try_tests" in offered_tools and set(c["args"]) in ({"stdin"},{"input_id"})):
+                c={"tool":"try_tests","args":{"inputs":[c["args"]]}}
             if c["tool"] not in session.tools:
                 feedback="Unknown tool name; select a tool from the provided list."
                 continue

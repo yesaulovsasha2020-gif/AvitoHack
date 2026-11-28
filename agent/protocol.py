@@ -35,6 +35,18 @@ def completion_content(response):
             finish if isinstance(finish,str) else None)
 
 
+def check_depth(value, limit=64):
+    stack=[(value,0)]
+    while stack:
+        item,depth=stack.pop()
+        if depth>limit:
+            raise ValueError("JSON nesting exceeds parser limit")
+        if isinstance(item,dict):
+            stack.extend((v,depth+1) for v in item.values())
+        elif isinstance(item,list):
+            stack.extend((v,depth+1) for v in item)
+
+
 def decode_object(content, limit=40000):
     if not isinstance(content, str) or len(content) > limit:
         raise ValueError("response must be bounded text")
@@ -62,6 +74,7 @@ def decode_object(content, limit=40000):
         except (ValueError,RecursionError):
             raise ValueError("incomplete or invalid JSON; close strings, arrays and objects") from None
         repairs.append("closed_root_object")
+    check_depth(value)
     if not isinstance(value, dict):
         raise ValueError("expected a JSON object")
     return value, repairs

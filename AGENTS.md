@@ -43,7 +43,7 @@ Scope: весь репозиторий. Цель: максимизировать
 ./run-night benchmark plan --run results/<new-run>
 ./run-night benchmark report --run results/<existing-run>
 ./run-night benchmark export --run results/<existing-run>
-python -m retrieval.setup --lexical-only --skip-codeflaws
+python -m retrieval.setup --lexical-only
 ```
 
 Платный запуск, **только с явного разрешения пользователя**:
@@ -92,13 +92,6 @@ python -m retrieval.setup --lexical-only --skip-codeflaws
 - `verified_collision` подтверждает только математическое совпадение хешей. Преобразуй пару в допустимый stdin и проверь существующим judge с предоставленным эталоном/чекером; только он может подтвердить WA/RE/CPU TLE.
 - Проверка: `python -m unittest discover -s anti_hash -v`. Не запускай платный benchmark для этой проверки.
 
-## Local Code Mode: контракт и ревью
-
-- `code_mode/` — ограниченный JSON-план (не MCP/Cloudflare, не eval/exec). Включение только `AVITOHACK_CODE_MODE=1` или явный параметр Session. Benchmark фиксирует режим; не смешивай baseline и эксперимент в одном run.
-- Реестр Session содержит code_mode при opt-in; math tools также доступны по релевантным исходнику hints без Code Mode. Разрешены 1–4 последовательных шага из find_hash_collision, find_double_hash_collision, aggregate_examples, try_test, try_tests; ссылки $ref, конкатенация $concat, условие when. Не добавляй произвольные shell/JS/Python execution или доступ к секретам.
-- Вложенные шаги проходят через Session.call, сохраняют бюджет, trace и доверенный judge; внешний план тоже расходует call. Не засчитывай math found как verified. Отключённые RAG/Coverage нельзя вызвать из плана.
-- Тесты: `python -m unittest discover -s code_mode -v`; opt-in Docker: `AVITOHACK_TEST_CODE_MODE_DOCKER=1 python -m unittest discover -s code_mode -v`. [README](code_mode/README.md), [отчёт и checklist независимого ревью](code_mode/REVIEW.md). Реальный API только после явного разрешения.
-
 ## Протокол агента
 
 Targeted search: модель возвращает JSON object с hypothesis и 1..3 calls, например:
@@ -139,7 +132,6 @@ Fingerprint включает код sandbox/judge. После его измен�
 
 ## RAG availability и resume
 
-preflight показывает rag_available, lexical_available, embedding_available, фактический mode, Codehacks DB/vector index metadata, модель/tokenizer, package versions и resume_fingerprint. Если RAG включён, benchmark run откажется стартовать при отсутствии lexical index, изменении fingerprint окружения/индекса или неожиданном переходе embedding→lexical. Для намеренного запуска без RAG используй --no-rag в новом каталоге. В benchmark-plan.json сохраняются retrieval root, hash базы/векторов/модели/tokenizer, embedding version/max_length/dimension, package versions и код retrieval; при resume они должны совпасть. Codeflaws индекс опционален и показывается отдельно. Старые v2 планы без сохранённых code_revision/retrieval_snapshot не возобновляй текущим runner: используй прежний commit или новый независимый run с тем же quota ledger. Snapshot фиксирует фактический runtime mode, версии Python/SQLite/пакетов, architecture и хеши файлов. При report/export уже сохранённого совместимого плана RAG не требуется.
 
 ## Вклад методов
 
@@ -182,11 +174,9 @@ Task-scoped reservation: min(bytes+512, ceil(0.55*bytes)+768), это оценк
 
 ## Runtime procedures и память наблюдений
 
-`agent/search_state.py` выбирает короткие процедуры по реально доступным tools/языку и сохраняет pending_evidence отдельно от tested_no_hit. Не подключай весь AGENTS.md/.github/skills к Qwen API автоматически. Новая подготовка получает credit максимум два последовательных раунда; повтор того же evidence_id не обнуляет stalled. Это не отменяет max_rounds/max_calls/quota. Только обычные judge tools могут подтвердить контртест. Code Mode соблюдает offered tools текущего model call и strict candidate policy.
 
 Compact tools is opt-in via --compact-tools. Do not delete tools from the execution registry: messages() filters the model-facing catalog while automatic diagnostics remain available. Plans persist the flag. Anti-hash auto may reduce mathematically redundant hashes, but must independently verify both original polynomial hashes before returning found.
 
-Compact catalog must preserve source-relevant math tools independently of Code Mode, and enabled diagnostics. It must still respect --no-diagnostics. Do not interpret posthoc unions or targeted continuations as new independent benchmark scores.
 
 ### Feedback проверок
 

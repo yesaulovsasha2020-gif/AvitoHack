@@ -82,8 +82,7 @@ run-night использует AVITOHACK_PYTHON, если задан, затем
 venv, существующий venv проекта на домашнем ПК или python3. Для чистой
 установки: python3 -m venv .venv; .venv/bin/pip install -r requirements.txt.
 RAG SQLite уже построен на домашнем ПК; если нужно восстановить:
-.venv/bin/python -m retrieval.setup --lexical-only --skip-codeflaws.
-Полноценные embedding и Codeflaws необязательны и пока не готовы.
+.venv/bin/python -m retrieval.setup --lexical-only.
 
 Проверка API-ключа в preflight локальная: не выводит ключ и не проверяет
 активность этапа. Содержимое ключа не коммитится. Все результаты, кэш и

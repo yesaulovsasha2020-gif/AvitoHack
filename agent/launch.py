@@ -101,8 +101,6 @@ def config_for(tasks,targets,manifest,trust,*,max_rounds=12,max_tokens=1600,
                 trust_judge=bool(trust),max_rounds=max_rounds,max_tokens=max_tokens,
                 max_tests=max_tests,max_calls=max_calls,max_time=max_time,
                 share=share,rag=rag,coverage=coverage)
-    if os.environ.get("AVITOHACK_CODE_MODE")=="1":
-        config["code_mode"]=True
     if bootstrap_tests:
         config['bootstrap_tests']=bootstrap_tests
     return config
@@ -183,7 +181,7 @@ def execute(root,tasks,config,quota,*,wall_seconds=1800,chat=None,report=print):
             cls=ExternalSession if config["kind"]=="external" else Session
             session=cls(root,sid,task=task,mode="qwen",share=config["share"],
                         max_tests=config["max_tests"],max_calls=config["max_calls"],
-                        max_time=config["max_time"],code_mode=config.get("code_mode",False))
+                        max_time=config["max_time"])
             # Preserve the one hard cap across all runs. Deadline is soft for
             # sandbox tools; network request timeout is bounded by remaining time.
             def request(messages,**kwargs):
@@ -236,7 +234,6 @@ def preflight():
         result["sandbox_ok"]=False
         result["sandbox_error"]=type(exc).__name__
     result["retrieval"]=rag.runtime_snapshot(verify_embedding=True)
-    result["retrieval"]["codeflaws_available"]=result["retrieval"]["files"]["codeflaws"]["exists"]
     result["quota"]=Quota().summary()
     result["benchmark_quota"]=Quota().benchmark_summary()
     result["budget_profile"]=budget_profile()

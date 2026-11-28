@@ -1,6 +1,6 @@
 """Separate ready inputs from reusable source; no host execution of model code."""
 import json
-from .protocol import decode_object
+from .protocol import decode_object, check_depth
 from .generator import inspect_source, MAX_INPUT
 
 
@@ -44,6 +44,7 @@ def parse_setup(content,*,generator_only=False):
                     raise SyntaxError(report.get("reason"))
                 raise ValueError(report.get("reason","isolated source inspection failed"))
             return {"generator":report["source"]}
+    check_depth(value)
     if isinstance(value,list):
         return {"inputs":input_list(value)}
     if not isinstance(value,dict):

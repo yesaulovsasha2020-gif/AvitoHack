@@ -42,11 +42,6 @@ STRESS_TOOL=REUSE_TOOL
 
 def config_for(tasks,targets,manifest,trust,**opts):
     cfg=dict(DEFAULTS,**opts)
-    mode=cfg.pop("code_mode",os.environ.get("AVITOHACK_CODE_MODE")=="1")
-    if type(mode) is not bool:
-        raise ValueError("code_mode must be boolean")
-    if mode:
-        cfg["code_mode"]=True
     ids=targets or list(tasks)
     if len(set(ids))!=len(ids) or any(pid not in tasks for pid in ids):
         raise ValueError("benchmark selectors must be distinct task IDs, not solution IDs")
@@ -182,8 +177,7 @@ def session_for(root,task,sid,cfg,mode,deadline):
     s=cls(root,sid,task=task,mode=mode,share=True,
           max_tests=max(256,cfg["random_tests"]+cfg["bootstrap_tests"]+cfg["rag_tests"]+64) if auto else cfg["max_tests"],
           max_calls=min(1000,max(40,cfg["random_tests"]+16)) if auto else cfg["max_calls"],
-          max_time=cfg["auto_seconds"] if auto else cfg["max_time"],
-          code_mode=cfg.get("code_mode",False))
+          max_time=cfg["auto_seconds"] if auto else cfg["max_time"])
     s.skip_solved=True
     s.compact_tools=cfg.get("compact_tools",False)
     s.skip_candidates=cfg["stop_on_candidate"]
@@ -210,7 +204,7 @@ def session_for(root,task,sid,cfg,mode,deadline):
         s.benchmark_generator=source
         s.tools["stress_test"]=STRESS_TOOL
     if not cfg["rag"]:
-        for name in ("rag_replay","search_examples","search_bugs"):
+        for name in ("rag_replay","search_examples"):
             s.tools.pop(name,None)
     if not cfg["coverage"]:
         s.tools.pop("get_coverage",None)

@@ -88,7 +88,6 @@ Target должен ещё не существовать и не находит�
 
 ## RAG preflight и resume
 
-run-night preflight показывает наличие Codehacks SQLite, lexical и embedding режимы, vector IDs/shape/dimension, max_length, embedding version, model/tokenizer, package versions и resume_fingerprint. При включённом RAG отсутствие lexical индекса блокирует v2 execution. Изменение DB/vector/model/tokenizer/package/code fingerprint между plan и resume требует восстановления того же окружения или нового каталога. Если RAG намеренно не нужен, явно используй --no-rag в новом каталоге. Legacy 192-token index сохраняет 192 и не пересобирается автоматически. Codeflaws index — отдельный optional source. Старые v2 планы без новых полей code_revision/retrieval_snapshot нельзя продолжать текущим runner; исходный commit или новый независимый run с прежним quota ledger. Snapshot фиксирует runtime mode, Python/SQLite/architecture и версии пакетов. Совместимый report/export не требует RAG.
 
 ## Статистика методов после перепроверки
 
@@ -193,15 +192,12 @@ task_total — дополнительный per-task cap, а не командн
 
 Перед платной подготовкой выполняется доступный бесплатный prepass по всем задачам. Недостающий внешний judge подготавливается позже. Затем идут обычные setup/random/целевые проходы. Prepared evidence (коллизия или диагностическая находка) сохраняется отдельно от tested_no_hit; максимум два последовательных подготовительных раунда получают credit, остальные round/call/token limits неизменны.
 
-Code Mode включается явно `AVITOHACK_CODE_MODE=1`; параметры фиксируются в plan/state. Это локальный ограниченный JSON-план на 1–4 шага, без облачного Cloudflare и без произвольного исполнения на хосте. Вложенные calls учитывают budgets и доступные в текущей фазе инструменты. Диагностика/математический поиск не присваивают verified. См. [code_mode/README.md](code_mode/README.md).
 ### Universal stress toolkit
 
 Дополнительные generic stress templates и stress_help описаны в [agent/STRESS_TOOLKIT.md](agent/STRESS_TOOLKIT.md). Они не привязаны к тренировочным задачам, не меняют лимиты генерации, judge или quota. Используй новый независимый run; качество Qwen и score измеряются отдельно.
 
 ## Experimental compact tools
 
-`--compact-tools` reduces only the model-facing catalog to batch checking, generator execution/help, budgets and artifact/history access. Automatic diagnostic and free-probe registries remain intact. Source-relevant math tools and enabled diagnostics remain available independently of Code Mode. Default is full catalog. Changing this flag requires a new run; the task-4 compact pilot is a separate experiment, not a controlled A/B proving universal improvement.
-Compact catalogs retain source-relevant math tools independently of Code Mode and retain diagnostics when enabled. `--no-diagnostics` still removes diagnostics from the model-facing catalog.
 
 ### Feedback входов и batch
 

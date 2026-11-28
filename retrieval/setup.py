@@ -3,7 +3,7 @@ import argparse
 import hashlib
 import urllib.request
 import time
-from . import rag, codeflaws
+from . import rag
 
 REVISION = "761b726dd34fb83930e26aab4e9ac3899aa1fa78"
 MODEL_URL = "https://huggingface.co/Xenova/multilingual-e5-small/resolve/" + REVISION
@@ -13,7 +13,6 @@ FILES = [
     ("model/model.onnx", MODEL_URL + "/onnx/model_quantized.onnx?download=true", "sha256", "f80102d3f2a1229f387d3c81909990d8945513e347b0eab049f7de3c6f98c193"),
 ]
 
-CODEFLAWS = ("data/codeflaws.tar.gz", "https://www.comp.nus.edu.sg/~release/codeflaws/codeflaws.tar.gz", "sha256", "2673fc16fa05590c5c1171f5b633594713ae9207346a3d0ba4c4d8b2eea82b11")
 
 def digest(path, algorithm):
     h = hashlib.new(algorithm)
@@ -52,19 +51,17 @@ def download(path, url, algorithm, expected):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--download-only", action="store_true")
-    parser.add_argument("--skip-codeflaws", action="store_true", help="Build only Codehacks")
+    parser.add_argument("--skip-codeflaws", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--lexical-only", action="store_true", help="Skip embedding model and vector build")
     args = parser.parse_args()
     files = FILES[:1] if args.lexical_only else FILES
-    for name, url, algorithm, expected in files + ([] if args.skip_codeflaws else [CODEFLAWS]):
+    for name, url, algorithm, expected in files:
         download(rag.ROOT / name, url, algorithm, expected)
     if not args.download_only:
         if not rag.DB.exists():
             rag.build()
         if not args.lexical_only:
             rag.build_vectors()
-        if not args.skip_codeflaws:
-            codeflaws.build()
         print("Retrieval ready:", rag.ROOT)
 
 if __name__ == "__main__":

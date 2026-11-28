@@ -137,7 +137,7 @@ class BenchmarkTests(unittest.TestCase):
             with patch("agent.bench.Quota",wraps=Quota) as constructor, redirect_stdout(io.StringIO()):
                 cli(["report","--run",str(root)])
             self.assertEqual(Path(constructor.call_args.args[0]),q.path.resolve())
-            self.assertIn("model:try_test",r["tools"])
+            self.assertIn("model:try_tests",r["tools"])
             self.assertIn("auto:try_tests",r["tools"])
             request=(root/"sessions/qwen/2-1/requests.jsonl").read_text()
             self.assertIn("Analyze the actual submitted code",request)
