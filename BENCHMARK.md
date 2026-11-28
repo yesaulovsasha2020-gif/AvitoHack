@@ -135,6 +135,8 @@ xdg-open results/benchmark-final/timeline.md
 
 `recent_attempts` и `history` содержат структурированные summaries вместо повторного среза JSON. Полные крупные разрешённые результаты хранятся в feedback-artifacts соответствующей сессии и читаются ограниченными страницами по SHA-256. Сохраняются параметры хешей, findings, input_id и целые пары, когда они помещаются в summary. Бюджеты вызовов, judge и экспорт не изменены.
 
+В targeted-запросе `task_progress` отделяет prepass от модельных проверок; `recent_attempts` — счётчики и максимум один пример входа, приоритет INVALID. Не повторяем одну гипотезу в `last_hypothesis`/`failed_hypotheses` и не копируем результаты в failed hypotheses. Незакрытое `pending_evidence` и последняя проверка остаются доступными даже после дополнительных чтений истории. Полное `problem` и фильтрация tools не меняются. Запрашиваем до 40 слов в гипотезе и короткий код, без нового ограничения JSON parser. `python -m agent.prompt_audit` сравнивает сохранённые состояния без API; см. [замер](reports/qwen-tool-review-2026-11-28/prompt-context-audit.md).
+
 Пустые choices, отсутствующий content и finish_reason=length логируются вместе с usage. Полученный неполный ответ занимает предусмотренный setup round, возвращает feedback и позволяет продолжить в рамках прежнего плана; сетевые ошибки сохраняют старую семантику resume без скрытых retries.
 
 ## Новый набор задач
@@ -215,3 +217,5 @@ Compact catalogs retain source-relevant math tools independently of Code Mode an
 ### Bounded graph stress reuse
 
 The existing Docker generator supports explicit size and an optional replay_sizes list for targeted generate_and_test. Fully accepted batches may retain one latest source/hash per task (or private session). Up to two automatic stress_test calls per source session, at most eight cases each, can use new seeds and explicit model-selected sizes; existing call/test/deadline limits and remaining-solution sharing apply. Duplicate-only, rejected or unknown batches stop automatic reuse. This does not imply general validity or score improvement. Exact family properties and adapter contracts: agent/STRESS_TOOLKIT.md, agent/GENERATORS.md. Use a new run for the changed workflow; no API benchmark was executed for these regressions.
+
+Integrated prompt compaction preserves invalid_example, input_format_hint, unprocessed_unique, generator error fields and reusable_generator/generator_id. prompt_audit uses the frozen main 5b6d672 baseline (or --baseline-system) and measures feedback projection/current prompt with archived tools/contracts, not complete live-request savings.
