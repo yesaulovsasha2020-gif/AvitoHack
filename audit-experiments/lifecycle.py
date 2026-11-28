@@ -1,6 +1,6 @@
 """Failure injection and historical quota calibration. No network."""
 import json
-import math
+from dataclasses import replace
 from pathlib import Path
 from statistics import median
 from tempfile import TemporaryDirectory
@@ -69,6 +69,36 @@ def lost_usage_after_response():
                 'uncertain':result_row['uncertain'],'consumed_rounds':s.state['rounds']}
 
 
+def deadline_export():
+    """Fast task closes in free prepass; slow task consumes global wall."""
+    first=task(1)
+    first=replace(first,solutions=[dict(first.solutions[0],code='print(0) # always wrong')])
+    second=replace(task(1),id='982',solutions=[dict(task(1).solutions[0],id='982-1')])
+    tasks={t.id:t for t in (first,second)}
+    from agent.bench import config_for
+    from agent.launch import export_run
+    cfg=config_for(tasks,list(tasks),None,False,rag=False,diagnostics=False,
+        coverage=False,parallel_search=True,parallel_llms=1,adaptive_search=False,
+        task_seconds=60,finalize_seconds=10,first_rounds=1,max_rounds=1,
+        random_tests=0,bootstrap_tests=0)
+    now=[100.0]
+    def judge(code, language, stdin, **kwargs):
+        return {'status':'OK','stdout':'0\n' if 'always wrong' in code else stdin,
+                'cpu_s':.001,'stderr':''}
+    def provider(*args,**kwargs):
+        now[0]+=65
+        return reply({'finish': True})
+    with TemporaryDirectory() as tmp:
+        root=Path(tmp)/'run'
+        q=Quota(Path(tmp)/'q.json')
+        with patch('time.monotonic',side_effect=lambda:now[0]),patch('sandbox.checker.run',side_effect=judge):
+            report=execute(root,tasks,cfg,q,chat=provider,wall_seconds=60,notify=lambda _:None)
+            archive=export_run(root,tasks,'local')
+        receipt=json.loads((root/'tasks'/first.id/'verified.report.json').read_text())
+        return {'stop':report['stop_reason'],'verified_discoveries':report['score']['verified'],
+                'zip_count':archive['count'],'recheck_skipped':receipt['budget_skipped']}
+
+
 def reservation_sample():
     """Match existing logs by reservation ID. No request content included in result."""
     source=Path('reports/workflow-verified-2026-11-28/raw-logs.zip')
@@ -96,4 +126,4 @@ def reservation_sample():
 
 if __name__=='__main__':
     print(json.dumps({'429_resume':triage_cooldown(),
-        'post_http_failure':lost_usage_after_response(),'historical_reservation':reservation_sample()},indent=2))
+        'post_http_failure':lost_usage_after_response(),'export_at_global_deadline':deadline_export(),'historical_reservation':reservation_sample()},indent=2))

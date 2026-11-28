@@ -28,6 +28,14 @@
     "uncertain": 1,
     "consumed_rounds": 0
   },
+  "export_at_global_deadline": {
+    "stop": "deadline",
+    "verified_discoveries": 1,
+    "zip_count": 0,
+    "recheck_skipped": [
+      "981-1"
+    ]
+  },
   "historical_reservation": {
     "matched": 6,
     "raw_sizes_and_usage": [
