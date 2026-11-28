@@ -58,6 +58,16 @@ class InstallBundleTests(unittest.TestCase):
                 self.assertTrue(ib.install(root,bundle=bundle)["already_installed"])
             self.assertFalse(root.with_name(root.name+".install-lock").exists())
 
+    def test_existing_empty_cache_is_valid_install_target(self):
+        with tempfile.TemporaryDirectory() as d:
+            base=Path(d);bundle,_=self.fixture(base)
+            root=base/"cache";root.mkdir()
+            with patch.object(ib,"verify",side_effect=self.fake_verify):
+                result=ib.install(root,bundle=bundle)
+                self.assertIsNone(result["backup"])
+                self.assertFalse(result["already_installed"])
+                self.assertTrue(ib.install(root,bundle=bundle)["already_installed"])
+
     def test_corrupt_part_refuses_before_mutating_old_cache(self):
         with tempfile.TemporaryDirectory() as d:
             base=Path(d)

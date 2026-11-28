@@ -166,7 +166,8 @@ class ParallelTask:
                     self.register(proposal['source'],proposal['templates'],proposal['schedule'],
                                   author=proposed_author,seed=proposal['seed'])
             saved=session._saved_generator()
-            if saved:
+            if saved and not (self.adaptive and any(
+                    digest(p['source'])==saved[0]['sha256'] for p in proposals)):
                 meta,source=saved
                 self.register(source,meta['templates'],meta.get('profiles') or
                               [{k:meta[k] for k in ('mode','size') if meta.get(k) is not None}],
@@ -192,14 +193,26 @@ class ParallelTask:
                  for k,p in source['profiles'].items()]
         selected=sorted(active,key=lambda kv:(-len(kv[1].get('hits',[])),-kv[1].get('steps',0)))[:2]
         selected+=(stopped+retired)[-3:]
+        # Keep one source of error feedback: profile-local issue. Expose a
+        # compatibility projection as last_issue only for the most recent
+        # relevant error, without repeating it inside the same prompt.
+        errors=[(k,p['last_error']) for k,p in rows+retired
+                if isinstance(p.get('last_error'),dict) and p['last_error'].get('at') is not None]
+        latest=max(errors,key=lambda item:item[1]['at'],default=(None,None))
+        issue_key,issue=latest
+        compact=[adaptive.compact_profile(k,p) for k,p in selected]
+        if issue:
+            issue={k:v for k,v in issue.items() if k!='at'}
+            for row in compact:
+                if row['id']==issue_key[:12]:row.pop('error',None)
         return {'attempted':self.state['attempted'],'counts':self.state['counts'],
-                'last_issue':self.state.get('last_issue'),
+                'last_issue':issue,
                 'generators':len(self.state['sources']),'active_profiles':len(active),
                 'retired_generators':len(self.state['retired']),
                 'queued_generators':len(self.state['queued']),
                 'refresh_reason':adaptive.refresh_reason(self.state),
                 'refresh_requests':self.state['refresh_requests'],
-                'profiles':[adaptive.compact_profile(k,p) for k,p in selected]}
+                'profiles':compact}
 
     def note_issue(self,label,kind,info):
         issue={'profile':label,'kind':kind}
@@ -207,7 +220,15 @@ class ParallelTask:
             if info.get(key) is not None:issue[key]=str(info[key])[:240]
         text=info.get('stdin',info.get('input_preview'))
         if isinstance(text,str):issue['input_preview']=text[:180]
-        self.state['last_issue']=issue
+        if self.adaptive:
+            profile=next((p for k,p in self.state['profiles'].items() if k.startswith(label)),None)
+            if profile is not None:
+                profile['last_error']=dict(issue,at=time.time())
+            # Full history remains in the event journal, not a second
+            # independently stale error field.
+            self.state.pop('last_issue',None)
+        else:
+            self.state['last_issue']=issue
 
     def step(self):
         from .bench import task_samples
@@ -259,7 +280,7 @@ class ParallelTask:
                 self.note_issue(key[:12],p['stopped'],info)
                 if self.adaptive:
                     self.state['generator_errors']+=1
-                    adaptive.record(p,{},0,time.monotonic()-started,error=p['error'])
+                    adaptive.record(p,{},0,time.monotonic()-started)
                     self._record_event('generator_stopped',profile=key,reason=p['stopped'],error=p['error'])
                 self.save();return True
             if self.adaptive:
@@ -330,6 +351,8 @@ class ParallelTask:
                         if not row.get('stopped'):row['stopped']='source_stagnation'
                 if invalid or result['status'] in ('tool_error','invalid_tool_call'):
                     self.note_issue(label,family.get('stopped') or 'invalid_input',invalid or result)
+                elif counts.get('valid') and not counts.get('invalid') and not counts.get('unknown'):
+                    family.pop('last_error',None)
                 if family.get('stopped'):
                     self._record_event('generator_stopped',profile=pending.get('profile'),reason=family['stopped'],
                                        counts=family['counts'],hits=family.get('hits',[]))
@@ -403,7 +426,8 @@ class ParallelTask:
         from .loop import run_loop
         if self.cfg['parallel_llms']<2 or self.api_error or self.deadline-time.monotonic()<30:return False
         ids=self.remaining()
-        ceiling=self.cfg['max_rounds'] if refresh_only else getattr(self,'round_ceiling',None)
+        ceiling=getattr(self,'round_ceiling',None)
+        if ceiling is None:ceiling=self.cfg['max_rounds']
         primary_id=primary.id if primary is not None else None
         self.observe()
         reason=adaptive.refresh_reason(self.state) if self.adaptive else None
@@ -413,17 +437,27 @@ class ParallelTask:
         # refresh is an opportunity, not a dedicated permanent LLM role.
         ids=sorted(ids,key=lambda sid:(sid==primary_id,search_rounds(self.root,sid)))
         task_state=read_state(self.root,self.task.id)
+        ordinary=[];refresh=[]
         for sid in ids:
             rounds=search_rounds(self.root,sid)
-            if ceiling is not None:
-                if sid==primary_id:
-                    if ceiling<=1 or len(ids)!=1 or rounds+1>=self.cfg['max_rounds']:
-                        continue
-                elif rounds>=ceiling:
-                    continue
             s=self.session(sid,'qwen','quick')
-            extra=refresh_only or s.state['finished'] or s.state['rounds']>=2
-            if not s.available() or (extra and not allow_extra):continue
+            if not s.available():continue
+            # Reserve one ordinary round for the primary already in flight.
+            # Adaptive refreshes instead have their own bounded allowance.
+            regular_rounds=s.state['rounds']-s.state.get('adaptive_rounds',0)
+            regular=(not refresh_only and not s.state['finished'] and regular_rounds<2
+                     and rounds+int(sid==primary_id)<ceiling
+                     and (sid!=primary_id or (ceiling>1 and len(ids)==1)))
+            if regular:
+                ordinary.append((sid,s,False))
+            elif allow_extra and (refresh_only or ceiling>1):
+                refresh.append((sid,s,True))
+        for sid,s,extra in ordinary+refresh:
+            if sid not in self.remaining():continue
+            if extra and not self._refresh_available():continue
+            if self.cfg['rag_tests'] and "rag" in task_state.get("auto_completed",[]):
+                s.state["auto_rag_replay"]=True
+                s.save()
             s.benchmark_context=task_context(self.root,self.task,self.cfg,task_state,sid,self.store,role='quick')
             s.benchmark_context['parallel']=dict(self.summary(),primary_solution_id=primary_id);s.min_request_seconds=15
             if reason:
@@ -444,6 +478,7 @@ class ParallelTask:
                 kw['_deadline']=min(self.deadline,time.monotonic()+30)
                 return overlap_chat(request,msgs,work=self.safe_step,**kw)
             prior_requests=s.state.get('api_requests',0)
+            prior_rounds=s.state['rounds']
             was_finished=s.state['finished']
             if extra and was_finished:
                 s.state['finished']=False;s.save()
@@ -452,6 +487,9 @@ class ParallelTask:
                 deadline=self.deadline,allow_rag=self.cfg['rag'],allow_coverage=self.cfg['coverage'],
                 allow_diagnostics=self.cfg['diagnostics'],stop_on_candidate=self.cfg['stop_on_candidate'])
             paid=s.state.get('api_requests',0)>prior_requests
+            if extra:
+                s.state['adaptive_rounds']=s.state.get('adaptive_rounds',0)+max(0,s.state['rounds']-prior_rounds)
+                s.save()
             if extra and not paid and was_finished:
                 s.state['finished']=True;s.save()
             if self.adaptive and paid and reason:

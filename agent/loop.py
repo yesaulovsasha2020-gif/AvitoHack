@@ -313,7 +313,7 @@ def run_loop(session,*,quota=None,chat=None,max_rounds=10,max_tokens=1200,
                 batch_used=True
             if done() or result["status"]=="budget_exceeded":
                 break
-        if not done():
+        if not done() and not getattr(session,"adaptive_enabled",False):
             # No extra model call: a requested, fully accepted generator can be
             # retried at most twice with a new seed and an explicit legal size.
             for _ in range(2):

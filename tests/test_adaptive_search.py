@@ -169,6 +169,36 @@ class AdaptiveTests(unittest.TestCase):
             ctx.state['refresh_requests']=0;ctx.deadline=time.monotonic()+5
             self.assertFalse(ctx.quick(chat,None,refresh_only=True))
 
+    def test_refresh_after_all_ordinary_rounds_and_separate_round_credit(self):
+        from agent.bench import search_rounds
+        with TemporaryDirectory() as d:
+            ctx=controller(Path(d));ctx.state['finite_complete']=True
+            main=ctx.session('979-1','qwen')
+            main.state['rounds']=4;main.state['finished']=True;main.save()
+            quick=ctx.session('979-1','qwen','quick')
+            quick.state['rounds']=2;quick.state['finished']=True;quick.save()
+            self.assertEqual(search_rounds(ctx.root,'979-1'),6)
+            self.assertTrue(ctx.quick(lambda *a,**kw:reply({'finish':True}),None,refresh_only=True))
+            self.assertEqual(ctx.state['refresh_requests'],1)
+            self.assertEqual(quick.state['rounds'],3)
+            self.assertEqual(quick.state['adaptive_rounds'],1)
+            self.assertEqual(search_rounds(ctx.root,'979-1'),6)
+
+    def test_replay_sizes_belong_to_adaptive_pool_not_second_replay_queue(self):
+        with TemporaryDirectory() as d:
+            ctx=controller(Path(d));ctx.state['finite_complete']=True
+            s=ctx.session('979-1','qwen')
+            code=r"def generate(seed,count,size=None): return ['1\n']"
+            with patch('sandbox.checker.run',side_effect=runner):
+                r=s.call('generate_and_test',{'code':code,'count':1,'size':1,
+                       'replay_sizes':[2,3],'profiles':[{'size':4}]},origin='model')
+            self.assertEqual(r['status'],'checked')
+            self.assertNotIn('generator_replay',s.state)
+            self.assertIsNone(s.replay_generator())
+            ctx.observe(s)
+            self.assertCountEqual([row['params'] for row in ctx.state['profiles'].values()],
+                                  [{'size':1},{'size':2},{'size':3},{'size':4}])
+
     def test_optional_setup_skips_one_and_caps_repeated_failure(self):
         for two in (False,True):
             with TemporaryDirectory() as d:

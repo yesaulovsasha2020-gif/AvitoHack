@@ -122,13 +122,14 @@ def install(root, *, bundle=BUNDLE, replace_existing=False):
         if root.exists():
             if not root.is_dir():
                 raise ValueError("cache path is not a directory")
-            try:
-                result=verify(root,manifest,entries)
-            except ValueError:
-                if not replace_existing:
-                    raise ValueError("Existing cache differs. Stop any active runs; use --replace-existing to preserve it as a backup, or choose a new AVITOHACK_RETRIEVAL_HOME.")
-            else:
-                return dict(result,root=str(root),already_installed=True)
+            if any(root.iterdir()):
+                try:
+                    result=verify(root,manifest,entries)
+                except ValueError:
+                    if not replace_existing:
+                        raise ValueError("Existing cache differs. Stop any active runs; use --replace-existing to preserve it as a backup, or choose a new AVITOHACK_RETRIEVAL_HOME.")
+                else:
+                    return dict(result,root=str(root),already_installed=True)
         with tempfile.TemporaryDirectory(prefix=root.name+".staging-",dir=root.parent) as tmp:
             stage=Path(tmp)/"cache"
             stage.mkdir()
@@ -136,12 +137,17 @@ def install(root, *, bundle=BUNDLE, replace_existing=False):
             result=verify(stage,manifest,entries)
             backup=None
             if root.exists():
-                if not replace_existing:
-                    raise FileExistsError(root)
-                # Retain entire old cache, including old archives and custom files.
-                backup=Path(tempfile.mkdtemp(prefix=root.name+".backup-",dir=root.parent))
-                backup.rmdir()
-                root.rename(backup)
+                if not any(root.iterdir()):
+                    # Only remove a verified empty directory, after staged
+                    # verification. rmdir also refuses a concurrent new file.
+                    root.rmdir()
+                else:
+                    if not replace_existing:
+                        raise FileExistsError(root)
+                    # Retain entire old cache, including archives/custom files.
+                    backup=Path(tempfile.mkdtemp(prefix=root.name+".backup-",dir=root.parent))
+                    backup.rmdir()
+                    root.rename(backup)
             try:
                 stage.rename(root)
             except BaseException:

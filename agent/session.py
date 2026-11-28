@@ -184,7 +184,7 @@ class Session:
         atomic_bytes(slot.with_suffix(".json"),dump(meta).encode("utf-8"))
         self.tools["stress_test"]=REUSE_TOOL
         result["reusable_generator"]={k:meta[k] for k in ("sha256","seed","size","checked_valid","supported_profiles")}
-        if replay_sizes:
+        if replay_sizes and not getattr(self,"adaptive_enabled",False):
             self.state["generator_replay"]={"sha256":meta["sha256"],"seed":seed,
                 "sizes":list(replay_sizes),"size":size,"count":min(MAX_AUTO_REPLAY_CASES,result["checked"]),
                 "judge_revision":meta["judge_revision"]}
@@ -194,6 +194,8 @@ class Session:
 
     def replay_generator(self,runner=None):
         """One bounded, opt-in replay via the normal tool, before another API call."""
+        if getattr(self,"adaptive_enabled",False):
+            return None
         runner=self if runner is None else runner
         if runner is not self and (not self.state["config"]["share"] or
                 runner.store.root!=self.store.root or runner.task.id!=self.task.id or
@@ -640,14 +642,28 @@ class Session:
             info=dict(info,requested=args.get("count",64))
             result=self._batch([{"stdin":s} for s in generated],args.get("stop_on_hit",True),name,start,generation=info)
             result["generation"]={k:v for k,v in info.items() if k!="normalized_source"}
+            if getattr(self,"adaptive_enabled",False):
+                # Translate legacy explicit size requests into the same pool.
+                # Preserve current profile and every distinct requested size,
+                # ahead of optional profiles, under the existing eight cap.
+                base={k:args[k] for k in ("mode","size") if k in args}
+                specs=[base]
+                replay_size=base.get("size")
+                for requested in replay_sizes:
+                    if requested is not None:replay_size=requested
+                    spec={k:v for k,v in dict(base,size=replay_size).items() if v is not None}
+                    if spec not in specs:specs.append(spec)
+                for spec in schedule:
+                    if spec not in specs:specs.append(spec)
+                supported=info.get("supported_profiles")
+                if supported is not None:
+                    specs=[p for p in specs if not (set(p)-set(supported))]
+                schedule=specs[:8] or [{}]
+                replay_sizes=[]
             self._remember_generator(code,info,result,templates,args.get("seed",0),args.get("size"),replay_sizes,schedule,args.get("mode"))
             if getattr(self,"adaptive_enabled",False) and result.get("counts",{}).get("valid"):
                 source=info.get("normalized_source",code)
-                supported=info.get("supported_profiles")
-                specs=schedule or [{k:args[k] for k in ("mode","size") if k in args}]
-                if supported is not None:
-                    specs=[p for p in specs if not (set(p)-set(supported))]
-                proposal={"source":source,"templates":templates,"schedule":specs,
+                proposal={"source":source,"templates":templates,"schedule":schedule,
                           "seed":(args.get("seed",0)+max(1,args.get("count",64)))%(2**31)}
                 if getattr(self,"_rag_source",None):
                     proposal["rag_source_id"]=self._rag_source["source_id"]

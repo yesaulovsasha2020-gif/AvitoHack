@@ -82,6 +82,18 @@ class GuidanceTests(unittest.TestCase):
             self.assertIn("all_verified_solutions",entry["result"])
             self.assertTrue((root/"audit.md").exists())
 
+    def test_completed_task_rag_prepass_is_shared_by_both_roles(self):
+        from agent.bench import save_state
+        with TemporaryDirectory() as d:
+            root=Path(d);t=task(1)
+            with patch("retrieval.rag.runtime_snapshot",return_value=SNAPSHOT):
+                cfg=config(t,rag=True,rag_tests=4,parallel_search=True)
+                state=read_state(root,t.id);state["auto_completed"]=["samples","bootstrap","rag"]
+                save_state(root,t.id,state)
+                for role in (None,"quick"):
+                    s=session_for(root,t,t.solutions[0]["id"],cfg,"qwen",time.monotonic()+50,role=role)
+                    self.assertTrue(s.state["auto_rag_replay"])
+
     def test_single_target_sees_hints_without_extra_call(self):
         with TemporaryDirectory() as d:
             root=Path(d)/"run";t=task(1);q=Quota(Path(d)/"q.json");calls=[]

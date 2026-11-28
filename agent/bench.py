@@ -183,7 +183,8 @@ def solution_rounds(root,sid):
     result=[]
     for path in (folder/"state.json",folder/"roles"/"quick"/"state.json"):
         try:
-            result.append(int(json.loads(path.read_text(encoding="utf-8")).get("rounds",0)))
+            state=json.loads(path.read_text(encoding="utf-8"))
+            result.append(max(0,int(state.get("rounds",0))-int(state.get("adaptive_rounds",0))))
         except FileNotFoundError:
             result.append(0)
     return tuple(result)
@@ -222,7 +223,11 @@ def session_for(root,task,sid,cfg,mode,deadline,*,store=None,role=None):
     s.compact_tools=cfg.get("compact_tools",False)
     s.skip_candidates=cfg["stop_on_candidate"]
     s.hard_deadline=deadline
-    s.benchmark_stage=("targeted_quick" if role else "targeted") if mode=="qwen" else read_state(root,task.id)["stage"]
+    task_state=read_state(root,task.id)
+    s.benchmark_stage=("targeted_quick" if role else "targeted") if mode=="qwen" else task_state["stage"]
+    if mode=="qwen" and cfg["rag_tests"] and "rag" in task_state.get("auto_completed",[]):
+        s.state["auto_rag_replay"]=True
+        s.save()
     if isinstance(s,ExternalSession) and "oracle" in task.supplied:
         s.tools["install_judge"]=(
             'Install or repair provisional validator/checker only: '
@@ -747,9 +752,6 @@ def _process_task(root,task,cfg,quota,request,deadline,notify,*,round_ceiling=No
                         s.benchmark_context["parallel"]=parallel.summary()
                         s.min_request_seconds=15
                     s.live_log=notify
-                    if "rag" in state.get("auto_completed",[]):
-                        s.state["auto_rag_replay"]=True
-                        s.save()
                     sq=quota_for(root,pid,cfg,quota,sid)
                     event(root,pid,"target_slice",solution=sid,ceiling=ceiling,rounds_before=s.state["rounds"])
                     result=run_loop(s,quota=sq,chat=parallel.wrap(request,s) if parallel else request,max_rounds=s.state["rounds"]+1,max_tokens=cfg["max_tokens"],
@@ -766,7 +768,7 @@ def _process_task(root,task,cfg,quota,request,deadline,notify,*,round_ceiling=No
                         return result["status"]
                     # If the target was closed, pending opt-in replays can still
                     # help remaining siblings through the existing automatic budget.
-                    if solved_or_candidate(s.store,task,s.solution,cfg):
+                    if not s.adaptive_enabled and solved_or_candidate(s.store,task,s.solution,cfg):
                         for _ in range(2):
                             if not s.state.get("generator_replay",{}).get("sizes"):
                                 break
