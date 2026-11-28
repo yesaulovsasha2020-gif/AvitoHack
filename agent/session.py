@@ -87,9 +87,12 @@ class Session:
         if not callable(self.task.judge.get("validator")):
             self.tools.pop("neighbor_search",None)
         self.problem = self.task.agent_problem(solution_id)
-        self.math_hints=[{k:h[k] for k in ("id","hint","tool")} for h in
-                         anti_hash.detect(self.problem["code"],self.problem.get("statement",""))][:4]
+        detected=anti_hash.detect(self.problem["code"],self.problem.get("statement",""))
+        self.math_hints=[{k:h[k] for k in ("id","hint","tool")} for h in detected[:4]]
         relevant={h["tool"] for h in self.math_hints if h["tool"]}
+        # Do not silently drop relevant new tools when several old signals match.
+        extensions={"math_operation","hashmap_attack","hash_preimage"}
+        relevant.update(h["tool"] for h in detected if h["tool"] in extensions)
         if "find_hash_collision" in relevant:
             relevant.add("find_double_hash_collision")
         self.tools.update({name:anti_hash.TOOLS[name] for name in sorted(relevant)})

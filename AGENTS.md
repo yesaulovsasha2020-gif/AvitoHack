@@ -196,3 +196,16 @@ Observed legacy nested advisory plan aliases optional_test_plan/opt_test_plan/te
 ### Search discipline и helper defaults
 
 generate_and_test defaults templates=true; explicit false still disables stress. Inside Docker stress is preloaded and importable. counted_lines serializes only N-then-N-lines tasks; decimal_string avoids big-int parsing; prefix_strings guarantees distinct equal-length strings with at least the requested common prefix. Never infer task validity from a helper. Invalid/generator-only failures must not enter recent tested-family memory or force weakening the intended legal trigger. Batch timing is advisory and must survive prompt compaction. Python float-root AST hints are hypotheses, never verified. New prompt/helpers need a fresh real-Qwen comparison before claiming improved quality. Human-directed case studies and mixed bundles must stay separate from clean autonomous runs.
+
+### Additional advisory math tools
+
+Number theory, fixed identity-hash bucket progressions and finite
+polynomial-hash preimages live in anti_hash/{number_theory,hashmap,preimage}.py.
+Only expose relevant tools; use bounded structured arguments, preserve
+complete result groups or artifacts and pending_evidence. Never promote
+calculation success to verified/candidate status. For fixed-bucket keys
+state the actual container assumption and respect legal key limits.
+For preimages distinguish incomplete search from mathematical exhaustion.
+Check with the ordinary judge. Preserve existing single/double hash tools.
+Regression: python -m unittest discover -s anti_hash -v and
+PYTHONPATH=tests:. python -m unittest test_math_extensions_session -v.

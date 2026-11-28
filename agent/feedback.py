@@ -1,7 +1,8 @@
 """Model-facing, bounded structured feedback; never changes judge results."""
 import json
 
-MATH = {"find_hash_collision", "find_double_hash_collision", "aggregate_examples"}
+MATH = {"find_hash_collision", "find_double_hash_collision", "aggregate_examples",
+        "math_operation", "hashmap_attack", "hash_preimage"}
 DIAGNOSTICS = {"diagnose", "analyze_source"}
 ARTIFACT_TOOLS = MATH | DIAGNOSTICS | {
     "get_coverage", "try_test", "try_tests", "generate_and_test", "stress_test",
@@ -61,10 +62,27 @@ def compact_result(tool, result, cap=RECENT_MAX):
         _append(out, "history", result.get("history", []), HISTORY_MAX)
         return out
     out = fields(result, ("status", "advisory", "verdict", "input_id", "artifact",
-                          "truncated", "previous_status", "pair_omitted"))
+                          "truncated", "previous_status", "pair_omitted", "details_omitted"))
     if "reason" in result:
         out["reason"] = short(result["reason"], 240)
-    if tool in MATH:
+    if tool in {"math_operation","hashmap_attack","hash_preimage"}:
+        # Keep whole scalar values or whole solution groups. Larger exact
+        # results are persisted in the existing paged artifact store.
+        groups=(("op",),("result","modulus") if result.get("op")=="crt" else ("result",),
+                ("gcd","x","y"),("first","step","count") if result.get("op")=="solve_congruence" else (),
+                ("x0","y0","step_x","step_y","identity"),("conflict_gcd",),("n","factors"),
+                ("hash_model","policy","bucket_count","bucket","count","first_key","step","last_key","formula","assumption")
+                if tool=="hashmap_attack" else (),
+                ("base","modulus","target","min_length","max_length") if tool=="hash_preimage" else (),
+                ("searched","total_candidates","match_count","matches_truncated"),
+                ("next_action",),("solutions_preview",),("keys_preview",),("matches",))
+        for group in groups:
+            value=fields(result,group)
+            if value and size(dict(out,**value))<=cap:
+                out.update(value)
+            elif value:
+                out["details_omitted"]=True
+    elif tool in MATH:
         for k in ("method", "base", "mod", "length", "parameters", "hashes",
                   "verified_collision", "attempts", "examples", "strings", "next_action"):
             if k in result and size(dict(out, **{k: result[k]})) <= cap:
@@ -150,7 +168,9 @@ def compact_args(tool, args):
     if tool in MATH:
         keys = ("base", "mod", "base1", "mod1", "base2", "mod2", "length",
                 "budget", "seed", "method", "different_first", "low", "high",
-                "alphabet", "suffix")
+                "alphabet", "suffix", "op", "a", "b", "c", "n", "exponent",
+                "modulus", "bucket_count", "count", "residue", "start_index", "policy",
+                "max_key", "target", "min_length", "max_length", "max_candidates")
     else:
         keys = ("profile", "seed", "count", "size", "generator_id", "limit", "method", "input_id",
                 "artifact_id", "offset", "category")

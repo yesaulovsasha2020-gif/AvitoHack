@@ -65,3 +65,46 @@ result = tool_call("find_double_hash_collision", {
 ## Redundant double hashes
 
 Auto mode detects when one hash implies the other (modulus divisibility and congruent bases). It searches one sufficiently long prefix and appends the common tail, then independently recomputes both original hashes. Overflow hashes retain the full available length for Thue–Morse. Explicit direct/compose modes are unchanged. This optimization does not imply a judge failure and does not improve independent hash pairs by itself.
+
+## Number theory, fixed bucket model and preimage tools
+
+`math_operation`, `hashmap_attack` and `hash_preimage` are additional
+deterministic, bounded, advisory tools. Existing single/double collision
+search, suffix support and aggregate examples are unchanged.
+
+- `math_operation`: gcd, lcm, extended_gcd, powmod, inverse,
+  solve_congruence (ax=b mod m), diophantine (ax+by=c), generalized crt,
+  is_prime (deterministic unsigned 64-bit Miller–Rabin), factorize
+  (signed integers of magnitude up to 10^12, zero rejected). Integer input
+  magnitude at most 4096 bits; combined CRT modulus at most 4096 bits;
+  exponent at most 10^12. No inverse/no solution are explicit statuses.
+  Congruence families use first, step, count and a bounded preview.
+- `hashmap_attack`: fixed identity-hash model, modulo or power-of-two mask.
+  Returns first_key, step, count, last_key and at most 32 preview keys.
+  Optional max_key enforces a legal nonnegative signed-64-bit upper bound.
+  At most 100000 synthetic keys; no full list is allocated. Does not
+  determine actual library bucket counts, resizing, custom hash functions
+  or CPU TLE; only construct local contest input fragments.
+- `hash_preimage`: exact polynomial hash (base*h+ord(c)) modulo modulus;
+  searches printable ASCII alphabet, lengths 1..12 (optional min_length),
+  at most 100000 candidates, 1000000 character steps and a 2-second soft
+  deadline. Up to 32 whole matches; searched, total_candidates, truncated,
+  match_count and matches_truncated distinguish incomplete search from
+  exhaustion. Not finding a match in a truncated search proves nothing.
+
+Examples via `anti_hash.tool_call(name,args)`:
+
+```json
+{"op":"solve_congruence","a":6,"b":8,"modulus":14}
+{"bucket_count":17,"count":10,"max_key":200}
+{"base":31,"modulus":101,"alphabet":"ab","target":97,"max_length":1}
+```
+
+Source hints determine availability (including number-theory keywords,
+unordered containers and polynomial hashes). These are not universal
+parsers. Relevant new tools remain available even when four older hints
+fill the displayed hint list. Results and whole parameter groups survive
+compact feedback or are available via paged get_artifact; successful
+preparations enter pending_evidence, not a judge verdict. Calls use the
+existing call/time budget, but no judge-test budget or provider requests.
+All generated stdin must still pass the ordinary validator and judge.
