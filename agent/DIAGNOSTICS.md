@@ -1,10 +1,6 @@
 # Qwen: протокол и диагностика на новых задачах
 
-Тестовая ветка `codex/qwen-diagnostics` основана на main `081b4fa`. В неё уже входят
-интегрированные retrieval, coverage, sandbox, Night и ограничения общего бюджета.
-Также интегрирован main `7f45685`: компактный контекст, raw Python для общего
-генератора и откалиброванные резервы task quota. Дополнительные merge старых
-feature-веток не нужны. main эта работа не изменяет.
+Ветка `codex/integrated-agent` объединяет main `3c68e85`, Qwen diagnostics и anti-hash `f287530`. Основные retrieval/coverage/sandbox/Night уже входят в main. Повторно сливать их старые feature-ветки не нужно. Main эта интеграция не изменяет.
 
 ## Что получает модель
 
@@ -72,19 +68,18 @@ api_requests считает попытки отправки; rounds/setup_rounds
 Парсер принимает канонические вызовы и прежнюю однозначную сокращённую форму.
 Допускаются две зарегистрированные нормализации: недостающая последняя корневая
 скобка при полностью готовых значениях и одиночный calls=["generate_and_test"]
-с code в корне. Код генератора не переписывается. Нормализации записываются
+с code в корне. Код tool arguments при разборе action не переписывается. Нормализации записываются
 в rounds.jsonl. Незаконченные строки/массивы/код, неоднозначные аргументы и ответы
 с finish_reason=length требуют нового короткого ответа. Причина ошибки сохраняется
 для следующего раунда и resume. Для setup, запрашивающего только генератор, сохранена поддержка raw Python и
-Python fence; синтаксис проверяется внутри Docker. Серверная поддержка native tools/JSON Schema
-не предполагается; протокол работает через текстовый OpenAI-compatible endpoint.
+Python fence; синтаксис проверяется внутри Docker. Канонический benchmark запрашивает response_format={"type":"json_object"}; поддержка этого режима проверена на API в отдельном пилоте. Это не JSON Schema и не гарантия корректности вложенного кода. --text-protocol отключает режим только в новом прогоне; автоматического повторного платного fallback нет. Контракт единого генератора и отдельная нормализация source: [GENERATORS.md](GENERATORS.md).
 
 ## Запуск
 
 ```bash
-./run-night benchmark plan --run results/qwen-diagnostics-v1
+./run-night benchmark plan --run results/integrated-v2
 # Следующая команда расходует API-квоту; запускать по разрешению пользователя.
-./run-night benchmark run --run results/qwen-diagnostics-v1 --wall-seconds 3600 --export
+./run-night benchmark run --run results/integrated-v2 --wall-seconds 3600 --export
 ```
 
 Диагностика включена в task-oriented benchmark. Для сопоставимого эксперимента

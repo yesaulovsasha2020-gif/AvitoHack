@@ -9,6 +9,7 @@ import time
 from pathlib import Path
 
 import sandbox
+import anti_hash
 from coverage_engine import CoverageTracker, collect
 import retrieval
 from evaluation.dataset import load_task, digest
@@ -23,7 +24,7 @@ MAX_FEEDBACK = 9000
 TOOLS = {
     "try_test": 'Check one input, {"stdin":"..."} or {"input_id":"sha256"}.',
     "try_tests": 'Check a batch, {"inputs":[{"stdin":"..."},{"input_id":"..."}], "stop_on_hit":true}. Max 64.',
-    "generate_and_test": 'Run isolated Python generator; print ONE JSON array of stdin strings using json.dumps. {"code":"...", "stop_on_hit":true,"templates":true}. Max 64 tests. Optional stress library (stress.arrays(n,lo,hi,seed), stress.graphs(n,kind,extra,seed), stress.strings(n,alphabet,seed), stress.matrices(rows,cols,lo,hi,seed), stress.numbers(lo,hi), stress.intervals(n,lo,hi,seed)). All except graphs/numbers yield collections. Graph kinds path/star/tree/cycle/complete/connected. Serialize according to task constraints. No files/network.',
+    "generate_and_test": 'Run isolated Python: define generate(seed,count) returning a list of complete stdin strings (legacy print(json.dumps(list)) works). {"code":"...","seed":0,"count":32,"stop_on_hit":true,"templates":true}. Max 64 tests. Optional stress library: arrays(n,lo,hi,seed), graphs(n,kind,extra,seed), strings(n,alphabet,seed), matrices(rows,cols,lo,hi,seed), numbers(lo,hi), intervals(n,lo,hi,seed). All except graphs/numbers yield collections. Graph kinds path/star/tree/cycle/complete/connected. Serialize under the task constraints. No files/network.',
     "run_solution": 'Run target without comparison, {"stdin":"..."} or {"input_id":"..."}.',
     "get_coverage": 'Collect target coverage on up to 8 valid inputs, {"inputs":[{"input_id":"..."}]}. Advisory, not judge.',
     "rag_replay": 'Replay genuine retrieved historical countertests with the current judge. {"limit":12,"method":"adapted"}; methods direct/adapted/mutated. External tasks need an installed/supplied validator and examples. No model calls.',
@@ -75,6 +76,12 @@ class Session:
         if not callable(self.task.judge.get("validator")):
             self.tools.pop("neighbor_search",None)
         self.problem = self.task.agent_problem(solution_id)
+        self.math_hints=[{k:h[k] for k in ("id","hint","tool")} for h in
+                         anti_hash.detect(self.problem["code"],self.problem.get("statement",""))][:4]
+        relevant={h["tool"] for h in self.math_hints if h["tool"]}
+        if "find_hash_collision" in relevant:
+            relevant.add("find_double_hash_collision")
+        self.tools.update({name:anti_hash.TOOLS[name] for name in sorted(relevant)})
         self.solution = next(s for s in self.task.solutions if s["id"]==solution_id)
         self.id = solution_id
         self.mode = mode
@@ -317,6 +324,11 @@ class Session:
         return {"status":"ok","advisory":True,"reports":reports}
 
     def _dispatch(self,name,args,start):
+        if name in anti_hash.TOOLS:
+            if name not in self.tools:
+                raise ToolInputError("math tool unavailable without a relevant source hint")
+            return dict(anti_hash.tool_call(name,args),advisory=True,
+                        next_action="Serialize these fragments into valid stdin and verify with try_test/try_tests.")
         if name=="diagnose":
             return self._diagnose(args,start)
         if name=="analyze_source":
@@ -334,7 +346,9 @@ class Session:
             cases,info=generate(self.benchmark_generator,args.get("seed",0),count)
             if cases is None:
                 return info
-            return self._batch([{"stdin":s} for s in cases],args.get("stop_on_hit",True),"stress_test",start)
+            result=self._batch([{"stdin":s} for s in cases],args.get("stop_on_hit",True),"stress_test",start)
+            result["generation"]={k:v for k,v in info.items() if k!="normalized_source"}
+            return result
         if name=="rag_replay":
             from .rag_replay import session_replay
             return session_replay(self,args,start)
@@ -347,7 +361,8 @@ class Session:
                 raise ToolInputError("unknown arguments")
             return self._batch(args.get("inputs"),args.get("stop_on_hit",True),name,start)
         if name=="generate_and_test":
-            if set(args)-{"code","stop_on_hit","templates"}:
+            from .generator import generate
+            if set(args)-{"code","stop_on_hit","templates","seed","count"}:
                 raise ToolInputError("unknown arguments")
             code=args.get("code")
             if not isinstance(code,str) or not 1<=len(code)<=MAX_GENERATOR:
@@ -355,26 +370,12 @@ class Session:
             templates=args.get("templates",False)
             if type(templates) is not bool:
                 raise ToolInputError("templates must be boolean")
-            if templates:
-                library=Path(__file__).with_name("stress_templates.py").read_text(encoding="utf-8")
-                # All library loading and arbitrary generator execution occur
-                # inside the same existing Docker sandbox, never on the host.
-                code=("import types as _types\nstress=_types.ModuleType('stress')\n"
-                      "exec(compile("+repr(library)+",'stress_templates.py','exec'),stress.__dict__)\n"
-                      "exec(compile("+repr(code)+",'generator.py','exec'),globals())\n")
-            r=sandbox.run_script(code,timeout_s=8,memory_mb=256)
-            if r["status"]!="OK":
-                return {"status":"generator_error","execution":r["status"],
-                        "stderr":short(r.get("stderr"),700)}
-            try:
-                generated=json.loads(r["stdout"])
-            except (ValueError,TypeError):
-                return {"status":"generator_error","reason":"stdout must be JSON array of strings",
-                        "preview":short(r.get("stdout"),300)}
-            if not isinstance(generated,list) or not 1<=len(generated)<=MAX_BATCH or any(
-                not isinstance(x,str) for x in generated):
-                raise ToolInputError("generator must output 1..64 strings")
-            return self._batch([{"stdin":s} for s in generated],args.get("stop_on_hit",True),name,start)
+            generated,info=generate(code,args.get("seed",0),args.get("count",64),templates=templates)
+            if generated is None:
+                return info
+            result=self._batch([{"stdin":s} for s in generated],args.get("stop_on_hit",True),name,start)
+            result["generation"]={k:v for k,v in info.items() if k!="normalized_source"}
+            return result
         if name=="run_solution":
             return self._run_solution(self._input(args))
         if name=="get_coverage":
@@ -439,5 +440,5 @@ class Session:
         return result
 
     def context(self):
-        return {"problem":self.problem,"tools":self.tools,"budget":self.budget(),
+        return {"problem":self.problem,"tools":self.tools,"budget":self.budget(),"math_hints":self.math_hints,
                 "recent":[{"tool":r["tool"],"result":r["result"]} for r in self.trace(3)]}

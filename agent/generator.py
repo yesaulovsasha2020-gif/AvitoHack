@@ -1,4 +1,4 @@
-"""Shared reusable generator: all submitted code runs inside Docker."""
+"""Reusable generator adapter. Source inspection and execution stay in Docker."""
 import json
 from pathlib import Path
 import sandbox
@@ -8,25 +8,41 @@ MAX_CASES=64
 MAX_INPUT=4000000
 
 
-def generate(code,seed,count):
+def _request(code, **options):
     if not isinstance(code,str) or not 1<=len(code)<=MAX_CODE:
-        return None,{"status":"generator_error","reason":"invalid generator source length"}
+        return {"status":"generator_error","reason":"invalid generator source length"}
+    harness=Path(__file__).with_name("generator_harness.py").read_text(encoding="utf-8")
+    result=sandbox.run_script(harness,json.dumps(dict(code=code,**options)),timeout_s=8,memory_mb=256)
+    if result["status"]!="OK":
+        return {"status":"generator_error","execution":result["status"],
+                "stderr":(result.get("stderr") or "")[-1000:]}
+    try:
+        response=json.loads(result["stdout"])
+        if not isinstance(response,dict):
+            raise ValueError
+        return response
+    except (ValueError,TypeError,RecursionError):
+        return {"status":"generator_error","reason":"generator adapter produced no complete JSON response"}
+
+
+def inspect_source(code):
+    return _request(code,mode="inspect")
+
+
+def generate(code,seed,count,*,templates=True):
     if type(seed) is not int or not 0<=seed<=2**31-1 or type(count) is not int or not 1<=count<=MAX_CASES:
         return None,{"status":"generator_error","reason":"invalid seed or count"}
-    library=Path(__file__).with_name("stress_templates.py").read_text(encoding="utf-8")
-    wrapper=("import types as _types\nstress=_types.ModuleType('stress')\n"
-             "exec(compile("+repr(library)+",'stress_templates.py','exec'),stress.__dict__)\n"
-             "seed="+str(seed)+"\ncount="+str(count)+"\n"
-             "exec(compile("+repr(code)+",'generator.py','exec'),globals())\n")
-    r=sandbox.run_script(wrapper,timeout_s=8,memory_mb=256)
-    if r["status"]!="OK":
-        return None,{"status":"generator_error","execution":r["status"],
-                     "stderr":(r.get("stderr") or "")[-1000:]}
+    library=Path(__file__).with_name("stress_templates.py").read_text(encoding="utf-8") if templates else None
+    response=_request(code,mode="generate",seed=seed,count=count,library=library)
+    if "cases" not in response:
+        return None,response
+    cases=response["cases"]
+    if not isinstance(cases,list) or not 1<=len(cases)<=count or any(not isinstance(x,str) for x in cases):
+        return None,{"status":"generator_error","reason":"invalid adapter case list"}
     try:
-        cases=json.loads(r["stdout"])
-        if not isinstance(cases,list) or not 1<=len(cases)<=count or any(
-            not isinstance(x,str) or len(x.encode("utf-8"))>MAX_INPUT for x in cases):
-            raise ValueError
-    except (ValueError,TypeError,UnicodeError):
-        return None,{"status":"generator_error","reason":"stdout must be JSON array of 1..count valid UTF-8 input strings"}
-    return list(dict.fromkeys(cases)),{"status":"generated","requested":count,"unique":len(set(cases))}
+        sizes=[len(x.encode("utf-8")) for x in cases]
+    except UnicodeError:
+        return None,{"status":"generator_error","reason":"invalid UTF-8 generated input"}
+    if max(sizes)>MAX_INPUT or sum(sizes)>8_000_000 or not isinstance(response.get("info"),dict):
+        return None,{"status":"generator_error","reason":"invalid adapter input size or metadata"}
+    return cases,response["info"]

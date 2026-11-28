@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Run from any directory. No API calls unless the "run" subcommand is chosen.
 set -euo pipefail
-cd "$(dirname "$(readlink -f "$0")")"
+cd "$(dirname "${BASH_SOURCE[0]}")"
 module=agent.launch
 if [[ "${1:-}" == benchmark ]]; then
     module=agent.bench

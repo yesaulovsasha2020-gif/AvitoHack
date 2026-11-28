@@ -20,12 +20,14 @@ def decode_object(content, limit=40000):
         value, end = json.JSONDecoder().raw_decode(text)
         if text[end:].strip():
             raise ValueError("unexpected text after JSON object")
+    except RecursionError:
+        raise ValueError("JSON nesting exceeds parser limit") from None
     except json.JSONDecodeError:
         # Only a missing ROOT closing brace is recoverable. This cannot repair
         # an unfinished string, array, inner object or Python program.
         try:
             value = json.loads(text + "}")
-        except ValueError:
+        except (ValueError,RecursionError):
             raise ValueError("incomplete or invalid JSON; close strings, arrays and objects") from None
         repairs.append("closed_root_object")
     if not isinstance(value, dict):

@@ -34,6 +34,8 @@ def messages(session,feedback=None,*,allow_rag=True,allow_coverage=True,allow_di
                  recent=recent,output_contract=contract(tools),last_hypothesis=session.state.get("last_hypothesis",""))
     if "judge" in context:
         content["judge"]=context["judge"]
+    if context.get("math_hints"):
+        content["math_hints"]=context["math_hints"]
     if hasattr(session,"benchmark_context"):
         content["task_progress"]=session.benchmark_context
         content["recent_attempts"]=[{"tool":r["tool"],"args":bounded(r.get("args") or {},300),

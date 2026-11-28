@@ -25,8 +25,8 @@ class SessionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as name:
             path=Path(name)
             s=Session(path,"2-1",max_tests=2,max_calls=5,share=False)
-            with patch("agent.session.sandbox.run_script",return_value={
-                "status":"OK","stdout":json.dumps(["1\n1\n","3\n5\n"])}):
+            with patch("agent.generator.generate",return_value=(
+                ["1\n1\n","3\n5\n"],{"status":"generated"})):
                 with patch("evaluation.benchmark.check_all",return_value={
                     "2-1":{"status":"verified","verdict":"RE","actual":"","expected":"1",
                            "execution":{"status":"RE","cpu_s":0.001}}}):

@@ -19,7 +19,7 @@ from .external import ExternalSession, ACCEPTED_VALIDITY, candidate_rows
 from .generator import generate
 from .launch import task_map, fingerprint, write_json, export_run
 from .loop import run_loop
-from .protocol import decode_object
+from .setup_protocol import parse_setup
 from .api_errors import error_info
 from .night import run_lock
 from .offline import sample_candidates
@@ -31,7 +31,7 @@ DEFAULTS=dict(task_output=20000,task_input=60000,task_total=35000,setup_output=5
               solution_output=6000,setup_rounds=2,first_rounds=2,max_rounds=6,
               max_tokens=1600,random_tests=128,batch=32,bootstrap_tests=24,
               rag_tests=24,auto_seconds=180,max_tests=192,max_calls=40,
-              max_time=240,rag=True,coverage=True,diagnostics=True,stop_on_candidate=True)
+              max_time=240,rag=True,coverage=True,diagnostics=True,json_mode=True,stop_on_candidate=True)
 
 STRESS_TOOL=('Run the task-shared installed generator in Docker with '
              '{"seed":1,"count":32,"stop_on_hit":true}. Max 64; change seed '
@@ -63,7 +63,7 @@ def config_for(tasks,targets,manifest,trust,**opts):
             and cfg["random_tests"]<=5000 and cfg["max_tests"]<=10000
             and cfg["max_calls"]<=1000 and cfg["max_time"]<=3600 and cfg["auto_seconds"]<=3600):
         raise ValueError("inconsistent benchmark limits")
-    return dict(cfg,version=1,kind="external" if manifest else "local",
+    return dict(cfg,version=2,kind="external" if manifest else "local",
                 dataset_fingerprint=fingerprint({pid:tasks[pid] for pid in ids}),
                 targets=ids,trust_judge=bool(trust))
 
@@ -227,33 +227,22 @@ def auto_call(root,task,cfg,deadline,name,args,notify=print):
 
 
 def setup_prompt(task,s,need_validator,need_generator,need_comparison,feedback):
-    system=("You prepare reusable input-testing tools for ONE programming task. "
-            "Read the entire statement carefully. Identify format, every bound and "
-            "structural invariant. The controller already has the provided correct "
-            "reference; NEVER write another reference solution. "
-            "Return a JSON object; each requested code field is a STRING. Omit fields marked false. " "Keep the program short; do not solve the original problem or write explanatory prose. "
-            "A validator is Python code reading stdin and printing exactly VALID or INVALID; "
-            "handle malformed input and enforce all constraints. "
-            "A generator is Python code executed in Docker with globals seed (int), "
-            "count (1..64), and stress (library). Use these globals directly, not sys.argv. Print ONE JSON array of 1..count "
-            "complete distinct stdin strings. Seed random.Random(seed). Mix boundary "
-            "cases, random small examples, adversarial structures and occasional "
-            "large cases within output limits. Ensure all generated inputs are valid. "
-            "Use stress.arrays, stress.graphs, stress.strings, stress.matrices, "
-            "stress.numbers or stress.intervals where helpful; serialize for this task. "
-            "Do not hardcode the public samples. No network, filesystem or secrets. "
-            "If comparison is requested, choose tokens only when the statement "
-            "requires a unique token sequence; otherwise unknown and, if possible, "
-            "provide checker Python code reading JSON {stdin,actual,expected}, "
-            "printing ACCEPT or REJECT. A generated checker/validator is provisional.")
-    if need_generator and not need_validator and not need_comparison:
-        system=("Write ONLY a short Python generator of valid inputs, not a solution. "
-                "Return raw Python or a single Python code fence, or JSON with one generator string. "
-                "Use the globals seed and count. Use random.Random(seed), loops and the exact constraints. "
-                "Vary boundary cases, sizes and structures. Do not hardcode the public examples. "
-                "Print one JSON array of up to count complete stdin strings with json.dumps. "
-                "No CLI, files, network, explanation, or reference algorithm. "
-                "The code runs in Docker. If previous_feedback describes an error, fix it.")
+    system=("Prepare reusable input-testing tools for ONE unseen programming task. "
+            "Read all bounds and structural constraints. The organizer reference is already installed; "
+            "do not solve the problem or generate another reference. Return ONLY one complete JSON object. "
+            "For generator return {\"generator\":\"Python source\"}. Define def generate(seed, count): "
+            "return a list of 1..count complete valid stdin strings. Use random.Random(seed); "
+            "vary boundaries, small exhaustive cases and adversarial structures. "
+            "Do not print JSON: the controller serializes the return value. No CLI, files or network. "
+            "Example of the FUNCTION SHAPE only: def generate(seed, count): return [str(seed)+'\\n'][:count]. "
+            "Adapt values/format to this statement; do not copy the example literally. "
+            "If you only have fixed ready tests, return {\"inputs\":[\"complete stdin\"]}; "
+            "this is not a reusable generator and may require another preparation round. "
+            "For a requested validator provide Python reading stdin and printing VALID or INVALID. "
+            "For requested comparison choose tokens only for unique output; otherwise provide a checker "
+            "reading JSON {stdin,actual,expected}, printing ACCEPT or REJECT. "
+            "Generated judges are provisional. Include only requested components or ready inputs. "
+            "Keep code short, no reasoning inside comments. Repair the exact previous_feedback error.")
     payload=dict(statement=task.statement,time_limit_s=task.judge["time_limit_s"],
                  memory_limit_mb=task.judge["memory_limit_mb"],
                  requested={"validator":need_validator,"generator":need_generator,
@@ -263,58 +252,56 @@ def setup_prompt(task,s,need_validator,need_generator,need_comparison,feedback):
     return [{"role":"system","content":system},{"role":"user","content":dump(payload)}]
 
 
-def parse_setup(content,*,generator_only=False):
-    if not isinstance(content,str) or len(content)>80000:
-        raise ValueError("invalid setup response")
-    content=content.strip()
-    if content.startswith(chr(96)*3):
-        lines=content.splitlines()
-        if len(lines)<3 or lines[-1].strip()!=chr(96)*3:
-            raise ValueError("incomplete fence")
-        content="\n".join(lines[1:-1])
-    try:
-        value,_=decode_object(content,limit=80000)
-    except ValueError:
-        if not generator_only:
-            raise
-        # Validate raw generator syntax in Docker, not with an unbounded host
-        # AST parse. Actual execution remains in install_generator's sandbox.
-        from sandbox.diagnostics import inspect_python
-        report=inspect_python(content)
-        if report["status"]!="ok":
-            raise ValueError("isolated generator syntax analysis unavailable")
-        errors=[f for f in report["findings"] if f["kind"]=="syntax_error"]
-        if errors:
-            raise SyntaxError(errors[0]["message"])
-        return {"generator":content}
-
-    if not isinstance(value,dict) or set(value)-{"validator","generator","comparison","checker"}:
-        raise ValueError("unexpected setup fields")
-    for key in ("generator","validator","checker"):
-        item=value.get(key)
-        if isinstance(item,dict) and set(item)<={"code","language"} and isinstance(item.get("code"),str) and item.get("language","python")=="python":
-            value[key]=item["code"]
-    return value
-
-
 def install_generator(root,task,s,code):
-    cases,info=generate(code,0,8)
-    if cases is None:
-        return info
-    if isinstance(task,ExternalTask):
-        validator=task.supplied.get("validator") or s.generated.get("validator")
-        if not validator:
-            return {"status":"generator_error","reason":"validator unavailable"}
-        valid=sum(validator_result(validator,x) is True for x in cases)
-    else:
-        valid=sum(task.judge["validator"](x) for x in cases)
-    if not valid:
-        return {"status":"generator_error","reason":"no valid smoke inputs",
-                "valid":0,"generated":len(cases)}
+    smoke=[]
+    normalized=code
+    for seed,count in ((0,8),(1,4)):
+        cases,info=generate(normalized,seed,count)
+        if cases is None:
+            return dict(info,seed=seed)
+        normalized=info.pop("normalized_source",normalized)
+        if isinstance(task,ExternalTask):
+            validator=task.supplied.get("validator") or s.generated.get("validator")
+            if not validator:
+                return {"status":"generator_error","reason":"validator unavailable"}
+            valid=sum(validator_result(validator,x) is True for x in cases)
+        else:
+            valid=sum(task.judge["validator"](x) for x in cases)
+        smoke.append(dict(seed=seed,valid=valid,generated=len(cases),generation=info))
+        if not valid:
+            return {"status":"generator_error","reason":"no valid smoke inputs", "smoke":smoke}
     from evaluation.storage import atomic_bytes
-    atomic_bytes(folder(root,task.id)/"generator.py",code.encode("utf-8"))
-    return {"status":"generator_installed","valid":valid,"generated":len(cases),
-            "sha256":digest(code),"warning":"sample checks do not prove generator correctness"}
+    atomic_bytes(folder(root,task.id)/"generator.py",normalized.encode("utf-8"))
+    write_json(folder(root,task.id)/"generator-meta.json",{"sha256":digest(normalized),"smoke":smoke})
+    return {"status":"generator_installed","valid":sum(r["valid"] for r in smoke),
+            "generated":sum(r["generated"] for r in smoke),"smoke":smoke,"sha256":digest(normalized),
+            "warning":"smoke checks do not prove generator correctness"}
+
+
+def ready_inputs(root,task,s,inputs):
+    """Check proposed tests independently; newline adaptation requires validity."""
+    chosen=[]
+    for text in inputs:
+        def valid(value):
+            if isinstance(task,ExternalTask):
+                return s._valid(value) in ("official_sample","trusted_validator","provisional_validator")
+            return task.judge["validator"](value)
+        candidate=text
+        adaptation=None
+        if "\n" not in text and "\\n" in text and not valid(text):
+            decoded=text.replace("\\r\\n","\r\n").replace("\\n","\n").replace("\\t","\t")
+            if valid(decoded):
+                candidate=decoded
+                adaptation="escaped_input_lines"
+        if candidate not in chosen:
+            chosen.append(candidate)
+        if adaptation:
+            source=s.store.save_input(task.id,text)
+            target=s.store.save_input(task.id,candidate)
+            trace_append(folder(root,task.id)/"setup-input-provenance.jsonl",{
+                "source_input_id":source,"target_input_id":target,"adaptation":adaptation})
+    result=s.call("try_tests",{"inputs":[{"stdin":x} for x in chosen],"stop_on_hit":False},origin="model")
+    return dict(result,component="ready_inputs",warning="fixed tests are not an installed generator")
 
 
 def setup(root,task,cfg,state,quota,request,deadline,notify=print):
@@ -323,6 +310,8 @@ def setup(root,task,cfg,state,quota,request,deadline,notify=print):
     if not remaining(root,task,cfg):
         return "ok"
     while state["setup_rounds"]<cfg["setup_rounds"]:
+        if not remaining(root,task,cfg):
+            break
         if state.get("setup_api_error",{}).get("retry_at",0)>time.time():
             return "api_error"
         if time.monotonic()>=deadline:
@@ -384,12 +373,16 @@ def setup(root,task,cfg,state,quota,request,deadline,notify=print):
                         judge_args[k]=value[k]
             if judge_args:
                 feedback["judge"]=s.call("install_judge",judge_args,origin="model")
+            if value.get("inputs"):
+                feedback["ready_inputs"]=ready_inputs(root,task,s,value["inputs"])
             if need_generator and "generator" in value:
                 feedback["generator"]=install_generator(root,task,s,value["generator"])
                 event(root,pid,"install_generator",origin="model",result=feedback["generator"])
             missing=[name for name,needed in (("generator",need_generator),("validator",need_validator)) if needed and not value.get(name)]
             if missing:
                 feedback["missing_required_fields"]=missing
+                if "generator" in missing and "inputs" in value:
+                    feedback["next_action"]="Ready inputs were checked. Now return generator source defining generate(seed, count), not another fixed array."
             if not feedback:
                 feedback={"error":"no requested components supplied"}
         except (ValueError,TypeError,SyntaxError) as exc:
@@ -433,12 +426,18 @@ def task_context(root,task,cfg,state,sid):
             "setup_status":state.get("setup_result"),"auto_stages_completed":state.get("auto_completed",[])}
 
 
-def process_task(root,task,cfg,quota,request,deadline,notify):
+def process_task(root,task,cfg,quota,request,deadline,notify,*,round_ceiling=None):
     pid=task.id
     state=read_state(root,pid)
     if state["finished"]:
         return "complete"
-    stages=("samples","setup","bootstrap","rag","random","targeted")
+    # Trusted local/supplied judges can use free probes before paid setup.
+    # Unknown validity/comparison requires preparation before those probes.
+    supplied_judge=(not isinstance(task,ExternalTask) or
+                    ("validator" in task.supplied and
+                     (task.judge["comparison"]!="unknown" or "checker" in task.supplied)))
+    stages=(("samples","bootstrap","rag","setup","random","targeted") if supplied_judge
+            else ("samples","setup","bootstrap","rag","random","targeted"))
     while state["stage"]!="done":
         if time.monotonic()>=deadline:
             return "deadline"
@@ -493,7 +492,8 @@ def process_task(root,task,cfg,quota,request,deadline,notify):
         elif stage=="targeted":
             # Round-robin within one task. First give every unsolved solution
             # the same initial ceiling, then one extra round per pass.
-            ceilings=[cfg["first_rounds"]]+list(range(cfg["first_rounds"]+1,cfg["max_rounds"]+1))
+            ceilings=([round_ceiling] if round_ceiling is not None else
+                      [cfg["first_rounds"]]+list(range(cfg["first_rounds"]+1,cfg["max_rounds"]+1)))
             for ceiling in ceilings:
                 for sid in remaining(root,task,cfg):
                     if time.monotonic()>=deadline:
@@ -531,7 +531,12 @@ def process_task(root,task,cfg,quota,request,deadline,notify):
                             state.update(stage="done",finished=True,stop_reason="task_budget")
                             save_state(root,pid,state)
                             return "complete"
-            state.update(stage="done",finished=True,stop_reason="rounds_or_target_budget")
+            if remaining(root,task,cfg) and round_ceiling is not None and round_ceiling<cfg["max_rounds"]:
+                state["completed_ceiling"]=round_ceiling
+                save_state(root,pid,state)
+                return "slice_complete"
+            state.update(stage="done",finished=True,stop_reason=(
+                "all_targets_have_tests" if not remaining(root,task,cfg) else "rounds_or_target_budget"))
             save_state(root,pid,state)
             break
         if time.monotonic()>=deadline:
@@ -638,7 +643,8 @@ def make_report(root,tasks,cfg,quota,stop):
             details["solutions"][sid]=solrow
         setup_events=[e for e in rows_from(root/"events.jsonl") if e.get("task")==pid and e.get("event")=="install_generator"]
         if setup_events:
-            tools["model:install_generator"]+=len(setup_events)
+            tools["model:install_generator_attempt"]+=len(setup_events)
+            tools["model:install_generator"]+=sum(e.get("result",{}).get("status")=="generator_installed" for e in setup_events)
         details["tools"]=dict(tools)
         all_tools.update(tools)
         report["tasks"][pid]=details
@@ -692,7 +698,13 @@ def make_report(root,tasks,cfg,quota,stop):
 
 def execute(root,tasks,cfg,quota,*,wall_seconds=3600,chat=None,notify=print):
     root=Path(root)
+    if cfg.get("version")!=2:
+        raise ValueError("execution requires a version 2 plan in a new run directory; old report/export remain available")
     with run_lock(root):
+        ledger=root/"quota-ledger.json"
+        ledger_value={"path":str(quota.path.resolve())}
+        if ledger.exists() and json.loads(ledger.read_text())!=ledger_value:
+            raise ValueError("quota ledger changed; resume must use the original persistent quota file")
         plan=root/"benchmark-plan.json"
         if plan.exists():
             previous=json.loads(plan.read_text())
@@ -703,22 +715,33 @@ def execute(root,tasks,cfg,quota,*,wall_seconds=3600,chat=None,notify=print):
             if any((root/x).exists() for x in ("plan.json","checks.jsonl","sessions","tasks")):
                 raise ValueError("use a new independent benchmark directory")
             write_json(plan,cfg)
+        if not ledger.exists():
+            write_json(ledger,ledger_value)
         deadline=time.monotonic()+wall_seconds
         def request(msgs,**kw):
+            if cfg.get("json_mode",True):
+                kw["response_format"]={"type":"json_object"}
             if chat is not None:
                 return chat(msgs,**kw)
             return model.chat(msgs,timeout=max(1,min(90,deadline-time.monotonic())),**kw)
         stop="complete"
         try:
-            for pid in cfg["targets"]:
-                if time.monotonic()>=deadline:
-                    stop="deadline"
-                    break
-                notify(f"Task {pid}")
-                result=process_task(root,tasks[pid],cfg,quota,request,deadline,notify)
-                make_report(root,tasks,cfg,quota,result)
-                if result!="complete":
-                    stop=result
+            # A short pass over every task precedes any deeper paid search.
+            # Each task retains its own state; resume reuses received rounds.
+            ceilings=[cfg["first_rounds"]]+list(range(cfg["first_rounds"]+1,cfg["max_rounds"]+1))
+            for ceiling in ceilings:
+                event(root,"-","scheduler_pass",ceiling=ceiling)
+                for pid in cfg["targets"]:
+                    if time.monotonic()>=deadline:
+                        stop="deadline"
+                        break
+                    notify(f"Task {pid} (round ceiling {ceiling})")
+                    result=process_task(root,tasks[pid],cfg,quota,request,deadline,notify,round_ceiling=ceiling)
+                    make_report(root,tasks,cfg,quota,result)
+                    if result not in ("complete","slice_complete"):
+                        stop=result
+                        break
+                if stop!="complete" or all(read_state(root,pid)["finished"] for pid in cfg["targets"]):
                     break
         except KeyboardInterrupt:
             stop="interrupted"
@@ -738,6 +761,7 @@ def cli(argv=None):
         a.add_argument("--manifest")
         a.add_argument("--trust-manifest-judge",action="store_true")
         a.add_argument("--output-budget",type=int,default=200000)
+        a.add_argument("--quota-file",help="existing persistent quota ledger; never change it to reset spent tokens")
         if name in ("plan","run"):
             a.add_argument("tasks",nargs="*")
             for key,default in DEFAULTS.items():
@@ -746,6 +770,7 @@ def cli(argv=None):
             a.add_argument("--no-rag",action="store_true")
             a.add_argument("--no-coverage",action="store_true")
             a.add_argument("--no-diagnostics",action="store_true",help="disable advisory sanitizer/Python analysis")
+            a.add_argument("--text-protocol",action="store_true",help="disable API json_object mode; use a new run directory")
             a.add_argument("--strict-only",action="store_true",help="do not stop on provisional candidates")
         if name=="run":
             a.add_argument("--wall-seconds",type=int,default=3600)
@@ -756,10 +781,14 @@ def cli(argv=None):
     a=p.parse_args(argv)
     root=Path(a.run)
     tasks=task_map(a.manifest,a.trust_manifest_judge)
-    quota=Quota(output_limit=a.output_budget)
+    if a.cmd!="plan":
+        saved_ledger=root/"quota-ledger.json"
+        ledger_path=a.quota_file or (json.loads(saved_ledger.read_text())["path"] if saved_ledger.exists() else None)
+        quota=Quota(ledger_path,output_limit=a.output_budget) if ledger_path else Quota(output_limit=a.output_budget)
     if a.cmd in ("plan","run"):
         opts={k:getattr(a,k) for k,v in DEFAULTS.items() if type(v) is int}
-        opts.update(rag=not a.no_rag,coverage=not a.no_coverage,diagnostics=not a.no_diagnostics,stop_on_candidate=not a.strict_only)
+        opts.update(rag=not a.no_rag,coverage=not a.no_coverage,diagnostics=not a.no_diagnostics,
+                    json_mode=not a.text_protocol,stop_on_candidate=not a.strict_only)
         cfg=config_for(tasks,a.tasks,a.manifest,a.trust_manifest_judge,**opts)
         if a.cmd=="plan":
             print(json.dumps(cfg,ensure_ascii=False,indent=2))

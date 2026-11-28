@@ -112,6 +112,7 @@ class BenchmarkTests(unittest.TestCase):
             q=Quota(Path(name)/"quota.json",output_limit=5000)
             calls=[]
             def chat(messages,**kwargs):
+                self.assertEqual(kwargs["response_format"],{"type":"json_object"})
                 p=json.loads(messages[1]["content"])
                 self.assertNotIn("reference_code",p["problem"])
                 self.assertIn("token_budgets",p["task_progress"])
@@ -123,10 +124,17 @@ class BenchmarkTests(unittest.TestCase):
             r=execute(root,tasks,cfg,q,chat=chat,notify=lambda _:None)
             self.assertEqual(r["stop_reason"],"complete")
             self.assertEqual(calls[:5],["2-1","2-2","2-3","2-4","2-5"])
-            self.assertEqual(calls[-5:],["4-1","4-2","4-3","4-4","4-5"])
-            self.assertTrue(all(x.startswith("2-") for x in calls[:-5]))
+            self.assertEqual(calls[5:10],["4-1","4-2","4-3","4-4","4-5"])
+            self.assertTrue(all(x.startswith("2-") for x in calls[10:]))
             self.assertEqual(r["run_usage"]["requests"],len(calls))
             self.assertTrue((root/"report.md").exists())
+            from unittest.mock import patch
+            from contextlib import redirect_stdout
+            import io
+            from agent.bench import cli
+            with patch("agent.bench.Quota",wraps=Quota) as constructor, redirect_stdout(io.StringIO()):
+                cli(["report","--run",str(root)])
+            self.assertEqual(Path(constructor.call_args.args[0]),q.path.resolve())
             self.assertIn("model:try_test",r["tools"])
             self.assertIn("auto:try_tests",r["tools"])
             request=(root/"sessions/qwen/2-1/requests.jsonl").read_text()
@@ -138,6 +146,8 @@ class BenchmarkTests(unittest.TestCase):
             self.assertEqual(r2["run_usage"],r["run_usage"])
             with self.assertRaises(ValueError):
                 execute(root,tasks,dict(cfg,max_rounds=3),q,chat=chat)
+            with self.assertRaisesRegex(ValueError,"quota ledger changed"):
+                execute(root,tasks,cfg,Quota(Path(name)/"other-quota.json"),chat=chat)
 
     def test_shared_generator_and_skip_solved_targets(self):
         with tempfile.TemporaryDirectory() as name:
@@ -149,6 +159,10 @@ class BenchmarkTests(unittest.TestCase):
             def chat(messages,**kwargs):
                 p=json.loads(messages[1]["content"])
                 if "requested" in p:
+                    self.assertEqual(kwargs["response_format"],{"type":"json_object"})
+                    state=json.loads((root/"tasks/2/state.json").read_text())
+                    self.assertIn("bootstrap",state["auto_completed"])
+                    self.assertIn("rag",state["auto_completed"])
                     called.append("setup")
                     self.assertFalse(p["requested"]["validator"])
                     self.assertTrue(p["requested"]["generator"])
@@ -162,6 +176,7 @@ class BenchmarkTests(unittest.TestCase):
             self.assertNotIn("2-1",called)
             self.assertIn("auto:stress_test",r["tools"])
             self.assertEqual(r["tools"]["model:install_generator"],1)
+            self.assertEqual(r["tools"]["model:install_generator_attempt"],1)
             self.assertTrue((root/"tasks/2/generator.py").is_file())
             self.assertEqual(r["tasks"]["2"]["solutions"]["2-1"]["first_verified_strategy"],"auto:random:stress_test")
             exported=export_run(root,{"2":tasks["2"]},"local")
@@ -222,6 +237,31 @@ class BenchmarkTests(unittest.TestCase):
             self.assertEqual(r["run_usage"]["uncertain"],1)
             errors=(root/"sessions/qwen/2-1/rounds.jsonl").read_text()
             self.assertIn("api_error",errors)
+
+    def test_resume_mid_global_pass_before_deeper_search(self):
+        with tempfile.TemporaryDirectory() as name:
+            root=Path(name)/"run"
+            tasks=task_map()
+            cfg=self.config(tasks,["2","4"],diagnostics=False)
+            quota=Quota(Path(name)/"quota.json",output_limit=20000)
+            calls=[]
+            def first(messages,**kwargs):
+                sid=json.loads(messages[1]["content"])["problem"]["id"]
+                calls.append(sid)
+                if sid.startswith("4-"):
+                    raise RuntimeError("temporary outage")
+                return reply({"calls":[{"tool":"budget","args":{}}]})
+            self.assertEqual(execute(root,tasks,cfg,quota,chat=first,notify=lambda _:None)["stop_reason"],"api_error")
+            self.assertEqual(calls,["2-1","2-2","2-3","2-4","2-5","4-1"])
+            resumed=[]
+            def later(messages,**kwargs):
+                sid=json.loads(messages[1]["content"])["problem"]["id"]
+                resumed.append(sid)
+                return reply({"finish":True})
+            result=execute(root,tasks,cfg,quota,chat=later,notify=lambda _:None)
+            self.assertEqual(resumed[:5],["4-1","4-2","4-3","4-4","4-5"])
+            self.assertEqual(resumed[5:],["2-1","2-2","2-3","2-4","2-5"])
+            self.assertEqual(result["run_usage"]["uncertain"],1)
 
     def test_reject_solution_selector_and_missing_reference(self):
         tasks=task_map()
