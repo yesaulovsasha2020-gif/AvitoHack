@@ -79,6 +79,8 @@ def config_for(tasks,targets,manifest,trust,**opts):
             check=True,capture_output=True,text=True,timeout=2).stdout.strip()
     except (OSError,subprocess.SubprocessError):
         code_revision=None
+    if model.provider() != "contest":
+        cfg["api_backend"] = {"provider":model.provider(), "model":model.connection_settings()[1]}
     return dict(cfg,version=2,kind="external" if manifest else "local",
                 dataset_fingerprint=fingerprint({pid:tasks[pid] for pid in ids}),
                 targets=ids,trust_judge=bool(trust),code_revision=code_revision,

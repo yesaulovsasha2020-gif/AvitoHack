@@ -49,3 +49,18 @@ class ModelTests(unittest.TestCase):
             factory.assert_called_once_with(
                 base_url="https://hack-contest.hse-hack-club.ru/v1",
                 api_key="test-key", timeout=90.0, max_retries=0)
+
+    def test_groq_provider_is_opt_in_and_separate(self):
+        with TemporaryDirectory() as d:
+            key = Path(d) / "groq"
+            key.write_text("test-groq")
+            with patch.dict(os.environ, {"AVITOHACK_API_PROVIDER":"groq","TEAM_API_KEY":"contest"}, clear=True), patch.object(model,"GROQ_KEY_FILE",key):
+                self.assertEqual(model.get_api_key(),"test-groq")
+                self.assertEqual(model.connection_settings()[0],"https://api.groq.com/openai/v1")
+                client=Mock()
+                model.chat([{"role":"user","content":"JSON please"}],client=client,max_tokens=256,response_format={"type":"json_object"})
+                args=client.chat.completions.create.call_args.kwargs
+                self.assertEqual(args["model"],"openai/gpt-oss-120b")
+                self.assertEqual(args["max_completion_tokens"],256)
+                self.assertEqual(args["reasoning_effort"],"low")
+                self.assertNotIn("max_tokens",args)

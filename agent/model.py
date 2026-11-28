@@ -8,23 +8,39 @@ MODEL = "Qwen/Qwen3-Coder-Next"
 KEY_FILE = Path.home() / ".config" / "avitohack" / "team_api_key"
 
 
+GROQ_KEY_FILE = KEY_FILE.with_name("groq_api_key")
+
+
+def provider():
+    value = os.environ.get("AVITOHACK_API_PROVIDER", "contest").strip().lower()
+    if value not in ("contest", "groq"):
+        raise RuntimeError("AVITOHACK_API_PROVIDER must be contest or groq")
+    return value
+
+
+def connection_settings():
+    if provider() == "groq":
+        return "https://api.groq.com/openai/v1", "openai/gpt-oss-120b", "GROQ_API_KEY", GROQ_KEY_FILE
+    return BASE_URL, MODEL, "TEAM_API_KEY", KEY_FILE
+
+
 def get_api_key():
-    """Environment variable takes priority over the private local file."""
-    key = os.environ.get("TEAM_API_KEY", "").strip()
+    """Environment variable takes priority over the provider's private local file."""
+    _, _, env, path = connection_settings()
+    key = os.environ.get(env, "").strip()
+    if not key and path.is_file():
+        key = path.read_text(encoding="utf-8").strip()
     if not key:
-        if KEY_FILE.is_file():
-            key = KEY_FILE.read_text(encoding="utf-8").strip()
-    if not key:
-        raise RuntimeError(f"Set TEAM_API_KEY or put the key in {KEY_FILE}")
+        raise RuntimeError(f"Set {env} or put the key in {path}")
     if any(c.isspace() for c in key):
-        raise RuntimeError("TEAM_API_KEY must contain only the key, without spaces")
+        raise RuntimeError(f"{env} must contain only the key, without spaces")
     return key
 
 
 def get_client():
     from openai import OpenAI
 
-    return OpenAI(base_url=BASE_URL, api_key=get_api_key(),
+    return OpenAI(base_url=connection_settings()[0], api_key=get_api_key(),
                   timeout=90.0, max_retries=0)
 
 
@@ -34,8 +50,13 @@ def chat(messages, *, max_tokens=2048, stream=False, client=None, **options):
         raise ValueError("max_tokens must be a positive integer")
     if client is None:
         client = get_client()
+    if provider() == "groq":
+        options.setdefault("reasoning_effort", "low")
+        options["max_completion_tokens"] = max_tokens
+    else:
+        options["max_tokens"] = max_tokens
     return client.chat.completions.create(
-        model=MODEL, messages=messages, max_tokens=max_tokens,
+        model=connection_settings()[1], messages=messages,
         stream=stream, **options
     )
 
@@ -51,17 +72,17 @@ def main():
     """One small paid request, only when explicitly launched."""
     try:
         result = chat([{"role": "user", "content": "Reply with exactly OK."}],
-                      max_tokens=32)
+                      max_tokens=128 if provider() == "groq" else 32)
     except Exception as exc:
         # Never print a server response body, headers, or the key.
         status = getattr(exc, "status_code", None)
-        if isinstance(exc, RuntimeError) and str(exc).startswith(("Set TEAM_API_KEY", "TEAM_API_KEY must")):
+        if isinstance(exc, RuntimeError) and str(exc).startswith(("Set TEAM_API_KEY", "TEAM_API_KEY must", "Set GROQ_API_KEY", "GROQ_API_KEY must", "AVITOHACK_API_PROVIDER")):
             print(str(exc), file=sys.stderr)
         else:
             print(f"API check failed: {type(exc).__name__}"
                   + (f" (HTTP {status})" if status else ""), file=sys.stderr)
         return 1
-    print("API connected:", MODEL)
+    print("API connected:", connection_settings()[1])
     print("Response:", result.choices[0].message.content)
     if getattr(result, "usage", None) is not None:
         print("Usage:", result.usage)
