@@ -1,0 +1,16 @@
+{
+  "samples_verified": [],
+  "new_verified": {
+    "6-3": {
+      "family": "relative_ratio",
+      "verdict": "WA",
+      "checked_through": 18
+    }
+  },
+  "proposals_by_family": {
+    "relative_ratio": 72,
+    "three_offers": 24
+  },
+  "independent_reference_mismatches_in_observed_rows": 0,
+  "seconds": 10.046
+}
