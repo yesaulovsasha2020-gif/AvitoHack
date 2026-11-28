@@ -123,3 +123,27 @@ a mock sandbox, not actual execution of model code. The optional Docker tests
 run real generators, smoke installation, reuse and judge on synthetic tasks.
 No paid API call. Do not infer Qwen score or token savings without a measured
 independent benchmark.
+
+## Additional graph families
+
+All three helpers return edge lists of 1-based vertices, with deterministic
+seed 0..2^31-1. They reject impossible parameters or limits before allocating
+the graph: explicit `max_n` and `max_m` are upper bounds, capped at 100000
+vertices and 1000000 edges. They do not silently shrink a requested graph.
+
+| Helper | Exact sizes and properties |
+|---|---|
+| `parallel_edges(n,m,seed=0,*,max_n=100000,max_m=1000000)` | Connected undirected multigraph; n>=2, m>=n; exactly n-1 distinct spanning-tree edges, with extra copies; no loops. Only use if parallel edges are allowed. |
+| `layered_graph(width,layers,seed=0,*,max_n=100000,max_m=1000000,directed=False)` | width>=2, layers>=1; n=2+width*layers, m=2*width+(layers-1)*width^2. Complete bipartite connections between successive layers; simple, source 1, sink n, exactly width^layers shortest paths of length layers+1 for unit edges. |
+| `diamond_chain(k,seed=0,*,max_n=100000,max_m=1000000,directed=False)` | k>=1; n=3*k+1, m=4*k. Simple serial diamonds, source 1, sink n, exactly 2^k shortest paths of length 2*k for unit edges. |
+
+The last two are connected undirected graphs by default, or DAGs when
+`directed=True`. The seed relabels interior vertices and shuffles edges; in
+undirected mode endpoints are canonicalized. The shortest-path guarantees
+require unit/equal positive weights; arbitrary weights are not covered.
+
+Targeted and setup prompts may contain just one advisory `stress_hint`
+selected by conservative graph/shortest-path keywords, with a small example.
+This does not parse the statement or decide which graphs are legal.
+The full graph category remains available on demand through `stress_help`.
+See [GENERATORS.md](GENERATORS.md) for the optional size/replay contract.

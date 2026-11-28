@@ -470,3 +470,79 @@ def brackets(pairs,kind="random",seed=0):
             out.append(")")
             closes-=1
     return "".join(out)
+
+
+def _graph_limits(n, m, seed, max_n, max_m):
+    if (type(max_n) is not int or not 1<=max_n<=100000 or
+        type(max_m) is not int or not 1<=max_m<=1000000 or
+        type(seed) is not int or not 0<=seed<=2**31-1 or
+        not 1<=n<=max_n or not 0<=m<=max_m):
+        raise ValueError("graph exceeds explicit vertex/edge limits or invalid seed")
+
+
+def parallel_edges(n, m, seed=0, *, max_n=100000, max_m=1000000):
+    """Connected undirected multigraph, exactly n vertices and m edges.
+    Requires n>=2, m>=n; at least one repeated edge, no self-loops.
+    All extra edges repeat a spanning-tree edge. Only for tasks allowing this.
+    """
+    if type(n) is not int or type(m) is not int or n<2 or m<n:
+        raise ValueError("parallel edges require n>=2 and m>=n")
+    _graph_limits(n,m,seed,max_n,max_m)
+    out=graphs(n,"tree",seed=seed)
+    r=random.Random(seed)
+    out.extend(out[r.randrange(n-1)] for _ in range(m-n+1))
+    r.shuffle(out)
+    return out
+
+
+def _layered_labels(n, seed):
+    r=random.Random(seed)
+    interior=list(range(2,n))
+    r.shuffle(interior)
+    return [1]+interior+[n],r
+
+
+def layered_graph(width, layers, seed=0, *, max_n=100000, max_m=1000000, directed=False):
+    """Simple unit-edge graph: source=1, sink=n, width>=2, layers>=1.
+    n=2+width*layers; m=2*width+(layers-1)*width**2.
+    Exactly width**layers shortest paths of length layers+1.
+    Directed mode is a DAG; default is undirected and connected.
+    """
+    if (type(width) is not int or type(layers) is not int or
+        not 2<=width<=100000 or not 1<=layers<=100000 or type(directed) is not bool):
+        raise ValueError("invalid width/layers/directed")
+    n=2+width*layers
+    m=2*width+(layers-1)*width*width
+    _graph_limits(n,m,seed,max_n,max_m)
+    labels,r=_layered_labels(n,seed)
+    out=[]
+    prev=[1]
+    for i in range(layers):
+        curr=labels[1+i*width:1+(i+1)*width]
+        out.extend((u,v) for u in prev for v in curr)
+        prev=curr
+    out.extend((u,n) for u in prev)
+    if not directed:
+        out=[(min(u,v),max(u,v)) for u,v in out]
+    r.shuffle(out)
+    return out
+
+
+def diamond_chain(k, seed=0, *, max_n=100000, max_m=1000000, directed=False):
+    """k serial diamonds: n=3*k+1, m=4*k, source=1, sink=n.
+    Simple unit-edge graph with exactly 2**k shortest paths of length 2*k.
+    Undirected connected or directed DAG; no parallel edges or self-loops.
+    """
+    if type(k) is not int or not 1<=k<=100000 or type(directed) is not bool:
+        raise ValueError("invalid diamond count/directed")
+    n,m=3*k+1,4*k
+    _graph_limits(n,m,seed,max_n,max_m)
+    labels,r=_layered_labels(n,seed)
+    out=[]
+    for i in range(k):
+        a,b,c,d=labels[3*i:3*i+4]
+        out.extend(((a,b),(a,c),(b,d),(c,d)))
+    if not directed:
+        out=[(min(u,v),max(u,v)) for u,v in out]
+    r.shuffle(out)
+    return out

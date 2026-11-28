@@ -163,3 +163,7 @@ git diff --check
 
 ### План проверки гипотезы Qwen
 Targeted JSON поддерживает необязательные advisory поля fault_line, failure_type, trigger, test_family. Для размерных триггеров промпт требует проверять выбранную границу assert-ом внутри Docker-генератора; для сложности — переходить от маленьких случаев к допустимым большим. Отсутствие найденного сбоя на конкретных входах не опровергает гипотезу. Старый JSON и обычный judge сохраняются; контроллер не пытается автоматически распознать формат stdin или доказать достижение границы.
+
+### Graph stress families and free generator reuse
+
+New bounded graph fragments: connected parallel edges, layered equal shortest paths, serial diamonds. A relevant task receives one advisory signature/example. The existing generator/stress_test path supports optional explicit size and up to two opt-in automatic replays of a completely accepted saved generator at new seeds/legal sizes, within existing budgets. See agent/STRESS_TOOLKIT.md and agent/GENERATORS.md. Ordinary judge and validator remain authoritative.

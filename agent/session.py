@@ -24,11 +24,17 @@ MAX_BATCH = 64
 MAX_INPUT = 4_000_000
 MAX_GENERATOR = 24_000
 MAX_FEEDBACK = 9000
+MAX_AUTO_REPLAYS = 2
+MAX_AUTO_REPLAY_CASES = 8
+REUSE_TOOL = ('Run the installed shared generator, or the last accepted saved generator by generator_id, '
+              'in Docker: {"seed":1,"count":8,"size":16,"generator_id":"sha256","stop_on_hit":false}. '
+              'size is optional and requires an explicit generate(seed,count,size=None) parameter. '
+              'Choose only legal task sizes. All new inputs go through validator/judge.')
 
 TOOLS = {
     "try_test": 'Check one input, {"stdin":"..."} or {"input_id":"sha256"}.',
     "try_tests": 'Check a batch, {"inputs":[{"stdin":"..."},{"input_id":"..."}], "stop_on_hit":true}. Max 64.',
-    "generate_and_test": 'Run isolated Python generate(seed,count) returning 1..count complete stdin strings, one entire input per element (not separate header/lines). Legacy stdout JSON supported. {"code":"...","seed":0,"count":32,"stop_on_hit":true,"templates":true}. Max 64. Preloaded stress: arrays/array, graphs/edges/weighted_edges, strings/brackets, matrices/matrix, points, numbers/sizes/pairs/partition, permutation, intervals/ranges, exhaustive. Use stress_help for exact signatures. Serialize task constraints; no files/network.',
+    "generate_and_test": 'Run isolated Python generate(seed,count) returning 1..count complete stdin strings, one entire input per element (not separate header/lines). Legacy stdout JSON supported. {"code":"...","seed":0,"count":32,"stop_on_hit":true,"templates":true}. Max 64. Optional size for generate(seed,count,size=None); replay_sizes (at most two legal sizes, null for seed-only replay) requests bounded free reuse after a fully accepted batch. Preloaded stress helpers: use stress_help for one category. Serialize task constraints; no files/network.',
     "stress_help": 'Compact stress library reference: {"category":"arrays"}; categories arrays, graphs, strings, grids, numbers, queries, geometry, exhaustive, all. No execution or judge tests.',
     "run_solution": 'Run target without comparison, {"stdin":"..."} or {"input_id":"..."}.',
     "get_coverage": 'Collect target coverage on up to 8 valid inputs, {"inputs":[{"input_id":"..."}]}. Advisory, not judge.',
@@ -116,6 +122,100 @@ class Session:
             self.state = dict(config=config,calls=0,tests=0,active_s=0.0,rounds=0,
                               coverage=[],finished=False)
             self.save()
+        # The same stress_test adapter can reuse the most recent accepted source
+        # on this task, with no tool/path access to other tasks.
+        if self._saved_generator():
+            self.tools["stress_test"]=REUSE_TOOL
+
+    def _generator_slot(self):
+        if self.state["config"]["share"]:
+            return self.store.root/"tasks"/self.task.id/"reusable-generator"
+        return self.state_path.parent/"reusable-generator"
+
+    def _saved_generator(self):
+        try:
+            slot=self._generator_slot()
+            meta=json.loads(slot.with_suffix(".json").read_text(encoding="utf-8"))
+            source=slot.with_suffix(".py").read_text(encoding="utf-8")
+            if (meta["task_hash"]!=self.task.judge_hash or
+                meta["sha256"]!=digest(source) or not 1<=len(source)<=MAX_GENERATOR or
+                type(meta["templates"]) is not bool or
+                type(meta["seed"]) is not int or not 0<=meta["seed"]<2**31 or
+                (meta["size"] is not None and (type(meta["size"]) is not int or not 1<=meta["size"]<=1000000)) or
+                type(meta["checked_valid"]) is not int or not 1<=meta["checked_valid"]<=MAX_BATCH):
+                return None
+            return meta,source
+        except (OSError,ValueError,TypeError,KeyError):
+            return None
+
+    def _remember_generator(self,code,info,result,templates,seed,size,replay_sizes):
+        counts=result["counts"]
+        # Retain only a fully processed unique batch with established validity.
+        # Duplicates in emitted output are harmless, cached checks aren't fresh
+        # validation. Reject partial/unknown/invalid batches.
+        if (not counts["valid"] or counts["invalid"] or counts["unknown"] or
+            result["unprocessed_unique"] or counts["valid"]!=result["checked"]):
+            return
+        source=info.get("normalized_source",code)
+        if not isinstance(source,str) or not 1<=len(source)<=MAX_GENERATOR:
+            return
+        meta={"sha256":digest(source),"task_hash":self.task.judge_hash,
+              "templates":templates,"seed":seed,"size":size,
+              "judge_revision":self.state.get("judge_revision"),
+              "checked_valid":counts["valid"]}
+        slot=self._generator_slot()
+        atomic_bytes(slot.with_suffix(".py"),source.encode("utf-8"))
+        atomic_bytes(slot.with_suffix(".json"),dump(meta).encode("utf-8"))
+        self.tools["stress_test"]=REUSE_TOOL
+        result["reusable_generator"]={k:meta[k] for k in ("sha256","seed","size","checked_valid")}
+        if replay_sizes:
+            self.state["generator_replay"]={"sha256":meta["sha256"],"seed":seed,
+                "sizes":list(replay_sizes),"size":size,"count":min(MAX_AUTO_REPLAY_CASES,result["checked"]),
+                "judge_revision":meta["judge_revision"]}
+        else:
+            self.state.pop("generator_replay",None)
+        self.save()
+
+    def replay_generator(self,runner=None):
+        """One bounded, opt-in replay via the normal tool, before another API call."""
+        runner=self if runner is None else runner
+        if runner is not self and (not self.state["config"]["share"] or
+                runner.store.root!=self.store.root or runner.task.id!=self.task.id or
+                runner.task.judge_hash!=self.task.judge_hash):
+            return None
+        queue=self.state.get("generator_replay")
+        if not queue or not queue["sizes"] or self.state.get("generator_auto_replays",0)>=MAX_AUTO_REPLAYS:
+            return None
+        if not runner.available() or runner.solved or (getattr(runner,"skip_candidates",False) and
+                getattr(runner,"has_candidate",False)):
+            return None
+        if (runner.budget()["active_seconds_left"]<8 or
+            getattr(runner,"hard_deadline",float("inf"))-time.monotonic()<8):
+            return None
+        saved=runner._saved_generator()
+        if (not saved or saved[0]["sha256"]!=queue["sha256"] or
+                queue["judge_revision"]!=runner.state.get("judge_revision")):
+            self.state.pop("generator_replay",None)
+            self.save()
+            return None
+        size=queue["sizes"].pop(0)
+        if size is not None:
+            queue["size"]=size
+        size=queue.get("size")
+        queue["seed"]=(queue["seed"]+1)%(2**31)
+        self.state["generator_auto_replays"]=self.state.get("generator_auto_replays",0)+1
+        self.save()
+        args={"generator_id":queue["sha256"],"seed":queue["seed"],
+              "count":min(queue["count"],runner.budget()["tests_left"]),"stop_on_hit":False}
+        if size is not None:
+            args["size"]=size
+        result=runner.call("stress_test",args,origin="auto")
+        counts=result.get("counts",{})
+        if result["status"]!="checked" or counts.get("invalid") or counts.get("unknown") or not counts.get("valid"):
+            # Don't repeatedly run a broken, stale, or duplicate-only generator.
+            self.state.pop("generator_replay",None)
+            self.save()
+        return result
 
     def save(self):
         atomic_bytes(self.state_path,(dump(self.state)+"\n").encode("utf-8"))
@@ -428,19 +528,36 @@ class Session:
                 raise ToolInputError("analyze_source expects Python and no arguments")
             from sandbox.diagnostics import inspect_python
             return inspect_python(self.problem["code"])
-        if name=="stress_test" and hasattr(self,"benchmark_generator"):
+        if name=="stress_test" and ("stress_test" in self.tools or hasattr(self,"benchmark_generator")):
             from .generator import generate
-            if set(args)-{"seed","count","stop_on_hit"}:
+            if set(args)-{"seed","count","stop_on_hit","size","generator_id"}:
                 raise ToolInputError("invalid stress_test arguments")
             count=args.get("count",32)
             if type(count) is not int or not 1<=count<=64:
                 raise ToolInputError("count must be 1..64")
-            cases,info=generate(self.benchmark_generator,args.get("seed",0),count)
+            saved=self._saved_generator()
+            key=args.get("generator_id")
+            templates=True
+            if key is not None or not hasattr(self,"benchmark_generator"):
+                if not saved or (key is not None and key!=saved[0]["sha256"]):
+                    raise ToolInputError("unknown or corrupted saved generator")
+                meta,source=saved
+                templates=meta["templates"]
+                key=meta["sha256"]
+            else:
+                source=self.benchmark_generator
+                key=digest(source)
+            if time.monotonic()>=getattr(self,"hard_deadline",float("inf")):
+                return {"status":"budget_exceeded","reason":"deadline reached before generation"}
+            requested_size=args.get("size",saved[0]["size"] if saved and key==saved[0]["sha256"] else None)
+            options={"size":requested_size} if requested_size is not None else {}
+            cases,info=generate(source,args.get("seed",0),count,templates=templates,**options)
             if cases is None:
                 return info
             info=dict(info,requested=count)
             result=self._batch([{"stdin":s} for s in cases],args.get("stop_on_hit",True),"stress_test",start,generation=info)
             result["generation"]={k:v for k,v in info.items() if k!="normalized_source"}
+            result["generator_id"]=key
             return result
         if name=="rag_replay":
             from .rag_replay import session_replay
@@ -457,7 +574,7 @@ class Session:
             return self._batch(args.get("inputs"),args.get("stop_on_hit",True),name,start)
         if name=="generate_and_test":
             from .generator import generate
-            if set(args)-{"code","stop_on_hit","templates","seed","count"}:
+            if set(args)-{"code","stop_on_hit","templates","seed","count","size","replay_sizes"}:
                 raise ToolInputError("unknown arguments")
             code=args.get("code")
             if not isinstance(code,str) or not 1<=len(code)<=MAX_GENERATOR:
@@ -465,12 +582,20 @@ class Session:
             templates=args.get("templates",False)
             if type(templates) is not bool:
                 raise ToolInputError("templates must be boolean")
-            generated,info=generate(code,args.get("seed",0),args.get("count",64),templates=templates)
+            replay_sizes=args.get("replay_sizes",[])
+            if (not isinstance(replay_sizes,list) or len(replay_sizes)>MAX_AUTO_REPLAYS or
+                any(x is not None and (type(x) is not int or not 1<=x<=1000000) for x in replay_sizes)):
+                raise ToolInputError("replay_sizes must contain at most two legal sizes or null")
+            if time.monotonic()>=getattr(self,"hard_deadline",float("inf")):
+                return {"status":"budget_exceeded","reason":"deadline reached before generation"}
+            options={"size":args["size"]} if "size" in args else {}
+            generated,info=generate(code,args.get("seed",0),args.get("count",64),templates=templates,**options)
             if generated is None:
                 return info
             info=dict(info,requested=args.get("count",64))
             result=self._batch([{"stdin":s} for s in generated],args.get("stop_on_hit",True),name,start,generation=info)
             result["generation"]={k:v for k,v in info.items() if k!="normalized_source"}
+            self._remember_generator(code,info,result,templates,args.get("seed",0),args.get("size"),replay_sizes)
             return result
         if name=="run_solution":
             return self._run_solution(self._input(args))

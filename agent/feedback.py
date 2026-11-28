@@ -124,7 +124,7 @@ def compact_result(tool, result, cap=RECENT_MAX):
         # details. Counts and raw generation totals survive compaction.
         for k in ("checked", "requested", "produced", "unique", "unprocessed_unique",
                   "counts", "invalid_example", "input_format_hint", "validation_status",
-                  "error_type", "line", "execution",
+                  "error_type", "line", "execution", "reusable_generator", "generator_id",
                   "hit_count", "candidate_count",
                   "all_verified_solutions", "verified_solutions", "evidence", "cpu_s",
                   "exit_code", "timeout_kind", "input_preview", "actual", "expected",
@@ -159,7 +159,7 @@ def compact_args(tool, args):
                 "budget", "seed", "method", "different_first", "low", "high",
                 "alphabet", "suffix")
     else:
-        keys = ("profile", "seed", "count", "limit", "method", "input_id",
+        keys = ("profile", "seed", "count", "size", "generator_id", "limit", "method", "input_id",
                 "artifact_id", "offset", "category")
     for k in keys:
         value = args.get(k)

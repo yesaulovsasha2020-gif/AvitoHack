@@ -103,3 +103,50 @@ python -m unittest discover -s tests -p 'test_generator_protocol.py' -v
 ## Universal stress toolkit
 
 See [STRESS_TOOLKIT.md](STRESS_TOOLKIT.md) for all reusable helpers, exact signatures via stress_help, example JSON calls and constraints. The same library is used in setup and generate_and_test; no separate judge or generator framework.
+
+## Bounded reuse and explicit sizes
+
+The same Docker adapter accepts an optional size with
+`generate(seed,count,size=None)`. Legacy two-argument functions, no-argument
+functions and stdout JSON still work when size is absent. An explicit size
+requires a named parameter; it is not silently discarded. Size (1..1000000)
+is only a model-selected argument, not automatically a task dimension or proof
+of legality. Choose it from the actual task constraints.
+
+A one-shot `generate_and_test` whose entire unique emitted batch was processed
+and accepted by the current validator (at least one new accepted input, no
+invalid, unknown, cached or unchecked inputs) retains its normalized source
+and SHA-256 in one bounded latest-source slot. Same-batch raw duplicates are
+allowed. In shared mode the slot is task-local:
+`tasks/<task>/reusable-generator.{py,json}`; otherwise it is session-local.
+It is separate from the existing setup generator file, not a second executor.
+The slot records task identity, templates, seed, size and judge revision.
+`stress_test` accepts its SHA-256 as `generator_id`; without an ID, the installed
+setup generator takes precedence, then the saved slot. Hash/identity are
+checked before reuse. Existing setup `generator.py` / `generator-meta.json`
+also retain their source/hash; a present metadata hash must match.
+
+For example, model tool arguments:
+```json
+{"code":"def generate(seed,count,size=None): ...","seed":7,"count":8,"size":4,"replay_sizes":[8,16],"templates":true,"stop_on_hit":false}
+```
+The ellipsis above is illustrative, not executable source. Explicit opt-in
+`replay_sizes` contains at most two legal sizes; null means keep the last size
+and change only the seed. After a fully accepted batch, the controller can
+call the existing `stress_test` automatically before another API request.
+At most two automatic replays per source session, up to 8 cases per replay
+(and no more than remaining tests), seeds incremented deterministically.
+Replays use normal call/test/time budgets, skip known cached inputs, and
+stop on invalid/unknown/duplicate-only results or exhausted budget. If the
+current target is closed, the benchmark can use its existing automatic
+session for a remaining sibling instead. It does not rerun solved targets
+in benchmark sharing mode. The scheduler checks the existing deadline and
+requires at least eight seconds of remaining time before starting a replay;
+the underlying sandbox still has its existing execution limits and overhead,
+so this is cooperative, not a hard wall-clock guarantee.
+
+Every newly produced input is checked through the normal validator/judge;
+a retained source is not proof of future validity or trust. Automatic reuse
+is disabled if the saved hash or judge revision changes. Explicit new sizes
+are never inferred by the controller. No extra API call is needed for these
+replays. Sanitizers remain advisory.

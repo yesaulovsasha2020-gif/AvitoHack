@@ -44,6 +44,15 @@ def messages(session,feedback=None,*,allow_rag=True,allow_coverage=True,allow_di
         content["judge"]=context["judge"]
     if context.get("math_hints"):
         content["math_hints"]=context["math_hints"]
+    if "generate_and_test" in tools:
+        from .stress_catalog import graph_hint
+        hint=graph_hint(context["problem"]["statement"])
+        if hint:
+            content["stress_hint"]=hint
+    if "stress_test" in tools:
+        saved=session._saved_generator()
+        if saved:
+            content["reusable_generator"]={k:saved[0][k] for k in ("sha256","seed","size","checked_valid")}
     if hasattr(session,"benchmark_context"):
         content["task_progress"]=session.benchmark_context
         content["recent_attempts"]=[compact_attempt(r) for r in session.trace(2)]
@@ -244,6 +253,18 @@ def run_loop(session,*,quota=None,chat=None,max_rounds=10,max_tokens=1200,
                 batch_used=True
             if done() or result["status"]=="budget_exceeded":
                 break
+        if not done():
+            # No extra model call: a requested, fully accepted generator can be
+            # retried at most twice with a new seed and an explicit legal size.
+            for _ in range(2):
+                if done() or (deadline is not None and deadline-time.monotonic()<8):
+                    break
+                replay=session.replay_generator()
+                if replay is None:
+                    break
+                outcomes.append(observation("stress_test",replay))
+                if replay.get("checked",0)>1:
+                    batch_used=True
         if not done():
             if hasattr(session,"benchmark_context"):
                 if outcomes:

@@ -65,21 +65,32 @@ def main(request):
         name = names[0]
         function = scope[name]
         signature = inspect.signature(function)
-        try:
-            signature.bind(seed, count)
+        kwargs = {}
+        if "size" in request:
+            # Explicit size is opt-in. Never silently drop it on a legacy function.
+            if "size" not in signature.parameters:
+                raise ValueError("explicit size requires generate(seed,count,size=None)")
             args = (seed, count)
-        except TypeError:
-            signature.bind()
-            args = ()
+            kwargs = {"size": request["size"]}
+            signature.bind(*args, **kwargs)
+        else:
+            try:
+                signature.bind(seed, count)
+                args = (seed, count)
+            except TypeError:
+                signature.bind()
+                args = ()
         printed = Capture()
         with contextlib.redirect_stdout(printed):
-            cases = function(*args)
+            cases = function(*args, **kwargs)
         mode = "function_return"
         if cases is None:
             cases = json.loads(printed.getvalue() or initial.getvalue())
             mode = "function_stdout"
         function_info = {"function": name, "seed_parameters": bool(args)}
     else:
+        if "size" in request:
+            raise ValueError("explicit size requires generate(seed,count,size=None)")
         try:
             cases = json.loads(initial.getvalue())
         except ValueError:
@@ -98,6 +109,8 @@ def main(request):
     info = {"status": "generated", "requested": count, "produced": len(cases),
             "unique": len(unique), "returned": len(kept), "mode": mode,
             "truncated": len(unique) > count, "normalization": normalization, **function_info}
+    if "size" in request:
+        info["size"] = request["size"]
     if normalization:
         info["normalized_source"] = code
     return {"cases": kept, "info": info}

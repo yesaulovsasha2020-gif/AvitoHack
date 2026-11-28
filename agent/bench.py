@@ -28,7 +28,7 @@ from .night import run_lock
 from .offline import sample_candidates
 from .quota import (Quota, QuotaExceeded, TASK_TOTAL_DEFAULT, TASK_INPUT_DEFAULT,
                    TASK_OUTPUT_DEFAULT)
-from .session import Session, trace_append, bounded, dump
+from .session import Session, trace_append, bounded, dump, REUSE_TOOL
 
 
 DEFAULTS=dict(task_output=TASK_OUTPUT_DEFAULT,task_input=TASK_INPUT_DEFAULT,task_total=TASK_TOTAL_DEFAULT,setup_output=5000,
@@ -37,9 +37,7 @@ DEFAULTS=dict(task_output=TASK_OUTPUT_DEFAULT,task_input=TASK_INPUT_DEFAULT,task
               rag_tests=24,auto_seconds=180,max_tests=192,max_calls=40,
               max_time=240,rag=True,coverage=True,diagnostics=True,json_mode=True,compact_tools=False,stop_on_candidate=True)
 
-STRESS_TOOL=('Run the task-shared installed generator in Docker with '
-             '{"seed":1,"count":32,"stop_on_hit":true}. Max 64; change seed '
-             'for new inputs. Input generation is not proof of validity.')
+STRESS_TOOL=REUSE_TOOL
 
 
 def config_for(tasks,targets,manifest,trust,**opts):
@@ -205,7 +203,11 @@ def session_for(root,task,sid,cfg,mode,deadline):
             s.save()
     path=folder(root,task.id)/"generator.py"
     if path.exists():
-        s.benchmark_generator=path.read_text(encoding="utf-8")
+        source=path.read_text(encoding="utf-8")
+        meta_path=path.with_name("generator-meta.json")
+        if meta_path.exists() and json.loads(meta_path.read_text(encoding="utf-8")).get("sha256")!=digest(source):
+            raise ValueError("installed generator hash mismatch")
+        s.benchmark_generator=source
         s.tools["stress_test"]=STRESS_TOOL
     if not cfg["rag"]:
         for name in ("rag_replay","search_examples","search_bugs"):
@@ -249,17 +251,20 @@ def auto_call(root,task,cfg,deadline,name,args,notify=print):
 
 
 def setup_prompt(task,s,need_validator,need_generator,need_comparison,feedback):
+    from .stress_catalog import graph_hint
+    hint=graph_hint(task.statement) if need_generator else None
     system=("Prepare reusable input-testing tools for ONE unseen programming task. "
             "Read all bounds and structural constraints. The organizer reference is already installed; "
             "do not solve the problem or generate another reference. Return ONLY one complete JSON object. "
             "For generator return {\"generator\":\"Python source\"}. Define def generate(seed, count): "
             "return a list of 1..count complete valid stdin strings. Every smoke input must pass validation. For random cases use random.Random(seed); "
             "vary boundaries, small exhaustive cases and adversarial structures; deterministic boundary suites are allowed. "
-            "Preloaded stress helpers are optional: stress.array(n,lo,hi,kind,seed), stress.permutation(n,kind,seed), "
+            + ("Use the single advisory stress_hint if relevant. " if hint else
+               "Preloaded stress helpers are optional: stress.array(n,lo,hi,kind,seed), stress.permutation(n,kind,seed), "
             "stress.edges(n,m,kind,seed), stress.strings(n,alphabet,seed), stress.matrices(rows,cols,lo,hi,seed), "
             "stress.ranges(n,q,kind,seed), stress.numbers(lo,hi), stress.points(n,lo,hi,kind,seed), stress.exhaustive(n,values,limit). "
             "Kinds: array random/equal/alternating/almost_sorted/distinct, permutation random/identity/reverse, "
-            "edges undirected/connected/dag, ranges random/full/point/nested. "
+            "edges undirected/connected/dag, ranges random/full/point/nested. ") +
             "Serialize fragments yourself, choose valid task-specific bounds. "
             "Do not print JSON: the controller serializes the return value. No CLI, files or network. "
             "Example of the FUNCTION SHAPE only: def generate(seed, count): return [str(seed)+'\\n'][:count]. "
@@ -277,6 +282,8 @@ def setup_prompt(task,s,need_validator,need_generator,need_comparison,feedback):
                             "comparison":need_comparison},
                  samples=[x[:1600] for x in task_samples(task)[:4]],
                  previous_feedback=feedback)
+    if hint:
+        payload["stress_hint"]=hint
     return [{"role":"system","content":system},{"role":"user","content":dump(payload)}]
 
 
@@ -653,6 +660,21 @@ def process_task(root,task,cfg,quota,request,deadline,notify,*,round_ceiling=Non
                     notify(f"{pid} / {sid}: {result['status']} (rounds {result['budget']['rounds']})")
                     if result["status"] in ("api_error","deadline"):
                         return result["status"]
+                    # If the target was closed, pending opt-in replays can still
+                    # help remaining siblings through the existing automatic budget.
+                    if solved_or_candidate(s.store,task,s.solution,cfg):
+                        for _ in range(2):
+                            if not s.state.get("generator_replay",{}).get("sizes"):
+                                break
+                            runner=auto_session(root,task,cfg,deadline)
+                            if runner is None:
+                                break
+                            replay=s.replay_generator(runner)
+                            if replay is None:
+                                break
+                            event(root,pid,"auto_tool",solution=runner.id,tool="stress_test",
+                                  status=replay["status"],checked=replay.get("checked",0),
+                                  verified=replay.get("all_verified_solutions",[]))
                     if result["status"]=="quota_exceeded":
                         if not sq.blocked or not sq.blocked.startswith("scope "):
                             return "quota_exceeded"

@@ -29,11 +29,14 @@ def inspect_source(code):
     return _request(code,mode="inspect")
 
 
-def generate(code,seed,count,*,templates=True):
+def generate(code,seed,count,*,templates=True,size=None):
     if type(seed) is not int or not 0<=seed<=2**31-1 or type(count) is not int or not 1<=count<=MAX_CASES:
         return None,{"status":"generator_error","reason":"invalid seed or count"}
+    if size is not None and (type(size) is not int or not 1<=size<=1000000):
+        return None,{"status":"generator_error","reason":"size must be an integer in 1..1000000"}
     library=Path(__file__).with_name("stress_templates.py").read_text(encoding="utf-8") if templates else None
-    response=_request(code,mode="generate",seed=seed,count=count,library=library)
+    options={"size":size} if size is not None else {}
+    response=_request(code,mode="generate",seed=seed,count=count,library=library,**options)
     if "cases" not in response:
         return None,response
     cases=response["cases"]

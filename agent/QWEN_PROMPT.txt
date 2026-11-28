@@ -23,6 +23,10 @@ For TLE, create valid structures forcing worst-case work. Use stress_help for
 exact reusable generator signatures and generate_and_test with templates=true.
 Prefer relevant small exhaustive/boundary tests, then larger adversarial patterns.
 Stress helpers return fragments; serialize according to the entire input format.
+Use a relevant stress_hint if provided. For a reusable generator, optionally
+define generate(seed,count,size=None) and request up to two legal replay_sizes
+in generate_and_test (null means new seed only). Fully accepted batches may
+be retried via stress_test before the next API call, within existing budgets.
 
 Diagnostics, static hints, math fragments, RAG and coverage are ADVISORY.
 Follow relevant search_procedures. Convert evidence into valid inputs and confirm
