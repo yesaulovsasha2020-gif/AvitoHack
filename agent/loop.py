@@ -25,9 +25,9 @@ def messages(session,feedback=None,*,allow_rag=True,allow_coverage=True,allow_di
         tools.pop("diagnose",None)
         tools.pop("analyze_source",None)
     if getattr(session,"compact_tools",False):
-        keep={"try_tests","generate_and_test","stress_help","stress_test","budget","get_artifact","history"}
-        if "code_mode" in tools:
-            keep.update(("code_mode","find_hash_collision","find_double_hash_collision","aggregate_examples"))
+        keep={"try_tests","generate_and_test","stress_help","stress_test","budget","get_artifact","history",
+              "code_mode","find_hash_collision","find_double_hash_collision","aggregate_examples",
+              "diagnose","analyze_source"}
         tools={k:v for k,v in tools.items() if k in keep}
     pending=session.state.get("pending_evidence")
     if session.state.get("stalled_rounds",0)>=2 and not pending:

@@ -198,4 +198,5 @@ Code Mode включается явно `AVITOHACK_CODE_MODE=1`; парамет�
 
 ## Experimental compact tools
 
-`--compact-tools` reduces only the model-facing catalog to batch checking, generator execution/help, budgets and artifact/history access. Automatic diagnostic and free-probe registries remain intact. Code Mode, if explicitly enabled, keeps its required math tools. Default is full catalog. Changing this flag requires a new run; the task-4 compact pilot is a separate experiment, not a controlled A/B proving universal improvement.
+`--compact-tools` reduces only the model-facing catalog to batch checking, generator execution/help, budgets and artifact/history access. Automatic diagnostic and free-probe registries remain intact. Source-relevant math tools and enabled diagnostics remain available independently of Code Mode. Default is full catalog. Changing this flag requires a new run; the task-4 compact pilot is a separate experiment, not a controlled A/B proving universal improvement.
+Compact catalogs retain source-relevant math tools independently of Code Mode and retain diagnostics when enabled. `--no-diagnostics` still removes diagnostics from the model-facing catalog.

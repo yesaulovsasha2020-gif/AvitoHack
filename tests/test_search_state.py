@@ -60,8 +60,22 @@ class SearchStateTests(unittest.TestCase):
             self.assertIn("generate_and_test",offered)
             self.assertIn("get_artifact",offered)
             self.assertNotIn("try_test",offered)
-            self.assertNotIn("diagnose",offered)
+            self.assertIn("diagnose",offered)
+            disabled=json.loads(messages(s,allow_diagnostics=False)[1]["content"])["tools"]
+            self.assertNotIn("diagnose",disabled)
             self.assertIn("diagnose",s.tools)
+
+    def test_compact_catalog_preserves_relevant_math_without_code_mode(self):
+        task=load_task("2")
+        task=replace(task,solutions=[dict(s,code="hash1=0;mod1=101\nprint(hash1)")
+                                    if s["id"]=="2-1" else s for s in task.solutions])
+        with TemporaryDirectory() as d:
+            s=Session(d,"2-1",task=task,code_mode=False)
+            s.compact_tools=True
+            offered=json.loads(messages(s)[1]["content"])["tools"]
+            self.assertIn("find_hash_collision",offered)
+            self.assertIn("find_double_hash_collision",offered)
+            self.assertNotIn("code_mode",offered)
 
     def test_pending_evidence_in_next_prompt_and_resume(self):
         task=load_task("2")

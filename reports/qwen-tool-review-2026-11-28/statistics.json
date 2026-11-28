@@ -1,0 +1,186 @@
+{
+  "mode": "targeted_continuation_of_posthoc_autonomous_union",
+  "code_before_review_fix": "4748bfe74a5670e2e2d460edbb32ffb3753e6a10",
+  "official_score_from_user_screenshot": 31,
+  "local_union_before_targeted": 35,
+  "local_union_after_targeted": 36,
+  "new_targeted_solutions": [
+    "8-2"
+  ],
+  "task8_local_verified": [
+    "8-1",
+    "8-2"
+  ],
+  "task8_remaining": [
+    "8-3",
+    "8-4",
+    "8-5"
+  ],
+  "by_task_api_usage": {
+    "4": {
+      "requests": 2,
+      "input": 4402,
+      "output": 880,
+      "truncated_responses": 0
+    },
+    "8": {
+      "requests": 5,
+      "input": 14073,
+      "output": 3128,
+      "truncated_responses": 1
+    },
+    "3": {
+      "requests": 1,
+      "input": 4892,
+      "output": 168,
+      "truncated_responses": 0
+    },
+    "9": {
+      "requests": 3,
+      "input": 6319,
+      "output": 2047,
+      "truncated_responses": 0
+    }
+  },
+  "task4_two_pilots_total": 5282,
+  "targeted_8_3_9_cumulative_usage": {
+    "input": 25284,
+    "output": 5343,
+    "requests": 9,
+    "uncertain": 0
+  },
+  "all_new_known_provider_tokens": 35909,
+  "targeted_scope_cap": {
+    "total": 40000,
+    "output": 8000
+  },
+  "new_uncertain_requests": 0,
+  "export_count": 36,
+  "failed_export_rechecks": [],
+  "caveats": [
+    "Official site was not submitted to or rechecked.",
+    "Union and targeted continuation are not a fresh independent benchmark.",
+    "Four-tool task4 pilot differs from current native compact profile; no controlled causal A/B.",
+    "Targeted repair was interrupted after settled API response when user requested task8 only.",
+    "Conservative byte reservations prevented additional calls before actual 40000-token usage; not server exhaustion."
+  ],
+  "model_tools": [
+    {
+      "solution": "4-1",
+      "tool": "try_test",
+      "status": "passed",
+      "checked": null,
+      "counts": null,
+      "sibling_or_target_hits": {}
+    },
+    {
+      "solution": "4-1",
+      "tool": "try_test",
+      "status": "passed",
+      "checked": null,
+      "counts": null,
+      "sibling_or_target_hits": {}
+    },
+    {
+      "solution": "4-1",
+      "tool": "try_test",
+      "status": "passed",
+      "checked": null,
+      "counts": null,
+      "sibling_or_target_hits": {}
+    },
+    {
+      "solution": "4-1",
+      "tool": "try_tests",
+      "status": "checked",
+      "checked": 1,
+      "counts": {
+        "invalid": 1
+      },
+      "sibling_or_target_hits": []
+    },
+    {
+      "solution": "4-1",
+      "tool": "generate_and_test",
+      "status": "verified",
+      "checked": 1,
+      "counts": {
+        "verified": 1
+      },
+      "sibling_or_target_hits": [
+        "4-1"
+      ]
+    },
+    {
+      "solution": "3-2",
+      "tool": "try_test",
+      "status": "passed",
+      "checked": null,
+      "counts": null,
+      "sibling_or_target_hits": {}
+    },
+    {
+      "solution": "9-1",
+      "tool": "generate_and_test",
+      "status": "checked",
+      "checked": 9,
+      "counts": {
+        "invalid": 9
+      },
+      "sibling_or_target_hits": []
+    },
+    {
+      "solution": "8-3",
+      "tool": "generate_and_test",
+      "status": "checked",
+      "checked": 10,
+      "counts": {
+        "invalid": 3,
+        "passed": 7
+      },
+      "sibling_or_target_hits": [
+        "8-2"
+      ]
+    },
+    {
+      "solution": "8-4",
+      "tool": "generate_and_test",
+      "status": "checked",
+      "checked": 16,
+      "counts": {
+        "passed": 16
+      },
+      "sibling_or_target_hits": []
+    },
+    {
+      "solution": "8-5",
+      "tool": "generate_and_test",
+      "status": "checked",
+      "checked": 1,
+      "counts": {
+        "passed": 1
+      },
+      "sibling_or_target_hits": []
+    },
+    {
+      "solution": "9-1",
+      "tool": "generate_and_test",
+      "status": "checked",
+      "checked": 9,
+      "counts": {
+        "passed": 9
+      },
+      "sibling_or_target_hits": []
+    },
+    {
+      "solution": "8-5",
+      "tool": "try_tests",
+      "status": "checked",
+      "checked": 1,
+      "counts": {
+        "passed": 1
+      },
+      "sibling_or_target_hits": []
+    }
+  ]
+}
