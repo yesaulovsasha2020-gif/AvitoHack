@@ -61,3 +61,7 @@ result = tool_call("find_double_hash_collision", {
 - https://codeforces.com/blog/entry/62393 — производительность хеш-таблиц; пока только подсказка, без отдельного генератора.
 
 Не реализовано: точное извлечение параметров из любого кода, LLL, генератор коллизий unordered_map, универсальный анализ фактической арифметики исходника. Автотесты проверяют пары независимым пересчётом, а не прогоном Qwen.
+
+## Redundant double hashes
+
+Auto mode detects when one hash implies the other (modulus divisibility and congruent bases). It searches one sufficiently long prefix and appends the common tail, then independently recomputes both original hashes. Overflow hashes retain the full available length for Thue–Morse. Explicit direct/compose modes are unchanged. This optimization does not imply a judge failure and does not improve independent hash pairs by itself.

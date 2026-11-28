@@ -195,3 +195,7 @@ Code Mode включается явно `AVITOHACK_CODE_MODE=1`; парамет�
 ### Universal stress toolkit
 
 Дополнительные generic stress templates и stress_help описаны в [agent/STRESS_TOOLKIT.md](agent/STRESS_TOOLKIT.md). Они не привязаны к тренировочным задачам, не меняют лимиты генерации, judge или quota. Используй новый независимый run; качество Qwen и score измеряются отдельно.
+
+## Experimental compact tools
+
+`--compact-tools` reduces only the model-facing catalog to batch checking, generator execution/help, budgets and artifact/history access. Automatic diagnostic and free-probe registries remain intact. Code Mode, if explicitly enabled, keeps its required math tools. Default is full catalog. Changing this flag requires a new run; the task-4 compact pilot is a separate experiment, not a controlled A/B proving universal improvement.

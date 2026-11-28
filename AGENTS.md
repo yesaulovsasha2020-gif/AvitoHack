@@ -181,3 +181,5 @@ Task-scoped reservation: min(bytes+512, ceil(0.55*bytes)+768), это оценк
 ## Runtime procedures и память наблюдений
 
 `agent/search_state.py` выбирает короткие процедуры по реально доступным tools/языку и сохраняет pending_evidence отдельно от tested_no_hit. Не подключай весь AGENTS.md/.github/skills к Qwen API автоматически. Новая подготовка получает credit максимум два последовательных раунда; повтор того же evidence_id не обнуляет stalled. Это не отменяет max_rounds/max_calls/quota. Только обычные judge tools могут подтвердить контртест. Code Mode соблюдает offered tools текущего model call и strict candidate policy.
+
+Compact tools is opt-in via --compact-tools. Do not delete tools from the execution registry: messages() filters the model-facing catalog while automatic diagnostics remain available. Plans persist the flag. Anti-hash auto may reduce mathematically redundant hashes, but must independently verify both original polynomial hashes before returning found.

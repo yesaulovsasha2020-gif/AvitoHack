@@ -143,6 +143,32 @@ def find_double_hash_collision(base1, mod1, base2, mod2,
                     return found
         return None
 
+    # If reduction of one polynomial hash gives the other, the pair is not
+    # independent. Search one short prefix and append the shared tail. This
+    # avoids wasting the budget on an impossible half-length block collision.
+    dominant = None
+    if mod1 % mod2 == 0 and base1 % mod2 == base2 % mod2:
+        dominant = (base1, mod1)
+    elif mod2 % mod1 == 0 and base2 % mod1 == base1 % mod1:
+        dominant = (base2, mod2)
+    if method == "auto" and dominant is not None:
+        base, mod = dominant
+        prefix = min(width, max(2, math.ceil(math.log(mod) / math.log(len(alphabet))) + 1))
+        if mod & (mod-1) == 0:
+            # Overflow hashes need enough room for a Thue-Morse construction.
+            prefix = width
+        single = find_hash_collision(base, mod, alphabet, prefix, budget,
+                                     seed=seed, different_first=different_first)
+        attempts = single["attempts"]
+        if single["status"] == "found":
+            a, b = single["strings"]
+            tail = alphabet[0] * (width-prefix) + suffix
+            found = checked(a+tail, b+tail, "single_hash_reduction")
+            if found is not None:
+                return found
+        return {"status":"not_found", "attempts":attempts,
+                "reason":"single_hash_search_exhausted"}
+
     if method == "direct":
         found = direct(budget)
     elif method == "compose":

@@ -35,7 +35,7 @@ DEFAULTS=dict(task_output=TASK_OUTPUT_DEFAULT,task_input=TASK_INPUT_DEFAULT,task
               solution_output=6000,setup_rounds=2,first_rounds=2,max_rounds=6,
               max_tokens=1600,random_tests=128,batch=32,bootstrap_tests=24,
               rag_tests=24,auto_seconds=180,max_tests=192,max_calls=40,
-              max_time=240,rag=True,coverage=True,diagnostics=True,json_mode=True,stop_on_candidate=True)
+              max_time=240,rag=True,coverage=True,diagnostics=True,json_mode=True,compact_tools=False,stop_on_candidate=True)
 
 STRESS_TOOL=('Run the task-shared installed generator in Docker with '
              '{"seed":1,"count":32,"stop_on_hit":true}. Max 64; change seed '
@@ -187,6 +187,7 @@ def session_for(root,task,sid,cfg,mode,deadline):
           max_time=cfg["auto_seconds"] if auto else cfg["max_time"],
           code_mode=cfg.get("code_mode",False))
     s.skip_solved=True
+    s.compact_tools=cfg.get("compact_tools",False)
     s.skip_candidates=cfg["stop_on_candidate"]
     s.hard_deadline=deadline
     s.benchmark_stage="targeted" if mode=="qwen" else read_state(root,task.id)["stage"]
@@ -1062,6 +1063,7 @@ def cli(argv=None):
             a.add_argument("--no-coverage",action="store_true")
             a.add_argument("--no-diagnostics",action="store_true",help="disable advisory sanitizer/Python analysis")
             a.add_argument("--text-protocol",action="store_true",help="disable API json_object mode; use a new run directory")
+            a.add_argument("--compact-tools",action="store_true",help="experimental smaller model tool catalog; requires a new run")
             a.add_argument("--strict-only",action="store_true",help="do not stop on provisional candidates")
         if name=="run":
             a.add_argument("--wall-seconds",type=int,default=3600)
@@ -1085,7 +1087,7 @@ def cli(argv=None):
     if a.cmd in ("plan","run"):
         opts={k:getattr(a,k) for k,v in DEFAULTS.items() if type(v) is int}
         opts.update(rag=not a.no_rag,coverage=not a.no_coverage,diagnostics=not a.no_diagnostics,
-                    json_mode=not a.text_protocol,stop_on_candidate=not a.strict_only)
+                    json_mode=not a.text_protocol,compact_tools=a.compact_tools,stop_on_candidate=not a.strict_only)
         cfg=config_for(tasks,a.tasks,a.manifest,a.trust_manifest_judge,**opts)
         if a.cmd=="plan":
             print(json.dumps(cfg,ensure_ascii=False,indent=2))

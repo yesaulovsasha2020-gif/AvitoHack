@@ -94,6 +94,29 @@ class AntiHashTests(unittest.TestCase):
         self.assertEqual(r["method"],"compose")
         self.assertLessEqual(r["attempts"],200000)
 
+    def test_redundant_hashes_use_full_available_prefix(self):
+        for params in ((31,1000000007,31,1000000007),
+                       (31,101,31,202),(132,101,31,101)):
+            r=find_double_hash_collision(*params,length=10,budget=150000,seed=7,
+                                         different_first=True,suffix="ab")
+            self.assert_double_pair(r,[params[:2],params[2:]],"abcdefghijklmnopqrstuvwxyz",10)
+            self.assertEqual(r["method"],"single_hash_reduction")
+            self.assertTrue(all(s.endswith("ab") for s in r["strings"]))
+            self.assertNotEqual(r["strings"][0][0],r["strings"][1][0])
+            self.assertLessEqual(r["attempts"],150000)
+
+    def test_redundant_hash_budget_and_explicit_methods(self):
+        r=find_double_hash_collision(31,1000000007,31,1000000007,
+                                     alphabet="ab",length=1,budget=1)
+        self.assertEqual(r["status"],"not_found")
+        self.assertLessEqual(r["attempts"],1)
+        r=find_double_hash_collision(31,101,31,101,length=8,method="direct")
+        self.assertEqual(r["method"],"direct")
+        r=find_double_hash_collision(31,2**64,31,2**64,
+                                     alphabet="ab",length=1024,budget=100)
+        self.assert_double_pair(r,[(31,2**64),(31,2**64)],"ab",1024)
+        self.assertEqual(r["method"],"single_hash_reduction")
+
     def test_double_large_suffix(self):
         r=find_double_hash_collision(911382323,1000000007,972663749,1000000009,
                                      length=192,seed=7,suffix="abc",different_first=True)

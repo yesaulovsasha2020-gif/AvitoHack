@@ -51,6 +51,18 @@ class SearchStateTests(unittest.TestCase):
         self.assertLess(len(json.dumps(p)),600)
         self.assertNotIn("python_runtime",procedures({"language":"cpp"},{"diagnose"}))
 
+    def test_compact_tools_keep_execution_registry_and_artifact_access(self):
+        with TemporaryDirectory() as d:
+            s=Session(d,"2-1")
+            s.compact_tools=True
+            offered=json.loads(messages(s,allow_diagnostics=True)[1]["content"])["tools"]
+            self.assertIn("try_tests",offered)
+            self.assertIn("generate_and_test",offered)
+            self.assertIn("get_artifact",offered)
+            self.assertNotIn("try_test",offered)
+            self.assertNotIn("diagnose",offered)
+            self.assertIn("diagnose",s.tools)
+
     def test_pending_evidence_in_next_prompt_and_resume(self):
         task=load_task("2")
         task=replace(task,solutions=[dict(s,code="hash1=0;mod1=101\nprint(hash1)") if s["id"]=="2-1" else s for s in task.solutions])
