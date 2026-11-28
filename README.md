@@ -169,3 +169,7 @@ Targeted JSON поддерживает необязательные advisory п�
 ### Graph stress families and free generator reuse
 
 New bounded graph fragments: connected parallel edges, layered equal shortest paths, serial diamonds. A relevant task receives one advisory signature/example. The existing generator/stress_test path supports optional explicit size and up to two opt-in automatic replays of a completely accepted saved generator at new seeds/legal sizes, within existing budgets. See agent/STRESS_TOOLKIT.md and agent/GENERATORS.md. Ordinary judge and validator remain authoritative.
+
+### Проверка Qwen workflow
+
+Объединены validator feedback, компактный контекст, advisory plans, новые графовые стрессы и bounded generator replay. [Интеграционные проверки, реальный API-пилот и повторно подтверждённый ZIP 36/50](reports/workflow-verified-2026-11-28/README.md). Новых контртестов пилот не дал; прирост качества поиска не заявляется.

@@ -9,3 +9,5 @@
 - [Интегрированный release и свежий ограниченный прогон](release-integrated/README.md).
 
 - [Свежий разбор Qwen/tools, целевое продолжение и 36 локальных входов](qwen-tool-review-2026-11-28/README.md). Это union нескольких запусков, не новый независимый benchmark.
+
+- [Проверенная интеграция workflow, Docker и реальный пилот сложных решений](workflow-verified-2026-11-28/README.md).

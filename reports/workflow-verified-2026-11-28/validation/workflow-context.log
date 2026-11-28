@@ -1,0 +1,12 @@
+test_invalid_example_prefers_real_reason_and_keeps_artifact (test_prompt_context.PromptContextTests) ... ok
+test_long_hypothesis_is_advisory_and_disabled_tools_are_not_executed (test_prompt_context.PromptContextTests) ... ok
+test_new_workflow_metadata_survives_compaction (test_prompt_context.PromptContextTests) ... ok
+test_one_error_counts_and_no_repeated_hypothesis (test_prompt_context.PromptContextTests) ... ok
+test_pending_diagnostic_line_survives_other_tools (test_prompt_context.PromptContextTests) ... ok
+test_pending_survives_history_reads_and_truncated_completion (test_prompt_context.PromptContextTests) ... ok
+test_task_progress_separates_prepass_from_target_trace (test_prompt_context.PromptContextTests) ... ok
+
+----------------------------------------------------------------------
+Ran 7 tests in 0.042s
+
+OK

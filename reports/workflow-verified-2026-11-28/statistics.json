@@ -1,0 +1,83 @@
+{
+  "tested_code_commit": "024742bbccf62b004707562a35da0c16b9578cee",
+  "real_api_code_commit": "320c24dd31c7b3f03ed584066a98655e842fb40b",
+  "integrated_inputs": [
+    "3a9cdb9",
+    "0cf1c7d"
+  ],
+  "tests": {
+    "core": {
+      "total": 182,
+      "skipped": 1
+    },
+    "sandbox": {
+      "total": 17,
+      "skipped": 0
+    },
+    "coverage": {
+      "total": 7,
+      "skipped": 1
+    },
+    "retrieval": {
+      "total": 10,
+      "skipped": 0
+    },
+    "anti_hash": {
+      "total": 17,
+      "skipped": 0
+    },
+    "code_mode": {
+      "total": 15,
+      "skipped": 0
+    }
+  },
+  "fingerprints_unchanged": 50,
+  "pilot_mode": "fresh_targeted_search_via_standard_session_tools",
+  "real_api_usage": {
+    "input": 17475,
+    "output": 2796,
+    "requests": 6,
+    "uncertain": 0
+  },
+  "real_api_total": 20271,
+  "real_api_hard_target_hits": [],
+  "real_api_selected_targets": [
+    "8-3",
+    "8-4",
+    "8-5",
+    "3-2",
+    "9-1",
+    "9-3"
+  ],
+  "real_api_called_targets": [
+    "8-3",
+    "8-4",
+    "8-5",
+    "9-1",
+    "9-3"
+  ],
+  "real_api_not_called_targets": [
+    "3-2"
+  ],
+  "observed_pilot_stop": "further_requests_blocked_by_conservative_byte_reservations_under_30000_scope",
+  "post_fix_recorded_response_parse": {
+    "responses": 6,
+    "accepted": 6,
+    "normalized_nested_plans": 3,
+    "new_API_calls": 0
+  },
+  "reverified_old_corpus": {
+    "count": 36,
+    "failed_rechecks": [],
+    "new_discoveries": 0
+  },
+  "causal_AB_performed": false,
+  "contest_submitted": false,
+  "caveats": [
+    "No claim of increased countertest discovery rate.",
+    "Pilot ran before observed nested-plan aliases were normalized; final protocol fix was tested on exact recorded responses and ordinary Docker tools.",
+    "Existing 36 verified inputs are preserved by explicit current-judge rechecks, not newly found by this pilot.",
+    "3-2 received diagnostics but no model call because its input reservation could not fit.",
+    "Other team API usage is not visible."
+  ]
+}

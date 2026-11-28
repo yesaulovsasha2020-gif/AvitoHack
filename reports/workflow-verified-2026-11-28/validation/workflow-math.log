@@ -1,0 +1,22 @@
+test_adapter (test_anti_hash.AntiHashTests) ... ok
+test_aggregate (test_anti_hash.AntiHashTests) ... ok
+test_detector (test_anti_hash.AntiHashTests) ... ok
+test_double_adapter_and_suffix (test_anti_hash.AntiHashTests) ... ok
+test_double_detector (test_anti_hash.AntiHashTests) ... ok
+test_double_exhaustion_and_invalid (test_anti_hash.AntiHashTests) ... ok
+test_double_large_composition (test_anti_hash.AntiHashTests) ... ok
+test_double_large_suffix (test_anti_hash.AntiHashTests) ... ok
+test_double_small (test_anti_hash.AntiHashTests) ... ok
+test_fixed_small_mods (test_anti_hash.AntiHashTests) ... ok
+test_invalid (test_anti_hash.AntiHashTests) ... ok
+test_large_prime (test_anti_hash.AntiHashTests) ... ok
+test_not_found (test_anti_hash.AntiHashTests) ... ok
+test_overflow (test_anti_hash.AntiHashTests) ... ok
+test_redundant_hash_budget_and_explicit_methods (test_anti_hash.AntiHashTests) ... ok
+test_redundant_hashes_use_full_available_prefix (test_anti_hash.AntiHashTests) ... ok
+test_suffix_and_first (test_anti_hash.AntiHashTests) ... ok
+
+----------------------------------------------------------------------
+Ran 17 tests in 0.552s
+
+OK

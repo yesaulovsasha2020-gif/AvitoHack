@@ -1,0 +1,20 @@
+test_synthetic_hash_wa (test_code_mode.DockerIntegration) ... ok
+test_bad_path_and_nonstring_concat (test_code_mode.PlanTests) ... ok
+test_budget_and_deadline (test_code_mode.PlanTests) ... ok
+test_composition (test_code_mode.PlanTests) ... ok
+test_description_example (test_code_mode.PlanTests) ... ok
+test_expansion_bounded (test_code_mode.PlanTests) ... ok
+test_invalid_full_plan_no_side_effects (test_code_mode.PlanTests) ... ok
+test_math_only_not_verified (test_code_mode.PlanTests) ... ok
+test_not_found_skips_judge (test_code_mode.PlanTests) ... ok
+test_strict_candidate_policy_and_last_executed_tool (test_code_mode.PlanTests) ... ok
+test_terminal_stop_and_isolation (test_code_mode.PlanTests) ... ok
+test_benchmark_plan_persists_opt_in (test_code_mode.SessionIntegration) ... ok
+test_calls_and_mock_qwen_one_round (test_code_mode.SessionIntegration) ... ok
+test_disabled_default_and_resume_config (test_code_mode.SessionIntegration) ... ok
+test_inner_calls_respect_budget (test_code_mode.SessionIntegration) ... ok
+
+----------------------------------------------------------------------
+Ran 15 tests in 0.556s
+
+OK

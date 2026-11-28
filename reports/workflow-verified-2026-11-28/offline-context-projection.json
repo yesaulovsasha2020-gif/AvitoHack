@@ -1,0 +1,53 @@
+{
+  "metric": "serialized UTF-8 messages bytes (Quota.reserve input metric; not tokens)",
+  "scope": "historical tool catalog/contracts frozen; feedback projection and current system prompt only, not a complete live-request comparison",
+  "archived_records": 3,
+  "duplicates_excluded": 0,
+  "all": {
+    "requests": 3,
+    "before_bytes": 42723,
+    "after_bytes": 44254,
+    "saved_bytes": -1531,
+    "saved_pct": -3.58
+  },
+  "first_round": {
+    "requests": 3,
+    "before_bytes": 42723,
+    "after_bytes": 44254,
+    "saved_bytes": -1531,
+    "saved_pct": -3.58
+  },
+  "later_rounds": {
+    "requests": 0,
+    "before_bytes": 0,
+    "after_bytes": 0,
+    "saved_bytes": 0,
+    "saved_pct": null
+  },
+  "requests": [
+    {
+      "archive": "reports/release-integrated/raw-logs.zip",
+      "member": "raw/sessions/qwen/1-5/requests.jsonl",
+      "round": 1,
+      "before_bytes": 11456,
+      "after_bytes": 12069,
+      "saved_bytes": -613
+    },
+    {
+      "archive": "reports/release-integrated/raw-logs.zip",
+      "member": "raw/sessions/qwen/2-5/requests.jsonl",
+      "round": 1,
+      "before_bytes": 9307,
+      "after_bytes": 9926,
+      "saved_bytes": -619
+    },
+    {
+      "archive": "reports/release-integrated/raw-logs.zip",
+      "member": "raw/sessions/qwen/3-2/requests.jsonl",
+      "round": 1,
+      "before_bytes": 21960,
+      "after_bytes": 22259,
+      "saved_bytes": -299
+    }
+  ]
+}
