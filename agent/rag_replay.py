@@ -99,7 +99,7 @@ def historical(searcher,statement,top_k=10,per_task=40,max_chars=8192):
                                     ranking_score=t["ranking_score"],hack_id=g[i]["id"],
                                     source_verdict=g[i]["verdict"],input=g[i]["input"]))
     return records,[{"id":t["id"],"title":t["title"],"score":t["ranking_score"],
-                     "sampled_hacks":len(g)} for t,g in groups]
+                     "sampled_hacks":len(g),"input_spec":str(t.get("input_spec",""))[:300]} for t,g in groups]
 
 
 def select(records,samples,validate,method,limit=24):

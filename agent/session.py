@@ -168,6 +168,8 @@ class Session:
         if supported is not None:
             profiles=[p for p in (profiles or []) if not (set(p)-set(supported))]
             replay_sizes=[x for x in replay_sizes if x is None or "size" in supported]
+        if getattr(self,"_rag_source",None):
+            meta["rag_source_id"]=self._rag_source["source_id"]
         if getattr(self,"adaptive_enabled",False):
             plan=self.state.get("last_test_plan",{})
             meta["author"]={"role":getattr(self,"role",None) or "main","solution":self.id,
@@ -325,9 +327,10 @@ class Session:
         self.save()
 
     def check_strategy(self,strategy):
+        suffix=":rag_llm" if getattr(self,"_rag_source",None) else ""
         if hasattr(self,"benchmark_stage"):
-            return getattr(self,"call_origin","auto")+":"+self.benchmark_stage+":"+strategy
-        return self.mode+":"+strategy
+            return getattr(self,"call_origin","auto")+":"+self.benchmark_stage+":"+strategy+suffix
+        return self.mode+":"+strategy+suffix
 
     def _check(self,stdin,strategy):
         previous=self.store.lookup(self.task,self.solution,stdin)
@@ -374,6 +377,9 @@ class Session:
             if key in seen:
                 continue
             seen.add(key)
+            if getattr(self,"_rag_source",None):
+                from .rag_guidance import provenance
+                provenance(self,stdin,strategy)
             result=self._check(stdin,strategy)
             results.append(result)
             if stop and result["status"]=="verified" and result["verdict"] in SCORING:
@@ -569,6 +575,10 @@ class Session:
             requested_mode=args.get("mode",saved[0].get("mode") if saved and key==saved[0]["sha256"] else None)
             if requested_mode is not None:
                 options["mode"]=requested_mode
+            if (saved and key==saved[0]["sha256"] and saved[0].get("rag_source_id")
+                    and getattr(self,"rag_guidance_enabled",False) and not getattr(self,"_rag_source",None)):
+                from .rag_guidance import resolve
+                self._rag_source=resolve(self,saved[0]["rag_source_id"])
             supported=(saved[0].get("supported_profiles") if saved and key==saved[0]["sha256"]
                        else getattr(self,"benchmark_generator_profiles",None))
             if supported is not None and set(options)-set(supported):
@@ -635,6 +645,8 @@ class Session:
                     specs=[p for p in specs if not (set(p)-set(supported))]
                 proposal={"source":source,"templates":templates,"schedule":specs,
                           "seed":(args.get("seed",0)+max(1,args.get("count",64)))%(2**31)}
+                if getattr(self,"_rag_source",None):
+                    proposal["rag_source_id"]=self._rag_source["source_id"]
                 # A partially valid batch may still be a promising new
                 # family. Only the adaptive pool sees it; reusable-generator
                 # trust and the ordinary judge remain unchanged.
@@ -683,20 +695,40 @@ class Session:
         self.state["calls"]+=1
         self.call_origin=origin
         self.save()
-        if hasattr(self,"live_log"):
+        quiet_background=origin=="auto" and getattr(self,"benchmark_stage","").startswith("background:")
+        log=hasattr(self,"live_log") and not quiet_background
+        if log:
             self.live_log(f"[{self.id}] {origin}:{name} starting")
+        self._rag_source=None
         try:
             if not isinstance(name,str) or not isinstance(args,dict):
                 raise ToolInputError("expected tool name and JSON object")
-            result=self._dispatch(name,args,start)
+            dispatch_args=args
+            if "rag_source_id" in args:
+                if name not in ("try_tests","generate_and_test","stress_test"):
+                    raise ToolInputError("rag_source_id is only supported for test batches and generators")
+                from .rag_guidance import resolve
+                self._rag_source=resolve(self,args["rag_source_id"])
+                dispatch_args={k:v for k,v in args.items() if k!="rag_source_id"}
+            result=self._dispatch(name,dispatch_args,start)
+            if self._rag_source:
+                result["rag_source_id"]=self._rag_source["source_id"]
         except (ToolInputError,UnicodeError) as exc:
             result={"status":"invalid_tool_call","reason":str(exc)}
         except Exception as exc:
             result={"status":"tool_error","reason":type(exc).__name__}
         finally:
+            self._rag_source=None
             elapsed=time.monotonic()-start
             self.state["active_s"]+=elapsed
             self.save()
+        # Model calls are bounded by the response protocol. Preserve the
+        # exact argument object and complete tool result separately from
+        # the compact history used by the next prompt.
+        if origin=="model":
+            trace_append(self.state_path.parent/"raw-tools.jsonl",{
+                "tool":name,"origin":origin,"round":self.state["rounds"],
+                "elapsed_s":round(elapsed,3),"args":args,"result":result})
         # Persist before any legacy transport truncation. Preserve the existing
         # direct-call contract for normal-size results.
         if name in ARTIFACT_TOOLS:
@@ -713,7 +745,7 @@ class Session:
         else:
             result=bounded(result)
         result["budget"]=self.budget()
-        if hasattr(self,"live_log"):
+        if log:
             detail={k:result[k] for k in ("status","verdict","checked","counts","reason","input_preview","all_verified_solutions","verified_solutions") if k in result}
             self.live_log(f"[{self.id}] {origin}:{name} -> {dump(detail)[:900]}")
         # Tool args are limited by the caller; only store previews for large

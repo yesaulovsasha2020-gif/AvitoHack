@@ -133,7 +133,7 @@ def compact_result(tool, result, cap=RECENT_MAX):
         # details. Counts and raw generation totals survive compaction.
         for k in ("checked", "requested", "produced", "unique", "unprocessed_unique",
                   "counts", "invalid_example", "input_format_hint", "validation_status",
-                  "error_type", "line", "execution", "reusable_generator", "generator_id", "timing",
+                  "error_type", "line", "execution", "reusable_generator", "generator_id", "rag_source_id", "timing",
                   "hit_count", "candidate_count",
                   "all_verified_solutions", "verified_solutions", "evidence", "cpu_s",
                   "exit_code", "timeout_kind", "input_preview", "actual", "expected",
@@ -261,7 +261,7 @@ def compact_prompt_feedback(content, *, artifact_for=None):
             keep = ("status", "advisory", "verdict", "reason", "artifact", "truncated",
                     "legacy_preview", "checked", "requested", "produced", "unique", "unprocessed_unique", "counts",
                     "input_format_hint", "validation_status", "error_type", "line", "execution",
-                    "reusable_generator", "generator_id", "timing",
+                    "reusable_generator", "generator_id", "rag_source_id", "timing",
                     "valid", "invalid", "duplicate", "verified", "hit_count", "candidate_count",
                     "all_verified_solutions", "verified_solutions", "hits", "evidence", "cpu_s",
                     "exit_code", "timeout_kind", "previous_status", "input_id", "steps", "last_tool",

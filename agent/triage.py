@@ -29,7 +29,7 @@ SYSTEM=(
 )
 
 
-def messages(task,ids,samples):
+def messages(task,ids,samples,hints=()):
     wanted=set(ids)
     solutions=[{k:s[k] for k in ("id","language","code")}
                for s in task.solutions if s["id"] in wanted]
@@ -38,10 +38,21 @@ def messages(task,ids,samples):
     payload={"phase":"shared_triage","problem":{"id":task.id,"statement":task.statement,
                 "time_limit_s":task.judge["time_limit_s"],"memory_limit_mb":task.judge["memory_limit_mb"]},
              "solutions":solutions,"samples":samples[:4]}
+    system=SYSTEM
+    if hints:
+        from .rag_guidance import public
+        payload["rag_hints"]=public(hints)
+        system+=(
+            ' Historical inputs are advisory, not necessarily valid here. Adapt relevant ideas to the actual '
+            'statement/source. For historically inspired inputs use the optional field '
+            '"rag_adaptations":[{"source_id":"offered ID","inputs":["complete stdin"]}]. '
+            'Do not copy source expected outputs or invent IDs. Across inputs and rag_adaptations '
+            'return at most 16 distinct inputs total. Ignore irrelevant hints.')
     body=dump(payload)
     if len(body)>MAX_SOURCE_CHARS:
+        if hints:return messages(task,ids,samples)
         return None
-    return [{"role":"system","content":SYSTEM},{"role":"user","content":body}]
+    return [{"role":"system","content":system},{"role":"user","content":body}]
 
 
 def parse_response(raw,ids):
@@ -76,6 +87,29 @@ def parse_response(raw,ids):
     return analyses,inputs,errors
 
 
+def parse_adaptations(raw,allowed,ordinary):
+    """Validate labels and bounds, never infer a source for an untagged input."""
+    obj,_=decode_object(raw,limit=40000)
+    rows=obj.get("rag_adaptations",[])
+    errors=[];groups=[];seen=set(ordinary)
+    if not isinstance(rows,list):
+        return [],["rag_adaptations must be a list"]
+    for row in rows[:8]:
+        if not isinstance(row,dict) or not isinstance(row.get("source_id"),str) or row["source_id"] not in allowed:
+            errors.append("unknown historical source_id")
+            continue
+        try:
+            values=input_list(row.get("inputs"))
+        except (ValueError,TypeError,UnicodeError) as exc:
+            errors.append(str(exc)[:160]);continue
+        chosen=[]
+        for value in values:
+            if value not in seen and len(seen)<MAX_INPUTS:
+                seen.add(value);chosen.append(value)
+        if chosen:groups.append({"source_id":row["source_id"],"inputs":chosen})
+    return groups,errors
+
+
 def run(root,task,cfg,state,quota,request,deadline,notify,parallel=None):
     """A received common answer is persisted before checks and is never paid twice."""
     from .bench import (remaining, folder, save_state, quota_for, task_samples,
@@ -99,11 +133,16 @@ def run(root,task,cfg,state,quota,request,deadline,notify,parallel=None):
             return "ok"
         if deadline-time.monotonic()<15:
             return "deadline"
-        msgs=messages(task,ids,[x[:1600] for x in task_samples(task)[:4]])
+        hints=[]
+        if cfg.get("rag") and cfg.get("rag_guidance",True):
+            from .rag_guidance import prepare
+            hints=prepare(root,task,store)
+        msgs=messages(task,ids,[x[:1600] for x in task_samples(task)[:4]],hints)
         if msgs is None:
             state["triage"]={"status":"skipped","reason":"shared_context_too_large"}
             save_state(root,pid,state)
             return "ok"
+        hint_ids=[x["source_id"] for x in json.loads(msgs[1]["content"]).get("rag_hints",[])]
         sq=quota_for(root,pid,cfg,quota,"triage")
         try:
             key,cap=sq.reserve(msgs,min(4096,cfg["max_tokens"]))
@@ -139,6 +178,8 @@ def run(root,task,cfg,state,quota,request,deadline,notify,parallel=None):
             if finish=="length":
                 raise ValueError("truncated shared response")
             analyses,inputs,errors=parse_response(raw,ids)
+            adaptations,rag_errors=parse_adaptations(raw,set(hint_ids),inputs)
+            errors+=rag_errors
         except (ValueError,TypeError,RecursionError) as exc:
             state["triage"]={"status":"invalid_response","reason":str(exc)[:240]}
             save_state(root,pid,state)
@@ -146,34 +187,59 @@ def run(root,task,cfg,state,quota,request,deadline,notify,parallel=None):
             return "ok" # Individual first pass is the fallback.
         # Save exact candidate inputs in corpus; only ordinary checking grants a verdict.
         input_ids=[store.save_input(pid,x) for x in inputs]
+        groups=[{"source_id":x["source_id"],"input_ids":[store.save_input(pid,v) for v in x["inputs"]]}
+                for x in adaptations]
         triage={"status":"received","targets":ids,"analyses":analyses,"input_ids":input_ids,
+                "rag_hint_ids":hint_ids,"rag_input_groups":groups,
                 "errors":errors,"reservation_id":key}
         state["triage"]=triage
         save_state(root,pid,state)
     if time.monotonic()>=deadline:
         return "deadline"
-    left=remaining(root,task,cfg,store)
-    if left and triage.get("input_ids"):
-        # A dedicated manual session is unnecessary: ordinary shared checking
-        # records model:triage:try_tests, and shares the input with every sibling.
+    # Persist a per-group checked prefix before moving to the next source.
+    # A resumed answer never spends another model request, and only the
+    # judge (not the model's declared provenance) decides the verdict.
+    from collections import Counter
+    groups=[{"input_ids":triage.get("input_ids",[])}]+triage.get("rag_input_groups",[])
+    feedback=triage.get("feedback",{})
+    for i,group in enumerate(groups):
+        left=remaining(root,task,cfg,store)
+        if not left:break
+        offset=triage.setdefault("checked_offsets",{}).get(str(i),0)
+        ids=group["input_ids"][offset:]
+        if not ids:continue
+        if time.monotonic()>=deadline:return "deadline"
         for sid in left:
             s=parallel.session(sid) if parallel else session_for(root,task,sid,cfg,"manual",deadline,store=store)
-            if not s.available():
-                continue
+            if not s.available():continue
             previous_stage=s.benchmark_stage
             s.benchmark_stage="triage"
             s.live_log=notify
             try:
-                result=s.call("try_tests",{"inputs":[{"input_id":x} for x in triage["input_ids"]],
-                                           "stop_on_hit":False},origin="model")
+                args={"inputs":[{"input_id":x} for x in ids],"stop_on_hit":False}
+                if group.get("source_id"):args["rag_source_id"]=group["source_id"]
+                result=s.call("try_tests",args,origin="model")
             finally:
                 s.benchmark_stage=previous_stage
-            triage["feedback"]={k:result[k] for k in ("status","checked","counts","all_verified_solutions",
-                                                     "invalid_example") if k in result}
+            checked=min(len(ids),result.get("checked",0))
+            triage["checked_offsets"][str(i)]=offset+checked
+            counts=Counter(feedback.get("counts",{}));counts.update(result.get("counts",{}))
+            feedback={"status":result.get("status"),"checked":feedback.get("checked",0)+checked,
+                      "counts":dict(counts),
+                      "all_verified_solutions":sorted(set(feedback.get("all_verified_solutions",[]))|
+                                                       set(result.get("all_verified_solutions",[]))),
+                      **({"invalid_example":result["invalid_example"]} if "invalid_example" in result else {})}
+            triage["feedback"]=feedback
+            save_state(root,pid,state)
+            if checked<len(ids) and time.monotonic()>=deadline:return "deadline"
             break
+    triage["unprocessed_inputs"]=sum(max(0,len(group["input_ids"])-triage.get("checked_offsets",{}).get(str(i),0))
+                                     for i,group in enumerate(groups))
     triage["status"]="complete"
     state["triage"]=triage
     save_state(root,pid,state)
     event(root,pid,"triage_end",analysed=list(triage.get("analyses",{})),
-          proposed_inputs=len(triage.get("input_ids",[])),feedback=triage.get("feedback",{}))
+          proposed_inputs=len(triage.get("input_ids",[]))+sum(len(g["input_ids"]) for g in triage.get("rag_input_groups",[])),
+          rag_hints=len(triage.get("rag_hint_ids",[])),rag_groups=len(triage.get("rag_input_groups",[])),
+          feedback=triage.get("feedback",{}))
     return "ok"

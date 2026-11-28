@@ -160,14 +160,18 @@ class ParallelTask:
                     'family':str(plan.get('test_family') or session.state.get('last_hypothesis',''))[:160]}
             if self.adaptive:
                 for proposal in proposals:
+                    proposed_author=dict(author)
+                    if proposal.get('rag_source_id'):
+                        proposed_author['rag_source_id']=proposal['rag_source_id']
                     self.register(proposal['source'],proposal['templates'],proposal['schedule'],
-                                  author=author,seed=proposal['seed'])
+                                  author=proposed_author,seed=proposal['seed'])
             saved=session._saved_generator()
             if saved:
                 meta,source=saved
                 self.register(source,meta['templates'],meta.get('profiles') or
                               [{k:meta[k] for k in ('mode','size') if meta.get(k) is not None}],
-                              author=meta.get('author',author),
+                              author=dict(meta.get('author',author),**(
+                                  {'rag_source_id':meta['rag_source_id']} if meta.get('rag_source_id') else {})),
                               seed=(meta['seed']+max(1,meta['checked_valid'])) if self.adaptive else 0)
         self._promote()
 
@@ -278,7 +282,11 @@ class ParallelTask:
         previous_stage=runner.benchmark_stage
         runner.benchmark_stage='background:'+label
         try:
-            result=runner.call('try_tests',{'inputs':[{'stdin':s} for s in cases],'stop_on_hit':False},origin='auto')
+            args={'inputs':[{'stdin':s} for s in cases],'stop_on_hit':False}
+            source_meta=self.state.get('source_meta',{}).get(family['source'],{}) if family else {}
+            if source_meta.get('rag_source_id') and getattr(runner,'rag_guidance_enabled',False):
+                args['rag_source_id']=source_meta['rag_source_id']
+            result=runner.call('try_tests',args,origin='auto')
         finally:
             runner.benchmark_stage=previous_stage
         counts=result.get('counts',{})
@@ -334,6 +342,19 @@ class ParallelTask:
         trace_append(self.folder/'background.jsonl',{'family':label,'origin':'auto',
             'inputs':[digest(s) for s in cases],'status':result['status'],'counts':counts,
             **({'elapsed_s':round(time.monotonic()-started,3),'hits':hits} if self.adaptive else {})})
+        # No console line per candidate. Full background/trace/check journals
+        # still exist; print a compact delta every 16 checks, 10 seconds or hit.
+        now=time.monotonic()
+        last=getattr(self,'_last_console',None)
+        if last is None:
+            last=(now,self.state['attempted']-checked)
+            self._last_console=last
+        if hits or self.state['attempted']-last[1]>=16 or now-last[0]>=10:
+            totals=self.state['counts']
+            self.notify(f"[{self.task.id}] background: {self.state['attempted']} attempts | "
+                        f"valid {totals.get('valid',0)}, invalid {totals.get('invalid',0)}, "
+                        f"duplicates {totals.get('duplicate',0)} | hits {hits or '-'}")
+            self._last_console=(now,self.state['attempted'])
         self.save()
         return result.get('checked',0)>0
 

@@ -63,7 +63,23 @@ def messages(session,feedback=None,*,allow_rag=True,allow_coverage=True,allow_di
             content["installed_generator"]={"sha256":digest(session.benchmark_generator),
                 "supported_profiles":getattr(session,"benchmark_generator_profiles",None)}
     if hasattr(session,"benchmark_context"):
-        content["task_progress"]=session.benchmark_context
+        progress=dict(session.benchmark_context)
+        hints=progress.pop("rag_hints",[])
+        shared=progress.pop("rag_shared_first_look",False)
+        if allow_rag and getattr(session,"rag_guidance_enabled",False) and hints:
+            # One exposure per role/solution, or only on stagnation if a
+            # shared first look already saw them. No extra API request.
+            seen=session.state.get("rag_hints_seen",False)
+            show=not seen and (not shared or session.state.get("stalled_rounds",0)>=2)
+            if show:
+                content["rag_hints"]=hints
+                content["rag_guidance"]="Historical input format is advisory. Adapt the idea to this statement and code; include rag_source_id in try_tests/generate_and_test if actually used. Do not copy old outputs."
+            if show or seen:
+                for name in ("try_tests","generate_and_test","stress_test"):
+                    if name in tools:
+                        tools[name]+=" Optional rag_source_id: ID of a historical hint actually used."
+                content["output_contract"]=contract(tools)
+        content["task_progress"]=progress
     if session.state.get("strategy_history"):
         content["strategy_memory"]=strategy_context(session.state)
     else:
@@ -183,13 +199,16 @@ def run_loop(session,*,quota=None,chat=None,max_rounds=10,max_tokens=1200,
             status="api_error"
             break
         request=messages(session,feedback,allow_rag=allow_rag,allow_coverage=allow_coverage,allow_diagnostics=allow_diagnostics)
-        offered_tools=set(json.loads(request[1]["content"])["tools"])
+        payload=json.loads(request[1]["content"])
+        offered_tools=set(payload["tools"])
         try:
             key,cap=quota.reserve(request,max_tokens)
         except QuotaExceeded:
             status="quota_exceeded"
             break
         session.state["api_requests"]=session.state.get("api_requests",0)+1
+        if payload.get("rag_hints"):
+            session.state["rag_hints_seen"]=True
         next_round=session.state["rounds"]+1
         session.save()
         if hasattr(session,"benchmark_context"):
@@ -219,7 +238,7 @@ def run_loop(session,*,quota=None,chat=None,max_rounds=10,max_tokens=1200,
             "round":session.state["rounds"],"reservation_id":key,
             "usage": {"input":getattr(usage,"prompt_tokens",None),
                       "output":getattr(usage,"completion_tokens",None)},
-            "response":raw_content[:40000] if isinstance(raw_content,str) else None,
+            "response":raw_content if isinstance(raw_content,str) else None,
             "finish_reason":finish_reason})
         if hasattr(session,"live_log"):
             session.live_log(f"[{session.id}] Qwen tokens {getattr(usage,'prompt_tokens',None)}/{getattr(usage,'completion_tokens',None)}")
@@ -323,6 +342,8 @@ def run_loop(session,*,quota=None,chat=None,max_rounds=10,max_tokens=1200,
             # failures. Never treat an unconfirmed hypothesis as refuted.
             strategy_note=remember_strategy(session.state,outcomes)
             if strategy_note:
+                trace_append(session.state_path.parent/"rounds.jsonl",{
+                    "round":next_round,"strategy_change_required":session.state.get("strategy_change_required",{})})
                 feedback=" ".join(x for x in (strategy_note,feedback) if x)
             # The plan is advisory: no dispatch/validator/quota changes.
             note=plan_feedback(session.state,outcomes)

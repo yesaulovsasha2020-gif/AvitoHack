@@ -35,7 +35,7 @@ DEFAULTS=dict(task_output=TASK_OUTPUT_DEFAULT,task_input=TASK_INPUT_DEFAULT,task
               solution_output=6000,setup_rounds=2,first_rounds=1,max_rounds=6,
               max_tokens=1600,random_tests=128,batch=32,bootstrap_tests=24,
               rag_tests=24,auto_seconds=180,max_tests=192,max_calls=40,
-              max_time=240,parallel_search=False,parallel_llms=2,task_seconds=360,finalize_seconds=30,background_tests=5000,background_batch=4,rag=True,coverage=True,diagnostics=True,json_mode=True,compact_tools=False,stop_on_candidate=True,shared_triage=True,adaptive_search=True)
+              max_time=240,parallel_search=False,parallel_llms=2,task_seconds=360,finalize_seconds=30,background_tests=5000,background_batch=4,rag=True,coverage=True,diagnostics=True,json_mode=True,compact_tools=False,stop_on_candidate=True,shared_triage=True,adaptive_search=True,rag_guidance=True)
 
 STRESS_TOOL=REUSE_TOOL
 
@@ -65,8 +65,8 @@ def config_for(tasks,targets,manifest,trust,**opts):
             and cfg["random_tests"]<=5000 and cfg["max_tests"]<=10000
             and cfg["max_calls"]<=1000 and cfg["max_time"]<=3600 and cfg["auto_seconds"]<=3600):
         raise ValueError("inconsistent benchmark limits")
-    if type(cfg["shared_triage"]) is not bool or type(cfg["adaptive_search"]) is not bool:
-        raise ValueError("invalid shared_triage/adaptive_search")
+    if any(type(cfg[k]) is not bool for k in ("shared_triage","adaptive_search","rag_guidance")):
+        raise ValueError("invalid shared_triage/adaptive_search/rag_guidance")
     if type(cfg["parallel_search"]) is not bool or not 1<=cfg["parallel_llms"]<=2 or not 30<=cfg["task_seconds"]<=3600 or not 1<=cfg["finalize_seconds"]<cfg["task_seconds"] or not 1<=cfg["background_tests"]<=10000 or not 1<=cfg["background_batch"]<=16:
         raise ValueError("invalid parallel search limits")
     retrieval_snapshot=None
@@ -217,6 +217,7 @@ def session_for(root,task,sid,cfg,mode,deadline,*,store=None,role=None):
     s.skip_solved=True
     s.parallel_enabled=cfg.get("parallel_search",False)
     s.adaptive_enabled=s.parallel_enabled and cfg.get("adaptive_search",True)
+    s.rag_guidance_enabled=bool(cfg.get("rag") and cfg.get("rag_guidance",True))
     s.compact_tools=cfg.get("compact_tools",False)
     s.skip_candidates=cfg["stop_on_candidate"]
     s.hard_deadline=deadline
@@ -621,7 +622,13 @@ def task_context(root,task,cfg,state,sid,store=None,*,role='main'):
     from .search_state import sibling_memory
     siblings=sibling_memory(root,task,sid,store,current_role=role)
     triage=state.get("triage",{})
-    return {"stage":"targeted_search","first_look":triage.get("analyses",{}).get(sid),
+    hints=[]
+    if cfg.get("rag") and cfg.get("rag_guidance",True):
+        from .rag_guidance import prepare,public
+        hints=public(prepare(root,task,store))
+    return {"stage":"targeted_search","rag_hints":hints,
+            "rag_shared_first_look":bool(triage.get("rag_hint_ids")),
+            "first_look":triage.get("analyses",{}).get(sid),
             "first_look_feedback":triage.get("feedback"),"sibling_search":siblings,"verified_solutions":[s["id"] for s in task.solutions
                 if store.verified(task,s)],"remaining_count":len(remaining(root,task,cfg,store)),
             "prepass_checks_by_strategy":dict(stats),
@@ -1062,6 +1069,7 @@ def make_report(root,tasks,cfg,quota,stop):
     all_tools=Counter()
     all_methods=Counter()
     timeline=[]
+    events=rows_from(root/"events.jsonl")
     for pid,task in selected.items():
         state=read_state(root,pid)
         records=[r for r in store.records if r["problem_id"]==pid]
@@ -1110,7 +1118,7 @@ def make_report(root,tasks,cfg,quota,stop):
         parallel_path=folder(root,pid)/"parallel.json"
         if cfg.get("parallel_search") and parallel_path.exists():
             details["parallel"]=json.loads(parallel_path.read_text())
-        setup_events=[e for e in rows_from(root/"events.jsonl") if e.get("task")==pid and e.get("event")=="install_generator"]
+        setup_events=[e for e in events if e.get("task")==pid and e.get("event")=="install_generator"]
         if setup_events:
             tools["model:install_generator_attempt"]+=len(setup_events)
             tools["model:install_generator"]+=sum(e.get("result",{}).get("status")=="generator_installed" for e in setup_events)
@@ -1130,6 +1138,13 @@ def make_report(root,tasks,cfg,quota,stop):
             data=json.loads(path.read_text(encoding="utf-8"))
             archives[filename]={k:v for k,v in data.items() if k in ("zip","count","verified","candidates","failed_rechecks")}
     report["archives"]=archives
+    from . import benchmark_metrics
+    audit=benchmark_metrics.build(root,selected,report,store,quota,scope_for,events)
+    benchmark_metrics.write(root,audit,report)
+    report["audit"]={"json":"audit.json","markdown":"audit.md",
+                     "current_discovery_methods":audit["current_discovery_methods"],
+                     "rag_contributions":audit["rag_contributions"],
+                     "background_generator_authors":audit["background_generator_authors"]}
     write_json(root/"report.json",report)
     lines=["# Benchmark report","",
            f"Stop: {stop} | dataset: {cfg['kind']}",
@@ -1137,6 +1152,7 @@ def make_report(root,tasks,cfg,quota,stop):
            f"Qwen usage (this run, including reservations): {report['run_usage']['input']} input / {report['run_usage']['output']} output; {report['run_usage']['requests']} requests",
            (f"Explicit run caps: {cfg['run_input_budget']} input / {cfg['run_output_budget']} output; historical benchmark usage: {report['benchmark_quota']['total']} (legacy combined cap not applied to this run)"
             if cfg.get("run_input_budget") else f"All benchmark runs combined: {report['benchmark_quota']['total']} / {report['benchmark_quota']['limit']} tokens; left: {report['benchmark_quota']['left']}"),
+           "", "[Compact audit](audit.md) · [Structured metrics](audit.json)",
            "", "## Tool usage","", "| Origin / tool | Calls |","|---|---:|"]
     lines.extend(f"| {k} | {v} |" for k,v in sorted(all_tools.items()))
     for pid,d in report["tasks"].items():
@@ -1162,7 +1178,10 @@ def make_report(root,tasks,cfg,quota,stop):
                   "sessions/qwen/<solution>/requests.jsonl: complete model requests.",
                   "sessions/qwen/<solution>/rounds.jsonl: raw model answers, usage, API errors.",
                   "sessions/{qwen,manual}/<solution>/trace.jsonl: tool arguments and bounded results.",
-                  "sessions/{qwen,manual}/<solution>/rag-provenance.jsonl: original and adapted input IDs.",
+                  "sessions/{qwen,manual}/<solution>/rag-provenance.jsonl: automatic RAG source and target IDs.",
+                  "sessions/{qwen,manual}/<solution>/rag-llm-provenance.jsonl: explicitly model-assisted source and target IDs.",
+                  "sessions/{qwen,manual}/<solution>/raw-tools.jsonl: exact model tool arguments and full results.",
+                  "tasks/<id>/rag-hints.json: bounded historical inputs offered to the model.",
                   "checks.jsonl: each judge result; corpus/<task>/<hash>.in: exact input.",
                   "A provisional candidate is not a verified countertest. No secrets are recorded by the runner."])
     from evaluation.storage import atomic_bytes
@@ -1260,7 +1279,9 @@ def execute(root,tasks,cfg,quota,*,wall_seconds=3600,chat=None,notify=print):
                         break
                 # Full report scans all journals. Once per pass is enough;
                 # events/checks remain live after each tool and task.
+                report_start=time.monotonic()
                 make_report(root,tasks,cfg,quota,stop if stop!="complete" else "slice_complete")
+                event(root,"-","report_written",ceiling=ceiling,seconds=round(time.monotonic()-report_start,3))
                 if stop!="complete" or all(read_state(root,pid)["finished"] for pid in cfg["targets"]):
                     break
         except KeyboardInterrupt:
@@ -1315,6 +1336,7 @@ def cli(argv=None):
             a.add_argument("--strict-only",action="store_true",help="do not stop on provisional candidates")
             a.add_argument("--no-shared-triage",action="store_true",help="use separate initial requests instead of one shared first look")
             a.add_argument("--no-adaptive-search",action="store_true",help="disable adaptive generator/budget policy in parallel search")
+            a.add_argument("--no-rag-guidance",action="store_true",help="keep free RAG replay but disable model-assisted historical hints")
         if name=="run":
             a.add_argument("--wall-seconds",type=int,default=3600)
             a.add_argument("--export",action="store_true")
@@ -1344,7 +1366,7 @@ def cli(argv=None):
     if a.cmd in ("plan","run"):
         opts={k:getattr(a,k) for k,v in DEFAULTS.items() if type(v) is int}
         opts.update(rag=not a.no_rag,coverage=not a.no_coverage,diagnostics=not a.no_diagnostics,
-                    json_mode=not a.text_protocol,compact_tools=a.compact_tools,parallel_search=a.parallel_search,stop_on_candidate=not a.strict_only,shared_triage=not a.no_shared_triage,adaptive_search=not a.no_adaptive_search)
+                    json_mode=not a.text_protocol,compact_tools=a.compact_tools,parallel_search=a.parallel_search,stop_on_candidate=not a.strict_only,shared_triage=not a.no_shared_triage,adaptive_search=not a.no_adaptive_search,rag_guidance=not a.no_rag_guidance)
         if a.run_input_budget or a.run_output_budget:
             if not (1<=a.run_input_budget<=450000 and 1<=a.run_output_budget<=500000):
                 p.error("specify both explicit run budgets (input 1..450000, output 1..500000)")

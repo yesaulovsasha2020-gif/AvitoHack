@@ -174,3 +174,7 @@ Preferred contract: `def generate(seed,count,size=None,mode='random')` returning
 ### Adaptive background pool
 
 In adaptive parallel benchmarks a model-written source that produces at least one valid input can be proposed to the background pool even if its first batch also contains invalid inputs. This does **not** make it a generally accepted reusable generator; the strict reusable-generator contract still applies. The pool tests subsequent candidates with the ordinary judge, tracks novelty/validity/hits and elapsed time, and retires unproductive profiles. Design families so seeds change the generated cases even at count=1; do not concatenate independent inputs into one stdin. The quick role receives bounded recent family feedback and can write a new source or use direct tests. See BENCHMARK.md for limits.
+
+### Model-assisted historical input provenance
+
+When benchmark RAG guidance offers a historical `source_id`, a model may add `rag_source_id` to `generate_and_test` or `try_tests` if it actually adapted that historical idea. The ID is resolved against the task's persisted hint list; it does not grant validity or trust. The exact historical and proposed inputs remain in the corpus. Accepted generator metadata and adaptive-pool author information retain that source for later stress/replay. Do not tag an unrelated generator just to obtain RAG credit. See BENCHMARK.md for the reporting distinctions.
