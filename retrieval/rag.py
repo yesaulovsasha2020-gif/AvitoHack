@@ -84,6 +84,8 @@ def runtime_snapshot(*, verify_embedding=False):
         "model": ROOT / "model" / "model.onnx",
         "tokenizer": ROOT / "model" / "tokenizer.json",
     }
+    if (ROOT / "extra-sources.json").is_file():
+        paths["extra_sources"] = ROOT / "extra-sources.json"
     files = {name: _file_identity(path) for name, path in paths.items()}
     packages = {"numpy": getattr(np, "__version__", None),
                 "onnxruntime": _package_version("onnxruntime"),

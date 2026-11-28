@@ -1,0 +1,39 @@
+{
+  "format": "npz",
+  "tasks": 4384,
+  "indexed_inputs": 290743,
+  "dimension": 384,
+  "dtype": "float32",
+  "max_length": 192,
+  "embedding_version": "e5-small:761b726dd34fb83930e26aab4e9ac3899aa1fa78:mean-l2",
+  "sha256": "949bf2cbf0f848d6978fd21c4efcc461c5601184392a856ead1bbfeb7ae292e5",
+  "bytes": 7436524,
+  "task_rows_sha256": "08eac9b8212fb89a864c91c72205592c8cff35b1ace15f9fb6fa29ef3cb17b9f",
+  "source_database_sha256": "a4ffce4d96a181b693fe1a2424d1242d4cbb81a5ee1e098e53bae22eab45ff1e",
+  "model_sha256": "f80102d3f2a1229f387d3c81909990d8945513e347b0eab049f7de3c6f98c193",
+  "tokenizer_sha256": "0b44a9d7b51c3c62626640cda0e2c2f70fdacdc25bbbd68038369d14ebdf4c39",
+  "base_database_sha256": "e33d5df5b301e2af4cd926662b4212d0f13ffcbbe61516d00973fbd37d623c0f",
+  "extra_sources": [
+    {
+      "dataset": "deepmind/code_contests",
+      "source": "codecontests",
+      "license": "CC-BY-4.0",
+      "revision_observed": "802411c3010cb00d1b05bad57ca77365a3c699d6",
+      "split": "train",
+      "offset": 0,
+      "requested_rows": 40,
+      "archive_sha256": "ad0c958fcefdc0e62f05b573896ee4298f79711d337f72c646ff075da7e85f5f"
+    },
+    {
+      "dataset": "sigcp/hardtests_problems",
+      "source": "hardtests",
+      "license": "MIT (published dataset card)",
+      "revision_observed": "06393e565b836f072fb5b9f18cad668e641337cd",
+      "split": "train",
+      "offset": 0,
+      "requested_rows": 200,
+      "archive_sha256": "c0891cd2335da085dc39f13c2c028f08474b740e78b9c0973c38eea4d6460fb1"
+    }
+  ],
+  "note": "Only numeric embeddings and ordered task IDs; no source archive, database, model weights, secrets or quota ledger. Requires matching indexed task text and embedding model."
+}

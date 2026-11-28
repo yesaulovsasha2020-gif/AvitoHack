@@ -63,3 +63,68 @@ the embedding files/dependencies are absent. Results identify their
 search_mode. The actual Codehacks archive is checksum-verified; the local
 database contains 4,177 matched problems and 288,243 matched countertests.
 Historical tests are suggestions only, never verified inputs for a new task.
+
+## Расширенный публичный архив (opt-in)
+
+`retrieval.extra_sources` загружает ограниченные страницы публичных **train**
+данных из [CodeContests](https://huggingface.co/datasets/deepmind/code_contests)
+(CC-BY-4.0) и [HardTests Problems](https://huggingface.co/datasets/sigcp/hardtests_problems)
+(MIT согласно карточке датасета). CodeContests: generated/public stdin;
+HardTests Problems: только public stdin (это не его полный 379-ГБ набор тестов).
+Новые входы **не являются подтверждёнными контртестами**. В существующей
+схеме они имеют отдельные verdict-метки источника, отрицательные стабильные
+ID и provenance; ожидаемые ответы, private_tests и код решений не импортируются.
+Строки, отмеченные API как усечённые, не используются. Размер входа ограничен
+256 KiB, выборка распределяется по длинам, максимум 64 входа из одной группы.
+
+Данные и индексы остаются вне Git. Rows API не является pinned-revision
+endpoint: проверяем наблюдаемый revision до и после скачивания, сохраняем
+хеши страниц и нормализованного JSONL. Используйте опубликованные архивы,
+соблюдайте условия их лицензий и правила соревнования.
+
+Пример подготовки до соревнования (существующий base cache не меняется):
+
+```bash
+BASE="${AVITOHACK_RETRIEVAL_HOME:-$PWD/retrieval/.cache}"
+ARCHIVES="$HOME/avitohack-rag-archives"
+mkdir -p "$ARCHIVES"
+python -m retrieval.extra_sources fetch codecontests --rows 40 \
+  --out "$ARCHIVES/cc-0.jsonl"
+python -m retrieval.extra_sources fetch hardtests --rows 200 \
+  --out "$ARCHIVES/ht-0.jsonl"
+python -m retrieval.extra_sources build --base "$BASE" \
+  --out "$HOME/avitohack-rag-expanded" \
+  --archive "$ARCHIVES/cc-0.jsonl" --archive "$ARCHIVES/ht-0.jsonl"
+export AVITOHACK_RETRIEVAL_HOME="$HOME/avitohack-rag-expanded"
+./run-night preflight
+```
+
+Для увеличения выборки загружайте следующие диапазоны через `--offset`,
+например 40, 80, 120 для CodeContests и 200, 400 для HardTests. Передайте все
+архивы новой команде build. При тайм-ауте не используйте файл .part: новый
+запрос требует нового имени или явного удаления своего неполного файла.
+Новые данные и вектора публикуются одним новым каталогом. Совпадающие
+входы внутри задачи дедуплицируются; привязка CF по явному ID/URL.
+Существующие вектора переиспользуются по ID с той же длиной токенизации,
+недостающие строятся и сортируются в порядке SQLite. Если исходная база
+не имеет полной совместимой векторной матрицы, можно явно выбрать
+`--lexical-only`. Manifest расширения включён в snapshot для resume.
+Используйте новый benchmark run, не меняйте RAG в середине существующего.
+
+Фактический результат на Mac Control: 40 строк CodeContests (1994 входа)
+и 200 строк HardTests (178 пригодных задач, 506 входов). Объединённая база
+4384 задачи / 290743 входа, 4384 вектора при legacy max_length=192.
+Это +207 задач и +2500 входов, а не +2500 доказанных WA.
+Проверены реальная ONNX-выборка и возврат новой записи.
+Каталог: `/Users/Shared/GPT-Projects/countertest_rag_expanded`;
+исходный cache `countertest_rag` оставлен без изменений.
+
+Дополнительные источники для дальнейшего расширения:
+[TrickyBugs](https://zenodo.org/records/10252289) (324 задачи, архив 1.6 GB,
+реальные выявляющие ошибки тесты; текущий доступ к Zenodo 403);
+[CodeContests+](https://huggingface.co/datasets/HexQuant/Code-Contests-Plus)
+(11690 задач, дополнительная проверенная генерация; не импортирован).
+Полный [HardTests Tests](https://huggingface.co/datasets/sigcp/hardtests_tests)
+не импортирован: очень большой, использует pickle-encoded test cases.
+Не десериализуйте недоверенный pickle и не запускайте архивные программы
+на хосте. TACO/другие датасеты требуют отдельного безопасного адаптера.
