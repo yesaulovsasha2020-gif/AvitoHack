@@ -257,7 +257,7 @@ def setup_prompt(task,s,need_validator,need_generator,need_comparison,feedback):
             "Read all bounds and structural constraints. The organizer reference is already installed; "
             "do not solve the problem or generate another reference. Return ONLY one complete JSON object. "
             "For generator return {\"generator\":\"Python source\"}. Define def generate(seed, count): "
-            "return a list of 1..count complete valid stdin strings. Every smoke input must pass validation. For random cases use random.Random(seed); "
+            "return a list of 1..count complete valid stdin strings, each including every header/count/body/tail line. Every smoke input must pass validation. For random cases use random.Random(seed); "
             "vary boundaries, small exhaustive cases and adversarial structures; deterministic boundary suites are allowed. "
             + ("Use the single advisory stress_hint if relevant. " if hint else
                "Preloaded stress helpers are optional: stress.array(n,lo,hi,kind,seed), stress.permutation(n,kind,seed), "
@@ -265,10 +265,11 @@ def setup_prompt(task,s,need_validator,need_generator,need_comparison,feedback):
             "stress.ranges(n,q,kind,seed), stress.numbers(lo,hi), stress.points(n,lo,hi,kind,seed), stress.exhaustive(n,values,limit). "
             "Kinds: array random/equal/alternating/almost_sorted/distinct, permutation random/identity/reverse, "
             "edges undirected/connected/dag, ranges random/full/point/nested. ") +
-            "Serialize fragments yourself, choose valid task-specific bounds. "
+            "Serialize fragments yourself, choose valid task-specific bounds. stress is preloaded. "
+            "For N-followed-by-N-lines formats ONLY, stress.counted_lines(records) makes one full stdin; return [stress.counted_lines(records)], not return records. "
+            "For large decimal tokens use stress.decimal_string(digits,kind='random',seed=0) without int conversion; for distinct common-prefix strings use stress.prefix_strings(n,length,common=0,seed=0). "
+            "Cover tiny, boundary and legal large families; predicate problems need positive and negative near-misses. Each case <=4 million bytes, batch <=8 million; return fewer large cases if needed. "
             "Do not print JSON: the controller serializes the return value. No CLI, files or network. "
-            "Example of the FUNCTION SHAPE only: def generate(seed, count): return [str(seed)+'\\n'][:count]. "
-            "Adapt values/format to this statement; do not copy the example literally. "
             "If you only have fixed ready tests, return {\"inputs\":[\"complete stdin\"]}; "
             "this is not a reusable generator and may require another preparation round. "
             "For a requested validator provide Python reading stdin and printing VALID or INVALID. "

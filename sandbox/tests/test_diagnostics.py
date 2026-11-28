@@ -5,6 +5,14 @@ from sandbox.diagnostics import diagnose, inspect_python
 
 
 class DiagnosticsTests(unittest.TestCase):
+    def test_imported_float_roots_are_advisory_and_isqrt_is_not_flagged(self):
+        source='from math import sqrt as root, isqrt\nimport math as m\nx=root(81)\ny=m.sqrt(82)\nz=isqrt(82)\n'
+        result=inspect_python(source)
+        self.assertEqual(result['status'],'ok',result)
+        self.assertTrue(result['advisory'])
+        self.assertEqual([f['line'] for f in result['findings'] if f['kind']=='float_precision'],[3,4])
+        self.assertNotIn('verdict',result)
+
     def test_ubsan_reports_zero_division_without_changing_ordinary_execution(self):
         code = '#include <iostream>\nint main(){int a,b;std::cin>>a>>b;std::cout<<a/b;}'
         report = diagnose(code, "cpp", "1 0\n")

@@ -34,7 +34,7 @@ REUSE_TOOL = ('Run the installed shared generator, or the last accepted saved ge
 TOOLS = {
     "try_test": 'Check one input, {"stdin":"..."} or {"input_id":"sha256"}.',
     "try_tests": 'Check a batch, {"inputs":[{"stdin":"..."},{"input_id":"..."}], "stop_on_hit":true}. Max 64.',
-    "generate_and_test": 'Run isolated Python generate(seed,count) returning 1..count complete stdin strings, one entire input per element (not separate header/lines). Legacy stdout JSON supported. {"code":"...","seed":0,"count":32,"stop_on_hit":true,"templates":true}. Max 64. Optional size for generate(seed,count,size=None); replay_sizes (at most two legal sizes, null for seed-only replay) requests bounded free reuse after a fully accepted batch. Preloaded stress helpers: use stress_help for one category. Serialize task constraints; no files/network.',
+    "generate_and_test": 'Run isolated Python generate(seed,count) returning 1..count complete stdin strings, one entire input per element (not separate header/lines). Legacy stdout JSON supported. {"code":"...","seed":0,"count":32,"stop_on_hit":true,"templates":true}. Max 64. Optional size for generate(seed,count,size=None); replay_sizes (at most two legal sizes, null for seed-only replay) requests bounded free reuse after a fully accepted batch. stress is preloaded by default (templates=false disables it); use stress_help for exact signatures. Serialize task constraints; no files/network.',
     "stress_help": 'Compact stress library reference: {"category":"arrays"}; categories arrays, graphs, strings, grids, numbers, queries, geometry, exhaustive, all. No execution or judge tests.',
     "run_solution": 'Run target without comparison, {"stdin":"..."} or {"input_id":"..."}.',
     "get_coverage": 'Collect target coverage on up to 8 valid inputs, {"inputs":[{"input_id":"..."}]}. Advisory, not judge.',
@@ -384,10 +384,18 @@ class Session:
             requested=number("requested",requested)
             unique=max(unique,number("unique",unique))
             produced=max(unique,number("produced",produced))
+        timed=[r for r in results if r["status"] in ("passed","verified")
+               and type(r.get("cpu_s")) in (int,float) and 0<=r["cpu_s"]<float("inf")]
+        timing={}
+        if timed:
+            slowest=max(timed,key=lambda r:r["cpu_s"])
+            timing={"timing":{"max_cpu_s":slowest["cpu_s"],"input_id":slowest["input_id"],
+                              "time_limit_s":self.problem["time_limit_s"],"advisory":True}}
         return {"status":"verified" if any(r["status"]=="verified" and
                     r["verdict"] in SCORING for r in results) else "checked",
                 "checked":len(results),
                 **summarize(results,requested=requested,produced=produced,unique=unique),
+                **timing,
                 "hit_count":len(hits),"candidate_count":len(candidates),
                 "all_verified_solutions":sorted({sid for r in hits for sid in r["verified_solutions"]}),
                 "hits":[{"input_id":r["input_id"],"solutions":r["verified_solutions"]} for r in hits[:12]],
@@ -579,7 +587,7 @@ class Session:
             code=args.get("code")
             if not isinstance(code,str) or not 1<=len(code)<=MAX_GENERATOR:
                 raise ToolInputError("invalid generator source length")
-            templates=args.get("templates",False)
+            templates=args.get("templates",True)
             if type(templates) is not bool:
                 raise ToolInputError("templates must be boolean")
             replay_sizes=args.get("replay_sizes",[])

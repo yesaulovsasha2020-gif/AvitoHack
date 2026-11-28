@@ -1,0 +1,333 @@
+{
+  "zip": "/Users/dmitrijlapin/Documents/Codex/2026-11-28/new-chat-2/work/search-discipline-reverified-36/submission.zip",
+  "entries": [
+    "1-1.in",
+    "1-2.in",
+    "1-3.in",
+    "1-4.in",
+    "1-5.in",
+    "10-1.in",
+    "10-2.in",
+    "10-3.in",
+    "10-4.in",
+    "2-1.in",
+    "2-2.in",
+    "2-3.in",
+    "2-4.in",
+    "3-1.in",
+    "3-3.in",
+    "3-4.in",
+    "3-5.in",
+    "4-1.in",
+    "4-2.in",
+    "4-3.in",
+    "4-4.in",
+    "4-5.in",
+    "5-1.in",
+    "5-2.in",
+    "5-4.in",
+    "5-5.in",
+    "6-2.in",
+    "6-3.in",
+    "7-1.in",
+    "7-2.in",
+    "7-3.in",
+    "8-1.in",
+    "8-2.in",
+    "9-2.in",
+    "9-4.in",
+    "9-5.in"
+  ],
+  "count": 36,
+  "failed_rechecks": [],
+  "details": {
+    "1-1": {
+      "rejected": [],
+      "selected": {
+        "input_hash": "90ed2973f208e4600ac8a8c54690b9fbe904bbaf249bd4a354ebd683d44b1bc6",
+        "verdict": "WA",
+        "input_bytes": 14
+      }
+    },
+    "1-2": {
+      "rejected": [],
+      "selected": {
+        "input_hash": "782ce6a8c6a854bdbbe29c4d4d16b1e4dd0e066cfe5be79212c1fb627d5853c1",
+        "verdict": "WA",
+        "input_bytes": 20
+      }
+    },
+    "1-3": {
+      "rejected": [],
+      "selected": {
+        "input_hash": "67154e055971826e9ce5f57b94a477a41737a83a51d5fc38f0869c418dc01650",
+        "verdict": "WA",
+        "input_bytes": 14
+      }
+    },
+    "1-4": {
+      "rejected": [],
+      "selected": {
+        "input_hash": "19e16ed39c6ddef15a7f9c6d028b98022cd9e62df566eab7be17803f2c105cd9",
+        "verdict": "WA",
+        "input_bytes": 10
+      }
+    },
+    "1-5": {
+      "rejected": [],
+      "selected": {
+        "input_hash": "ca900a447a100bed85cc8ed13637848c5b69cd733ce3cd9e18b9bdb84a6ea6ab",
+        "verdict": "WA",
+        "input_bytes": 9
+      }
+    },
+    "10-1": {
+      "rejected": [],
+      "selected": {
+        "input_hash": "505285584642bd19d5e1f76ce0d3410c7693573ec92826ad478997cce7eefd06",
+        "verdict": "WA",
+        "input_bytes": 24
+      }
+    },
+    "10-2": {
+      "rejected": [],
+      "selected": {
+        "input_hash": "5f5bbce6e80f6802d7250d0b6ad5d838d9e8181f266222d25df5ffd8995030bf",
+        "verdict": "WA",
+        "input_bytes": 19
+      }
+    },
+    "10-3": {
+      "rejected": [],
+      "selected": {
+        "input_hash": "5f5bbce6e80f6802d7250d0b6ad5d838d9e8181f266222d25df5ffd8995030bf",
+        "verdict": "WA",
+        "input_bytes": 19
+      }
+    },
+    "10-4": {
+      "rejected": [],
+      "selected": {
+        "input_hash": "65f2a0873ed6e1680a3ae11691a00d8d13df59dfa6991ccd44206a7d1c1b343f",
+        "verdict": "WA",
+        "input_bytes": 20
+      }
+    },
+    "2-1": {
+      "rejected": [],
+      "selected": {
+        "input_hash": "72e885bf3ad7df7b30d8cfdb1c5b576143444ea5401e72f322be7f29b09fb185",
+        "verdict": "WA",
+        "input_bytes": 6
+      }
+    },
+    "2-2": {
+      "rejected": [],
+      "selected": {
+        "input_hash": "72e885bf3ad7df7b30d8cfdb1c5b576143444ea5401e72f322be7f29b09fb185",
+        "verdict": "WA",
+        "input_bytes": 6
+      }
+    },
+    "2-3": {
+      "rejected": [],
+      "selected": {
+        "input_hash": "72e885bf3ad7df7b30d8cfdb1c5b576143444ea5401e72f322be7f29b09fb185",
+        "verdict": "WA",
+        "input_bytes": 6
+      }
+    },
+    "2-4": {
+      "rejected": [],
+      "selected": {
+        "input_hash": "a53ac3c18911058c2067cfd479eb1560eb942d71b5d981c05cd71daa673b07fd",
+        "verdict": "WA",
+        "input_bytes": 14
+      }
+    },
+    "3-1": {
+      "rejected": [],
+      "selected": {
+        "input_hash": "93d4de6bf824da7bd9a81ecf045f14e640e22f45b357d03afa204485ee5ea84e",
+        "verdict": "WA",
+        "input_bytes": 3479
+      }
+    },
+    "3-3": {
+      "rejected": [],
+      "selected": {
+        "input_hash": "c417005a6750fe0a39e1c97d74a92b1cc2fc6cd1d22fc7953c5f552f4df04ca5",
+        "verdict": "WA",
+        "input_bytes": 10041
+      }
+    },
+    "3-4": {
+      "rejected": [],
+      "selected": {
+        "input_hash": "6d04e8f14405c89e1be5e680c98421408e12353986c51bc6cab6a2bd9a3ed349",
+        "verdict": "WA",
+        "input_bytes": 9270
+      }
+    },
+    "3-5": {
+      "rejected": [],
+      "selected": {
+        "input_hash": "c417005a6750fe0a39e1c97d74a92b1cc2fc6cd1d22fc7953c5f552f4df04ca5",
+        "verdict": "WA",
+        "input_bytes": 10041
+      }
+    },
+    "4-1": {
+      "rejected": [],
+      "selected": {
+        "input_hash": "99c09fc986064053560d940872890076bdd8f636ca8e61ceccfcf1641515627f",
+        "verdict": "WA",
+        "input_bytes": 24
+      }
+    },
+    "4-2": {
+      "rejected": [],
+      "selected": {
+        "input_hash": "89f8dc6c8b035e3a643928ccf72908f880f57dc17fc3363e8415e950f5ae04f8",
+        "verdict": "RE",
+        "input_bytes": 10
+      }
+    },
+    "4-3": {
+      "rejected": [],
+      "selected": {
+        "input_hash": "8d0ce0f67053dc006f9bd663b2294610dfe760a6fed6773d5fc28178c38d84b2",
+        "verdict": "WA",
+        "input_bytes": 12
+      }
+    },
+    "4-4": {
+      "rejected": [],
+      "selected": {
+        "input_hash": "89f8dc6c8b035e3a643928ccf72908f880f57dc17fc3363e8415e950f5ae04f8",
+        "verdict": "WA",
+        "input_bytes": 10
+      }
+    },
+    "4-5": {
+      "rejected": [],
+      "selected": {
+        "input_hash": "89f8dc6c8b035e3a643928ccf72908f880f57dc17fc3363e8415e950f5ae04f8",
+        "verdict": "WA",
+        "input_bytes": 10
+      }
+    },
+    "5-1": {
+      "rejected": [],
+      "selected": {
+        "input_hash": "666b856978506e9efbe0ed6462ec82f22f5cc594c5977bdfb414e5471b96cf0a",
+        "verdict": "WA",
+        "input_bytes": 10
+      }
+    },
+    "5-2": {
+      "rejected": [],
+      "selected": {
+        "input_hash": "60e8aa9f3ec8f06664686ed9c093febd4755947f54099759b3fe7dc7094753d3",
+        "verdict": "WA",
+        "input_bytes": 10
+      }
+    },
+    "5-4": {
+      "rejected": [],
+      "selected": {
+        "input_hash": "a7f5966b25d54347cd0bdeb639ed2fb63dcf76199073dd03f04b1ceeab384091",
+        "verdict": "RE",
+        "input_bytes": 30
+      }
+    },
+    "5-5": {
+      "rejected": [],
+      "selected": {
+        "input_hash": "a7f5966b25d54347cd0bdeb639ed2fb63dcf76199073dd03f04b1ceeab384091",
+        "verdict": "WA",
+        "input_bytes": 30
+      }
+    },
+    "6-2": {
+      "rejected": [],
+      "selected": {
+        "input_hash": "d91579ff949d184d3f0c118adc6d0dbdfba3fe251482bd529852d3d37ca95383",
+        "verdict": "WA",
+        "input_bytes": 73
+      }
+    },
+    "6-3": {
+      "rejected": [],
+      "selected": {
+        "input_hash": "e3f29961672d9e7a8fb00fbdc9c0e6eb7362a20da2a38b0f0de865954e9c2538",
+        "verdict": "WA",
+        "input_bytes": 65
+      }
+    },
+    "7-1": {
+      "rejected": [],
+      "selected": {
+        "input_hash": "d72b973541345e4188a0d815a5cf3d9d572fc0a3d900bcecbdc135f8926bde8f",
+        "verdict": "WA",
+        "input_bytes": 10
+      }
+    },
+    "7-2": {
+      "rejected": [],
+      "selected": {
+        "input_hash": "a83464922e2c7a2ef36e7deb77ae44f5e2f9386a458c6a19fa807495522e6044",
+        "verdict": "WA",
+        "input_bytes": 10
+      }
+    },
+    "7-3": {
+      "rejected": [],
+      "selected": {
+        "input_hash": "d72b973541345e4188a0d815a5cf3d9d572fc0a3d900bcecbdc135f8926bde8f",
+        "verdict": "WA",
+        "input_bytes": 10
+      }
+    },
+    "8-1": {
+      "rejected": [],
+      "selected": {
+        "input_hash": "a16b6eb0f00c53f2e073797fdd29faf5031df170331728ffa9d1a69be1808ba6",
+        "verdict": "WA",
+        "input_bytes": 20
+      }
+    },
+    "8-2": {
+      "rejected": [],
+      "selected": {
+        "input_hash": "ba33243f3c483976ebe520ab5745cb3d01230f17161c392ab34fb288e7b5a206",
+        "verdict": "WA",
+        "input_bytes": 62189
+      }
+    },
+    "9-2": {
+      "rejected": [],
+      "selected": {
+        "input_hash": "2c7bd4da084bdca05b8c3323410955820e0063b9086d0ceda9580fe110dd556b",
+        "verdict": "RE",
+        "input_bytes": 7
+      }
+    },
+    "9-4": {
+      "rejected": [],
+      "selected": {
+        "input_hash": "2c7bd4da084bdca05b8c3323410955820e0063b9086d0ceda9580fe110dd556b",
+        "verdict": "RE",
+        "input_bytes": 7
+      }
+    },
+    "9-5": {
+      "rejected": [],
+      "selected": {
+        "input_hash": "2c7bd4da084bdca05b8c3323410955820e0063b9086d0ceda9580fe110dd556b",
+        "verdict": "RE",
+        "input_bytes": 7
+      }
+    }
+  }
+}

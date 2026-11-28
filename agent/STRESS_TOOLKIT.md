@@ -147,3 +147,5 @@ selected by conservative graph/shortest-path keywords, with a small example.
 This does not parse the statement or decide which graphs are legal.
 The full graph category remains available on demand through `stress_help`.
 See [GENERATORS.md](GENERATORS.md) for the optional size/replay contract.
+
+Дополнительные pure helpers: counted_lines(records) — полный N-then-N-lines stdin; decimal_string(digits,kind,seed) — длинный десятичный токен без bigint-conversion; prefix_strings(n,length,common,alphabet,seed) — разные строки с длинным общим префиксом. Точные сигнатуры выдаёт stress_help для numbers/strings. Helpers доступны по умолчанию в generate_and_test и через import stress внутри Docker; templates=false отключает их. Формат и ограничения по-прежнему проверяет текущий validator.

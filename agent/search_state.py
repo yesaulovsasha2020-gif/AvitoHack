@@ -92,6 +92,14 @@ def plan_feedback(state, outcomes):
     attempts=[o for o in outcomes if o.get("check_attempt")]
     if not attempts:
         return ""
+    if not any(o.get("tested") for o in attempts):
+        # A broken serializer/assertion has not tested this hypothesis/family.
+        if any(o.get("generator_assertion_failed") for o in attempts):
+            return "Generator assertion failed; its tests were not run. Repair the boundary or choose a legal trigger."
+        if any(o.get("counts",{}).get("invalid") or o.get("status") in
+               ("generator_error","invalid_tool_call","tool_error") for o in attempts):
+            return "No valid program check established. Repair the complete stdin or generator while preserving the intended legal trigger and scale; do not replace boundary cases with tiny ones just to repair serialization."
+        return ""
     plan=state.get("last_test_plan",{})
     hypothesis=state.get("last_hypothesis","")
     def norm(text):

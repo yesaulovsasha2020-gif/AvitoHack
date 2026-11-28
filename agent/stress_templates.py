@@ -7,6 +7,61 @@ import random
 import itertools
 
 
+def counted_lines(records):
+    """One stdin for N followed by N single-line string records; not validation."""
+    if not isinstance(records,(list,tuple)) or len(records)>1000000:
+        raise ValueError("records must be a bounded list/tuple of single-line strings")
+    if any(not isinstance(x,str) or "\n" in x or "\r" in x for x in records):
+        raise ValueError("each record must be a single-line string")
+    header=str(len(records))+"\n"
+    if len(header)+sum(len(x.encode("utf-8"))+1 for x in records)>4000000:
+        raise ValueError("counted input exceeds 4 million bytes")
+    return header+"".join(x+"\n" for x in records)
+
+
+def decimal_string(digits,kind="random",seed=0):
+    """Positive decimal token, exact length, no leading zero or bigint conversion."""
+    _check(digits,1,1,1000000)
+    if type(seed) is not int or not 0<=seed<=2**31-1:
+        raise ValueError("invalid decimal seed")
+    if kind=="nines":
+        return "9"*digits
+    if kind=="power_of_ten":
+        return "1"+"0"*(digits-1)
+    if kind=="alternating":
+        return ("90"*((digits+1)//2))[:digits]
+    if kind!="random":
+        raise ValueError("unknown decimal kind")
+    rng=random.Random(seed)
+    return str(rng.randrange(1,10))+"".join(rng.choices("0123456789",k=digits-1))
+
+
+def prefix_strings(n,length,common=0,alphabet="abcdefghijklmnopqrstuvwxyz",seed=0):
+    """n distinct equal-length strings, at least common shared prefix, <=4M chars."""
+    _check(n,1,1,1000000)
+    _check(length,1,1,1000000)
+    if (type(common) is not int or not 0<=common<=length or n*length>4000000 or
+        not isinstance(alphabet,str) or not 2<=len(alphabet)<=95 or
+        len(set(alphabet))!=len(alphabet) or
+        any(not 33<=ord(c)<=126 for c in alphabet) or
+        type(seed) is not int or not 0<=seed<=2**31-1):
+        raise ValueError("invalid prefix family bounds/alphabet/seed")
+    needed=0;capacity=1
+    while capacity<n:
+        needed+=1;capacity*=len(alphabet)
+    if needed>length-common:
+        raise ValueError("suffix too short for distinct strings")
+    prefix=alphabet[0]*(length-needed)
+    result=[]
+    for i in range(n):
+        value=i;tail=[]
+        for _ in range(needed):
+            value,digit=divmod(value,len(alphabet));tail.append(alphabet[digit])
+        result.append(prefix+"".join(reversed(tail)))
+    random.Random(seed).shuffle(result)
+    return result
+
+
 def _check(n, lo, hi, maximum=1000000):
     if type(n) is not int or not 1<=n<=maximum or lo>hi:
         raise ValueError("invalid size or bounds")

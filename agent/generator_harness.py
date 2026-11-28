@@ -52,6 +52,7 @@ def main(request):
         stress = types.ModuleType("stress")
         exec(compile(request["library"], "stress_templates.py", "exec"), stress.__dict__)
         scope["stress"] = stress
+        sys.modules["stress"] = stress
     initial = Capture()
     with contextlib.redirect_stdout(initial):
         exec(compile(code, "generator.py", "exec"), scope)

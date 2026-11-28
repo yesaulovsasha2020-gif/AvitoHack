@@ -69,7 +69,7 @@ def messages(session,feedback=None,*,allow_rag=True,allow_coverage=True,allow_di
         content["pending_evidence"]=pending
     if session.state.get("stalled_rounds",0)>=2 and not pending:
         content["search_directive"]=(
-            "Previous single-input attempts failed. Use generate_and_test now. "
+            "Previous attempts confirmed no failure. Repair invalid input first; otherwise use generate_and_test. "
             "Write Python producing 16-64 diverse VALID cases or enumerate a bounded input family. "
             "Generate constrained instances by construction, and use large structured cases for slow algorithms.")
     if feedback:

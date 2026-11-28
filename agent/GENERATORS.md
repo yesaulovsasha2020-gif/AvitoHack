@@ -150,3 +150,13 @@ a retained source is not proof of future validity or trust. Automatic reuse
 is disabled if the saved hash or judge revision changes. Explicit new sizes
 are never inferred by the controller. No extra API call is needed for these
 replays. Sanitizers remain advisory.
+
+## Helpers и ремонт ввода
+
+В generate_and_test trusted stress-библиотека включена по умолчанию, как в setup/stress_test; templates=false явно отключает её. В Docker доступны и preloaded stress, и import stress. Это не меняет доступ к сети/файлам хоста.
+
+- stress.counted_lines(records) делает один полный stdin для формата N, затем N строк; возвращай [stress.counted_lines(rows)]. Для других форматов добавляй требуемые заголовки/хвосты самостоятельно. Это сериализация, не validator.
+- stress.decimal_string(digits,kind='random',seed=0) возвращает положительный десятичный токен заданной длины без ведущего нуля и без int-конверсии; kinds random/nines/power_of_ten/alternating.
+- stress.prefix_strings(n,length,common=0,alphabet='abcdefghijklmnopqrstuvwxyz',seed=0) даёт n различных строк длины length с общим префиксом не короче common; максимум 4M символов. Общий префикс может быть длиннее common.
+
+INVALID/ошибка генератора ещё не проверили гипотезу. Сохраняй легальный trigger и scale при ремонте формата; память проверенных семейств пополняется после действительных program checks. CPU timing в batch — advisory: максимальное наблюдённое время и input_id; только ordinary judge даёт verdict.

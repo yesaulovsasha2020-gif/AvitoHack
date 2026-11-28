@@ -202,3 +202,7 @@ Use existing stress templates plus parallel_edges, layered_graph and diamond_cha
 Integrated prompt compaction preserves invalid_example, input_format_hint, unprocessed_unique, generator error fields and reusable_generator/generator_id. prompt_audit uses the frozen main 5b6d672 baseline (or --baseline-system) and measures feedback projection/current prompt with archived tools/contracts, not complete live-request savings.
 
 Observed legacy nested advisory plan aliases optional_test_plan/opt_test_plan/test_plan are flattened only when they contain known plan fields and do not conflict with root fields. Nested executable fields remain rejected. The model contract shows plan fields directly at the root.
+
+### Search discipline и helper defaults
+
+generate_and_test defaults templates=true; explicit false still disables stress. Inside Docker stress is preloaded and importable. counted_lines serializes only N-then-N-lines tasks; decimal_string avoids big-int parsing; prefix_strings guarantees distinct equal-length strings with at least the requested common prefix. Never infer task validity from a helper. Invalid/generator-only failures must not enter recent tested-family memory or force weakening the intended legal trigger. Batch timing is advisory and must survive prompt compaction. Python float-root AST hints are hypotheses, never verified. New prompt/helpers need a fresh real-Qwen comparison before claiming improved quality. Human-directed case studies and mixed bundles must stay separate from clean autonomous runs.

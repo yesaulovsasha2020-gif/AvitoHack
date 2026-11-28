@@ -1,0 +1,23 @@
+test_asan_works_with_separate_virtual_memory_policy (test_diagnostics.DiagnosticsTests) ... ok
+test_compile_cache_separates_sanitized_and_normal_binaries (test_diagnostics.DiagnosticsTests) ... ok
+test_imported_float_roots_are_advisory_and_isqrt_is_not_flagged (test_diagnostics.DiagnosticsTests) ... ok
+test_python_ast_does_not_execute_source_and_runtime_has_target_line (test_diagnostics.DiagnosticsTests) ... ok
+test_python_development_mode_retains_isolation (test_diagnostics.DiagnosticsTests) ... ok
+test_ubsan_reports_zero_division_without_changing_ordinary_execution (test_diagnostics.DiagnosticsTests) ... ok
+test_raw (test_manual.ManualTests) ... ok
+test_real_task (test_manual.ManualTests) ... ok
+test_checker (test_sandbox.SandboxTests) ... ok
+test_cpp_and_cache (test_sandbox.SandboxTests) ... ok
+test_generator (test_sandbox.SandboxTests) ... ok
+test_isolation (test_sandbox.SandboxTests) ... ok
+test_parallel_checker_and_stress (test_sandbox.SandboxTests) ... ok
+test_python (test_sandbox.SandboxTests) ... ok
+test_re_ce (test_sandbox.SandboxTests) ... ok
+test_reuse_and_cleanup (test_sandbox.SandboxTests) ... ok
+test_tle (test_sandbox.SandboxTests) ... ok
+test_workspace (test_sandbox.SandboxTests) ... ok
+
+----------------------------------------------------------------------
+Ran 18 tests in 8.463s
+
+OK

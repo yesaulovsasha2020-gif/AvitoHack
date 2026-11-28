@@ -12,9 +12,18 @@ def analyze(code):
     except SyntaxError as exc:
         return [{"kind": "syntax_error", "line": exc.lineno, "message": exc.msg}]
     findings = []
+    roots={alias.asname or alias.name for node in ast.walk(tree) if isinstance(node,ast.ImportFrom)
+           and node.module=="math" for alias in node.names if alias.name=="sqrt"}
+    modules={alias.asname or alias.name for node in ast.walk(tree) if isinstance(node,ast.Import)
+             for alias in node.names if alias.name=="math"}
     for node in ast.walk(tree):
         kind = message = None
-        if isinstance(node, ast.BinOp) and isinstance(node.op, (ast.Div, ast.FloorDiv, ast.Mod)):
+        if isinstance(node,ast.Call) and (
+            isinstance(node.func,ast.Name) and node.func.id in roots or
+            isinstance(node.func,ast.Attribute) and node.func.attr=="sqrt" and
+            isinstance(node.func.value,ast.Name) and node.func.value.id in modules):
+            kind,message="float_precision","Floating sqrt may round or overflow for large integers. Test legal large values AND near-misses; construct/check roots using exact integer arithmetic. This call alone is not a bug."
+        elif isinstance(node, ast.BinOp) and isinstance(node.op, (ast.Div, ast.FloorDiv, ast.Mod)):
             kind, message = "division", "Check whether the denominator can be zero on a valid input."
         elif isinstance(node, ast.Subscript):
             kind, message = "index", "Check index bounds, empty collections and negative indexing."

@@ -173,3 +173,7 @@ New bounded graph fragments: connected parallel edges, layered equal shortest pa
 ### Проверка Qwen workflow
 
 Объединены validator feedback, компактный контекст, advisory plans, новые графовые стрессы и bounded generator replay. [Интеграционные проверки, реальный API-пилот и повторно подтверждённый ZIP 36/50](reports/workflow-verified-2026-11-28/README.md). Новых контртестов пилот не дал; прирост качества поиска не заявляется.
+
+### Генераторы и дисциплина поиска
+
+[Свежий разбор задач 8/3/9](reports/search-discipline-2026-11-28/README.md): исправлен отказ от полезной гипотезы после INVALID, добавлены helpers полного counted stdin, длинных десятичных токенов и строк с общими префиксами. Stress доступен по умолчанию и через import stress в Docker. Прирост автономного качества новой версии пока не измерен.

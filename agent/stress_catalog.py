@@ -14,6 +14,7 @@ CATALOG = {
     "strings": (
         "stress.strings(n,alphabet='abc',seed=0) yields random, constant, periodic, one differing end, palindrome.",
         "stress.brackets(pairs,kind='random',seed=0): balanced parentheses; random, nested, flat.",
+        "stress.prefix_strings(n,length,common=0,alphabet='abcdefghijklmnopqrstuvwxyz',seed=0): distinct equal-length strings, at least common shared prefix characters, <=4M total chars.",
         "Use only characters and lengths allowed by the statement."),
     "grids": (
         "stress.matrices(rows,cols,lo=0,hi=1,seed=0) yields random, constant, checkerboard, diagonal.",
@@ -22,7 +23,9 @@ CATALOG = {
     "numbers": (
         "stress.numbers(lo,hi): boundaries, near boundaries, signed small values, powers of two and neighbors.",
         "stress.sizes(lo,hi): sizes in 0..1000000, including decimal and binary boundaries. stress.pairs(n,lo=1,hi=100,kind='random',seed=0): equal, consecutive, extremes, common_factor (2), random.",
-        "stress.partition(total,n,minimum=0,seed=0): n parts, exact total, each >= minimum."),
+        "stress.partition(total,n,minimum=0,seed=0): n parts, exact total, each >= minimum.",
+        "stress.decimal_string(digits,kind='random',seed=0): positive decimal string, exact length, no leading zero/int conversion; random/nines/power_of_ten/alternating.",
+        "stress.counted_lines(records): one stdin for N then N single-line string records ONLY; use return [stress.counted_lines(rows)], not return rows."),
     "queries": (
         "stress.ranges(n,q,kind='random',seed=0): inclusive 1-based ranges; random, full, point, nested, alternating, prefix, suffix.",
         "stress.intervals(n,lo=0,hi=100,seed=0) yields random, equal, point, nested intervals. Supply operation types and update semantics yourself."),
@@ -62,10 +65,6 @@ def graph_hint(statement):
         return None
     parallel=r"parallel edges|multiple edges|multigraph|кратн\w* р[её]бр|параллельн\w* р[её]бр"
     forbidden=r"no parallel|no multiple edges|without parallel|without multiple edges|без кратн|кратн\w* р[её]бр\w* (?:нет|запрещ|не допуска)"
-    if re.search(parallel,text) and not re.search(forbidden,text):
-        return {"signature":CATALOG["graphs"][3],
-                "example":"e=stress.parallel_edges(4,6,seed,max_n=4,max_m=6)",
-                "note":"Only if the statement permits parallel edges; adapt sizes and serialize full stdin."}
     if re.search(r"shortest|кратчайш|минимальн\w* (путь|расстояни)|bfs|breadth.first|diamond|ромб",text):
         if re.search(r"count|number of paths|multiple shortest|количеств\w* пут|числ\w* пут|ромб|diamond",text):
             return {"signature":CATALOG["graphs"][5],
@@ -74,4 +73,8 @@ def graph_hint(statement):
         return {"signature":CATALOG["graphs"][4],
                 "example":"e=stress.layered_graph(2,3,seed,max_n=8,max_m=12); n=8; m=len(e)",
                 "note":"Unit/equal weights only for shortest-path guarantee; adapt sizes and serialize full stdin."}
+    if re.search(parallel,text) and not re.search(forbidden,text):
+        return {"signature":CATALOG["graphs"][3],
+                "example":"e=stress.parallel_edges(4,6,seed,max_n=4,max_m=6)",
+                "note":"Only if the statement permits parallel edges; adapt sizes and serialize full stdin."}
     return None

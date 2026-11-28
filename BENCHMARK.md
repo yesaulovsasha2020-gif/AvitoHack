@@ -221,3 +221,7 @@ The existing Docker generator supports explicit size and an optional replay_size
 Integrated prompt compaction preserves invalid_example, input_format_hint, unprocessed_unique, generator error fields and reusable_generator/generator_id. prompt_audit uses the frozen main 5b6d672 baseline (or --baseline-system) and measures feedback projection/current prompt with archived tools/contracts, not complete live-request savings.
 
 Observed legacy nested advisory plan aliases optional_test_plan/opt_test_plan/test_plan are flattened only when they contain known plan fields and do not conflict with root fields. Nested executable fields remain rejected. The model contract shows plan fields directly at the root.
+
+## Search discipline — 28 ноября
+
+Обновлены короткий рабочий/setup промпты, ремонт невалидного stdin без отказа от выбранной легальной границы, helpers по умолчанию и import stress, счётчик максимального CPU в batch. Новые decimal_string/prefix_strings/counted_lines помогают собирать допустимые большие случаи. Бюджет, judge и fingerprints не ослаблены. [Разбор логов и проверки](reports/search-discipline-2026-11-28/README.md). Ручная диагностическая проверка шести оставшихся решений не является Qwen benchmark; её входы хранятся отдельно от Git и не подмешиваются в автономный поиск.
