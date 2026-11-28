@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Run from any directory. No API calls unless the "run" subcommand is chosen.
+set -euo pipefail
+cd "$(dirname "$(readlink -f "$0")")"
+if [[ -n "${AVITOHACK_PYTHON:-}" ]]; then
+    exec "$AVITOHACK_PYTHON" -m agent.launch "$@"
+fi
+for py in .venv/bin/python "$HOME/Development/AvitoHack/.venv/bin/python" python3; do
+    if "$py" -c 'import numpy, openai' >/dev/null 2>&1; then
+        exec "$py" -m agent.launch "$@"
+    fi
+done
+echo 'Python with numpy/openai not found. Install requirements.txt or set AVITOHACK_PYTHON.' >&2
+exit 1
