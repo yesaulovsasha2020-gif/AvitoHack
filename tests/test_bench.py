@@ -58,6 +58,31 @@ class BenchmarkTests(unittest.TestCase):
                 q.reserve([],1,scopes=limits)
             self.assertEqual(q.benchmark_summary()["total"],700)
 
+    def test_generator_only_accepts_raw_python(self):
+        code="import json\nprint(json.dumps(['1']))"
+        self.assertEqual(parse_setup(code,generator_only=True),{"generator":code})
+        self.assertEqual(parse_setup(chr(96)*3+"python\n"+code+"\n"+chr(96)*3,generator_only=True),{"generator":code})
+        with self.assertRaises(ValueError):
+            parse_setup(code)
+        with self.assertRaises(SyntaxError):
+            parse_setup("not valid python !",generator_only=True)
+
+    def test_calibrated_task_estimate_preserves_global_reserve(self):
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as name:
+            q=Quota(Path(name)/"quota.json")
+            msgs=[{"role":"user","content":"a"*10000}]
+            scope="benchmark:test:task:1"
+            key,cap=q.reserve(msgs,500,scopes={scope:{"total":7500}})
+            self.assertEqual(cap,500)
+            # Uncertain reservations retain the full byte bound.
+            self.assertGreater(q.scoped_summary(scope)["input"],10000)
+            q.settle(key,{"prompt_tokens":2500,"completion_tokens":200})
+            self.assertEqual(q.scoped_summary(scope)["input"],2500)
+            with patch("agent.quota.BENCHMARK_TOTAL_LIMIT",12000):
+                with self.assertRaisesRegex(QuotaExceeded,"combined benchmark"):
+                    q.reserve(msgs,500,scopes={"benchmark:new:task:2":{"total":7500}})
+
     def test_scopes_are_persistent_and_atomic(self):
         with tempfile.TemporaryDirectory() as name:
             path=Path(name)/"quota.json"

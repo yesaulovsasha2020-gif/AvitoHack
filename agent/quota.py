@@ -68,7 +68,13 @@ class Quota:
             raise ValueError("invalid max_tokens")
         # No local exact model tokenizer: reserve serialized UTF-8 bytes plus
         # framing margin. Actual usage replaces this estimate when available.
-        estimate=len(json.dumps(messages,ensure_ascii=False).encode("utf-8"))+512
+        size=len(json.dumps(messages,ensure_ascii=False).encode("utf-8"))
+        estimate=size+512
+        # The global cap still reserves a conservative byte bound. For a task
+        # scope use a deliberately padded estimate calibrated against actual
+        # prompt usage (historical max observed ~0.306 tokens per byte).
+        # Actual provider usage, not the estimate, is charged after settling.
+        task_estimate=min(estimate,(55*size+99)//100+768)
         with self._locked() as state:
             totals=self._totals(state)
             if estimate>min(INPUT_LIMIT-totals["input"],INPUT_HOUR-totals["input_hour"]):
@@ -88,10 +94,11 @@ class Quota:
             # They include uncertain requests and survive restart.
             for scope,limits in (scopes or {}).items():
                 rows=[r for r in state["requests"] if scope in r.get("scopes",[])]
-                if "input" in limits and estimate>limits["input"]-sum(r["input"] for r in rows):
+                scoped_estimate=task_estimate if scope.startswith("benchmark:") and ":task:" in scope else estimate
+                if "input" in limits and scoped_estimate>limits["input"]-sum(r["input"] for r in rows):
                     raise QuotaExceeded("scope input: "+scope)
                 if "total" in limits:
-                    cap=min(cap,limits["total"]-estimate-sum(r["input"]+r["output"] for r in rows))
+                    cap=min(cap,limits["total"]-scoped_estimate-sum(r["input"]+r["output"] for r in rows))
                     if cap<1:
                         raise QuotaExceeded("scope total: "+scope)
                 if "output" in limits:

@@ -244,6 +244,14 @@ def setup_prompt(task,s,need_validator,need_generator,need_comparison,feedback):
             "requires a unique token sequence; otherwise unknown and, if possible, "
             "provide checker Python code reading JSON {stdin,actual,expected}, "
             "printing ACCEPT or REJECT. A generated checker/validator is provisional.")
+    if need_generator and not need_validator and not need_comparison:
+        system=("Write ONLY a short Python generator of valid inputs, not a solution. "
+                "Return raw Python or a single Python code fence, or JSON with one generator string. "
+                "Use the globals seed and count. Use random.Random(seed), loops and the exact constraints. "
+                "Vary boundary cases, sizes and structures. Do not hardcode the public examples. "
+                "Print one JSON array of up to count complete stdin strings with json.dumps. "
+                "No CLI, files, network, explanation, or reference algorithm. "
+                "The code runs in Docker. If previous_feedback describes an error, fix it.")
     payload=dict(statement=task.statement,time_limit_s=task.judge["time_limit_s"],
                  memory_limit_mb=task.judge["memory_limit_mb"],
                  requested={"validator":need_validator,"generator":need_generator,
@@ -253,7 +261,7 @@ def setup_prompt(task,s,need_validator,need_generator,need_comparison,feedback):
     return [{"role":"system","content":system},{"role":"user","content":dump(payload)}]
 
 
-def parse_setup(content):
+def parse_setup(content,*,generator_only=False):
     if not isinstance(content,str) or len(content)>80000:
         raise ValueError("invalid setup response")
     content=content.strip()
@@ -262,7 +270,14 @@ def parse_setup(content):
         if len(lines)<3 or lines[-1].strip()!=chr(96)*3:
             raise ValueError("incomplete fence")
         content="\n".join(lines[1:-1])
-    value=json.loads(content)
+    try:
+        value=json.loads(content)
+    except ValueError:
+        if not generator_only:
+            raise
+        import ast
+        ast.parse(content)
+        return {"generator":content}
     if not isinstance(value,dict) or set(value)-{"validator","generator","comparison","checker"}:
         raise ValueError("unexpected setup fields")
     for key in ("generator","validator","checker"):
@@ -338,7 +353,7 @@ def setup(root,task,cfg,state,quota,request,deadline,notify=print):
             "usage":{"input":getattr(usage,"prompt_tokens",None),"output":getattr(usage,"completion_tokens",None)}})
         feedback={}
         try:
-            value=parse_setup(content)
+            value=parse_setup(content,generator_only=need_generator and not need_validator and not need_comparison)
             judge_args={}
             if need_validator and "validator" in value:
                 judge_args["validator"]=value["validator"]
@@ -356,7 +371,7 @@ def setup(root,task,cfg,state,quota,request,deadline,notify=print):
                 feedback["missing_required_fields"]=missing
             if not feedback:
                 feedback={"error":"no requested components supplied"}
-        except (ValueError,TypeError) as exc:
+        except (ValueError,TypeError,SyntaxError) as exc:
             feedback={"error":str(exc)[:300]}
         state["setup_feedback"]=bounded(feedback,2400)
         save_state(root,pid,state)
@@ -384,11 +399,11 @@ def task_context(root,task,cfg,state,sid):
             inp=store.read_input(task.id,key)
         except (OSError,ValueError):
             continue
-        tested.append({"input_id":key,"input_preview":inp[:160],
+        tested.append({"input_id":key,"input_preview":inp[:120],
                        "status":row["status"],"verdict":row.get("verdict"),
                        "strategy":row["strategy"],"actual":str(row.get("actual",""))[:100],
                        "expected":str(row.get("expected",""))[:100]})
-        if len(tested)>=4:
+        if len(tested)>=2:
             break
     return {"stage":"targeted_search","verified_solutions":[s["id"] for s in task.solutions
                 if store.verified(task,s)],"remaining_count":len(remaining(root,task,cfg)),
