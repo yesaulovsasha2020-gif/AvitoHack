@@ -206,3 +206,30 @@ Observed legacy nested advisory plan aliases optional_test_plan/opt_test_plan/te
 ### Search discipline и helper defaults
 
 generate_and_test defaults templates=true; explicit false still disables stress. Inside Docker stress is preloaded and importable. counted_lines serializes only N-then-N-lines tasks; decimal_string avoids big-int parsing; prefix_strings guarantees distinct equal-length strings with at least the requested common prefix. Never infer task validity from a helper. Invalid/generator-only failures must not enter recent tested-family memory or force weakening the intended legal trigger. Batch timing is advisory and must survive prompt compaction. Python float-root AST hints are hypotheses, never verified. New prompt/helpers need a fresh real-Qwen comparison before claiming improved quality. Human-directed case studies and mixed bundles must stay separate from clean autonomous runs.
+
+### Expanded RAG and parallel exhaustive search
+
+Расширение RAG делай до запуска и в независимом cache: retrieval.extra_sources
+импортирует только публичный/сгенерированный stdin из опубликованных train
+архивов, без expected, private_tests, model code execution. Метки источников
+не являются вердиктом судьи. Сохраняй manifest, контрольные суммы и
+совместимость векторов; текущий RAG fingerprint включает manifest.
+
+`--exhaustive-tests N` (0 по умолчанию, до 5000 на задачу) включает конечный
+детерминированный перебор малых семейств по публичным примерам. Это не
+универсальный парсер и не весь допустимый домен: фиксированный формат,
+малые числовые/строковые значения, векторы длины 1..4, простые графы
+на 1..4 вершинах при соответствующей форме примера. Judge проверяет все
+новые входы. Во время targeted API request сеть работает в отдельном
+потоке, controller проверяет по одному входу; единственный writer
+RunStore и один локальный judge-поток. API всегда join/settle, даже если
+локальный тест закрыл решение. Ошибка транспорта сохраняет uncertain и
+останавливает платную часть, включая случай одновременного локального hit.
+После платных раундов разрешён round-robin free-only tail до общего
+deadline, в том числе после исчерпания API. Не отменять валидатор и не
+повышать доверие; не сбрасывать quota. Используются общие auto_seconds,
+test/call budget; cursor и статистика сохраняются в tasks/<task>/exhaustive.json.
+`--exhaustive-batch 4` ограничивает tail batch (1..16).
+Регрессии: PYTHONPATH=tests:. python -m unittest test_parallel_exhaustive -v;
+реальный Docker: AVITOHACK_TEST_EXHAUSTIVE_DOCKER=1. RAG: python -m unittest
+discover -s retrieval -v. Изменение требует нового независимого run.

@@ -507,6 +507,10 @@ class Session:
         return {"status":"ok","advisory":True,"reports":reports}
 
     def _dispatch(self,name,args,start):
+        if name=="exhaustive_search":
+            if self.call_origin!="auto" or set(args)!={"inputs"}:
+                raise ToolInputError("controller-only exhaustive search")
+            return self._batch(args["inputs"],True,name,start)
         if name=="code_mode":
             if not self.code_mode_enabled:
                 raise ToolInputError("Code Mode is disabled")

@@ -4,7 +4,7 @@ import json
 MATH = {"find_hash_collision", "find_double_hash_collision", "aggregate_examples"}
 DIAGNOSTICS = {"diagnose", "analyze_source"}
 ARTIFACT_TOOLS = MATH | DIAGNOSTICS | {
-    "get_coverage", "try_test", "try_tests", "generate_and_test", "stress_test",
+    "get_coverage", "try_test", "try_tests", "generate_and_test", "stress_test", "exhaustive_search",
     "neighbor_search", "rag_replay", "run_solution", "search_examples", "search_bugs",
     "code_mode",
 }
@@ -185,7 +185,7 @@ def compact_attempt(row):
 
 # A request is a projection of the persistent trace, not another history log.
 # Keep history/get_artifact lossless relative to their existing bounded contract.
-CHECK_TOOLS = {"try_test", "try_tests", "generate_and_test", "stress_test",
+CHECK_TOOLS = {"try_test", "try_tests", "generate_and_test", "stress_test", "exhaustive_search",
                "neighbor_search", "rag_replay", "run_solution"}
 
 

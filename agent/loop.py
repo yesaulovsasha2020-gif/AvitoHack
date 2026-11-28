@@ -208,6 +208,10 @@ def run_loop(session,*,quota=None,chat=None,max_rounds=10,max_tokens=1200,
             "finish_reason":finish_reason})
         if hasattr(session,"live_log"):
             session.live_log(f"[{session.id}] Qwen tokens {getattr(usage,'prompt_tokens',None)}/{getattr(usage,'completion_tokens',None)}")
+        # The controller may have found a verified input while this request
+        # was in flight. Usage and raw completion are already settled/logged.
+        if done():
+            break
         try:
             if finish_reason=="length":
                 raise ValueError("output token limit reached; return a shorter complete JSON action")
@@ -320,7 +324,7 @@ def run_loop(session,*,quota=None,chat=None,max_rounds=10,max_tokens=1200,
                 if candidates:
                     session.call("get_coverage",{"inputs":[{"input_id":candidates[0]["input_hash"]}]},origin="auto")
             session.save()
-    if session.solved:
+    if session.solved and status not in ("api_error","deadline"):
         status="verified"
     elif status=="not_found" and getattr(session,"has_candidate",False):
         status="candidate"

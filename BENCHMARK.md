@@ -225,3 +225,27 @@ Observed legacy nested advisory plan aliases optional_test_plan/opt_test_plan/te
 ## Search discipline — 28 ноября
 
 Обновлены короткий рабочий/setup промпты, ремонт невалидного stdin без отказа от выбранной легальной границы, helpers по умолчанию и import stress, счётчик максимального CPU в batch. Новые decimal_string/prefix_strings/counted_lines помогают собирать допустимые большие случаи. Бюджет, judge и fingerprints не ослаблены. [Разбор логов и проверки](reports/search-discipline-2026-11-28/README.md). Ручная диагностическая проверка шести оставшихся решений не является Qwen benchmark; её входы хранятся отдельно от Git и не подмешиваются в автономный поиск.
+
+### Optional parallel exhaustive search (one-hour runs)
+
+`--exhaustive-tests 3000 --exhaustive-batch 4 --auto-seconds 600 --wall-seconds 3600`
+is an example configuration for five selected tasks. The exhaustive budget
+is a per-task maximum of attempted unique-in-batch proposals including
+validator rejection/cached repeats; it is not a guaranteed number of
+actual executions. Auto seconds cover all automatic methods; local time,
+remaining solutions, call/test budget and wall deadline can stop earlier.
+A finite family may finish before the cap. No extra API calls are made.
+When waiting for a targeted model response, the controller runs one
+bounded ordinary check at a time; when the paid part stops, it continues
+round-robin across remaining tasks. This is overlap with network wait,
+not concurrent ordinary judge processes. This avoids shared journal races
+and additional CPU contention for TLE. A single check may still overrun a
+cooperative deadline by existing sandbox overhead. An in-flight API
+response is always joined and accounted for, even after a local hit;
+stale actions are not executed. Transport errors stop paid search.
+Cursor/counts are persisted and included in report.json; strategy
+auto:exhaustive:exhaustive_search distinguishes discoveries. Rechecks
+retain existing export rules. The finite families, not the entire
+unknown input domain, are exhaustively enumerated. Existing default is
+off; new settings require a clean run. For expanded data preparation
+see retrieval/README.md.

@@ -177,3 +177,15 @@ New bounded graph fragments: connected parallel edges, layered equal shortest pa
 ### Генераторы и дисциплина поиска
 
 [Свежий разбор задач 8/3/9](reports/search-discipline-2026-11-28/README.md): исправлен отказ от полезной гипотезы после INVALID, добавлены helpers полного counted stdin, длинных десятичных токенов и строк с общими префиксами. Stress доступен по умолчанию и через import stress в Docker. Прирост автономного качества новой версии пока не измерен.
+
+### Expanded RAG / optional parallel finite search
+
+The expanded public RAG cache imports CodeContests generated/public inputs
+and HardTests Problems public inputs without expected answers or historical
+source execution. See [retrieval/README.md](retrieval/README.md).
+Opt-in `--exhaustive-tests 3000 --exhaustive-batch 4 --auto-seconds 600`
+checks small finite families while Qwen requests are in flight, then uses
+remaining wall time in a round-robin free-only tail. Ordinary judge,
+validator, quota, fingerprints and default behavior remain authoritative.
+This is not exhaustive over the entire input domain or a measured score
+improvement.

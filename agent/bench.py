@@ -34,7 +34,7 @@ from .session import Session, trace_append, bounded, dump, REUSE_TOOL
 DEFAULTS=dict(task_output=TASK_OUTPUT_DEFAULT,task_input=TASK_INPUT_DEFAULT,task_total=TASK_TOTAL_DEFAULT,setup_output=5000,
               solution_output=6000,setup_rounds=2,first_rounds=2,max_rounds=6,
               max_tokens=1600,random_tests=128,batch=32,bootstrap_tests=24,
-              rag_tests=24,auto_seconds=180,max_tests=192,max_calls=40,
+              rag_tests=24,exhaustive_tests=0,exhaustive_batch=4,auto_seconds=180,max_tests=192,max_calls=40,
               max_time=240,rag=True,coverage=True,diagnostics=True,json_mode=True,compact_tools=False,stop_on_candidate=True)
 
 STRESS_TOOL=REUSE_TOOL
@@ -55,11 +55,11 @@ def config_for(tasks,targets,manifest,trust,**opts):
             if "oracle" not in tasks[pid].supplied:
                 raise ValueError(f"{pid}: benchmark requires an organizer-supplied reference (oracle)")
     for k in ("task_output","task_input","task_total","setup_output","solution_output","setup_rounds",
-              "first_rounds","max_rounds","max_tokens","batch","max_tests",
+              "first_rounds","max_rounds","max_tokens","batch","exhaustive_batch","max_tests",
               "max_calls","auto_seconds","max_time"):
         if type(cfg[k]) is not int or cfg[k]<1:
             raise ValueError("invalid "+k)
-    for k in ("random_tests","bootstrap_tests","rag_tests"):
+    for k in ("random_tests","bootstrap_tests","rag_tests","exhaustive_tests"):
         if type(cfg[k]) is not int or cfg[k]<0:
             raise ValueError("invalid "+k)
     if not (cfg["task_output"]<=200000 and cfg["task_input"]<=1997645
@@ -67,7 +67,8 @@ def config_for(tasks,targets,manifest,trust,**opts):
             and cfg["first_rounds"]<=cfg["max_rounds"]<=100
             and cfg["setup_rounds"]<=8 and cfg["max_tokens"]<=4096
             and cfg["batch"]<=64 and cfg["bootstrap_tests"]<=64 and cfg["rag_tests"]<=64
-            and cfg["random_tests"]<=5000 and cfg["max_tests"]<=10000
+            and cfg["random_tests"]<=5000 and cfg["exhaustive_tests"]<=5000
+            and cfg["exhaustive_batch"]<=16 and cfg["max_tests"]<=10000
             and cfg["max_calls"]<=1000 and cfg["max_time"]<=3600 and cfg["auto_seconds"]<=3600):
         raise ValueError("inconsistent benchmark limits")
     retrieval_snapshot=None
@@ -180,8 +181,8 @@ def session_for(root,task,sid,cfg,mode,deadline):
     # Automatic work gets its own session budget, separate from targeted LLM.
     auto=mode=="manual"
     s=cls(root,sid,task=task,mode=mode,share=True,
-          max_tests=max(256,cfg["random_tests"]+cfg["bootstrap_tests"]+cfg["rag_tests"]+64) if auto else cfg["max_tests"],
-          max_calls=min(1000,max(40,cfg["random_tests"]+16)) if auto else cfg["max_calls"],
+          max_tests=min(10000,max(256,cfg["random_tests"]+cfg["bootstrap_tests"]+cfg["rag_tests"]+cfg.get("exhaustive_tests",0)+64)) if auto else cfg["max_tests"],
+          max_calls=min(1000,max(40,cfg["random_tests"]+16+cfg.get("exhaustive_tests",0))) if auto else cfg["max_calls"],
           max_time=cfg["auto_seconds"] if auto else cfg["max_time"],
           code_mode=cfg.get("code_mode",False))
     s.skip_solved=True
@@ -248,6 +249,99 @@ def auto_call(root,task,cfg,deadline,name,args,notify=print):
           status=result["status"],checked=result.get("checked",0),
           verified=result.get("all_verified_solutions",[]))
     return result
+
+
+def exhaustive_state(root,pid):
+    path=folder(root,pid)/"exhaustive.json"
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {
+        "cursor":0,"attempted":0,"counts":{},"complete":False}
+
+
+def exhaustive_step(root,task,cfg,deadline,notify=print,*,one=False):
+    """One small controller-owned batch. No concurrent RunStore writer."""
+    from .exhaustive import families,next_cases
+    cap=cfg.get("exhaustive_tests",0)
+    if not cap or time.monotonic()>=deadline:
+        return False
+    state=exhaustive_state(root,task.id)
+    if state["complete"] or state.get("blocked") or state["attempted"]>=cap:
+        return False
+    runner=auto_session(root,task,cfg,deadline)
+    if runner is None:
+        return False
+    if isinstance(runner,ExternalSession):
+        if "validator" not in task.supplied and "validator" not in runner.generated:
+            return False
+    elif not callable(task.judge.get("validator")):
+        return False
+    items=families(task_samples(task))
+    state["family_count"]=len(items)
+    state["family_cases"]=sum(f.count for f in items)
+    limit=min(1 if one else cfg.get("exhaustive_batch",4),cap-state["attempted"],runner.budget()["tests_left"])
+    cases,end,complete=next_cases(items,state["cursor"],limit)
+    path=folder(root,task.id)/"exhaustive.json"
+    if not cases:
+        state.update(cursor=end,complete=complete)
+        write_json(path,state)
+        return False
+    runner.live_log=notify
+    runner.benchmark_stage="exhaustive"
+    result=runner.call("exhaustive_search",{"inputs":[{"stdin":v} for _,v in cases]},origin="auto")
+    checked=result.get("checked",0)
+    if type(checked) is not int or not 0<=checked<=len(cases):
+        raise RuntimeError("invalid exhaustive result")
+    # An interrupted/early-stop batch must not lose its unprocessed suffix.
+    if checked==len(cases):
+        state["cursor"]=end
+        state["complete"]=complete
+    elif checked:
+        state["cursor"]=cases[checked-1][0]
+    state["attempted"]+=checked
+    totals=Counter(state["counts"])
+    totals.update(result.get("counts",{}))
+    state["counts"]=dict(totals)
+    if result["status"] in ("tool_error","invalid_tool_call"):
+        state["blocked"]=result["status"]
+    write_json(path,state)
+    event(root,task.id,"auto_tool",solution=runner.id,tool="exhaustive_search",
+          status=result["status"],checked=checked,verified=result.get("all_verified_solutions",[]))
+    return checked>0
+
+
+def targeted_request(root,task,cfg,deadline,notify,session,request):
+    if not cfg.get("exhaustive_tests",0):
+        return request
+    from .exhaustive import overlap_chat
+    def wrapped(msgs,**kw):
+        def work():
+            # No paid call or shared journal write occurs on the API thread.
+            try:
+                progress=exhaustive_step(root,task,cfg,deadline,notify,one=True)
+            except Exception as exc:
+                event(root,task.id,"exhaustive_error",type=type(exc).__name__)
+                progress=False
+            finally:
+                # The original target may have been closed by the shared batch.
+                session.store=RunStore(root)
+            if progress:
+                session.benchmark_context.update(task_context(root,task,cfg,read_state(root,task.id),session.id))
+            return progress
+        return overlap_chat(request,msgs,work=work,**kw)
+    return wrapped
+
+
+def exhaustive_tail(root,tasks,cfg,deadline,notify):
+    if not cfg.get("exhaustive_tests",0):
+        return
+    # Round-robin across all selected tasks; a hard task cannot monopolize tail.
+    while time.monotonic()<deadline:
+        progress=False
+        for pid in cfg["targets"]:
+            if time.monotonic()>=deadline:
+                break
+            progress=exhaustive_step(root,tasks[pid],cfg,deadline,notify) or progress
+        if not progress:
+            break
 
 
 def setup_prompt(task,s,need_validator,need_generator,need_comparison,feedback):
@@ -540,7 +634,12 @@ def task_context(root,task,cfg,state,sid):
     prior=next((r for r in reversed(store.records) if r["solution_id"]==sid
                 and r["fingerprint"]==fingerprint
                 and not r["strategy"].startswith("model:")),None)
-    return {"stage":"targeted_search","verified_solutions":[s["id"] for s in task.solutions
+    extra={}
+    if cfg.get("exhaustive_tests",0):
+        st=exhaustive_state(root,task.id)
+        if st["attempted"]:
+            extra["exhaustive"]={k:st[k] for k in ("attempted","counts","complete")}
+    return {**extra,"stage":"targeted_search","verified_solutions":[s["id"] for s in task.solutions
                 if store.verified(task,s)],"remaining_count":len(remaining(root,task,cfg)),
             "prepass_checks_by_strategy":dict(stats),
             "prior_target_input":({"input_id":prior["input_hash"],"status":prior["status"],
@@ -640,7 +739,8 @@ def process_task(root,task,cfg,quota,request,deadline,notify,*,round_ceiling=Non
                         s.save()
                     sq=quota_for(root,pid,cfg,quota,sid)
                     event(root,pid,"target_slice",solution=sid,ceiling=ceiling,rounds_before=s.state["rounds"])
-                    result=run_loop(s,quota=sq,chat=request,max_rounds=ceiling,max_tokens=cfg["max_tokens"],
+                    result=run_loop(s,quota=sq,chat=targeted_request(root,task,cfg,deadline,notify,s,request),
+                                    max_rounds=ceiling,max_tokens=cfg["max_tokens"],
                                     deadline=deadline,allow_rag=cfg["rag"],allow_coverage=cfg["coverage"],
                                     stop_on_candidate=cfg["stop_on_candidate"],allow_diagnostics=cfg.get("diagnostics",False))
                     event(root,pid,"target_result",solution=sid,ceiling=ceiling,
@@ -875,6 +975,8 @@ def make_report(root,tasks,cfg,quota,stop):
         details={"state":state,"usage":quota.scoped_summary(scope_for(root,pid)),
                  "checks":len(records),"checks_by_strategy":dict(Counter(r["strategy"] for r in records)),
                  "checks_by_status":dict(Counter(r["status"] for r in records)),"solutions":{}}
+        if cfg.get("exhaustive_tests",0):
+            details["exhaustive"]=exhaustive_state(root,pid)
         tools=Counter()
         active_method_contributions=Counter()
         for sol in task.solutions:
@@ -1045,6 +1147,8 @@ def execute(root,tasks,cfg,quota,*,wall_seconds=3600,chat=None,notify=print):
                         break
                 if stop!="complete" or all(read_state(root,pid)["finished"] for pid in cfg["targets"]):
                     break
+            if stop in ("complete","quota_exceeded","api_error"):
+                exhaustive_tail(root,tasks,cfg,deadline,notify)
         except KeyboardInterrupt:
             stop="interrupted"
         except Exception as exc:
