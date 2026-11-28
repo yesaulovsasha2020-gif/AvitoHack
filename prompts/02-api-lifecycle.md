@@ -1,0 +1,9 @@
+# Codex · обработка отказов API и resume
+
+Исправь два воспроизводимых сбоя в AvitoHack. На 1256fb0 triage получает mock 429 с Retry-After=120, а немедленный resume делает targeted HTTP. После успешного fake HTTP, если ParallelTask.observe падает, известный usage 20/10 списывается как uncertain резерв 7099/1200. Воспроизведение в `audit-experiments/lifecycle.py` ветки audit/night-research.
+
+Читай `agent/api_errors.py`, `quota.py::reserve/settle`, `bench.execute/setup`, `triage.run`, `loop.run_loop`, `parallel.wrap/quick/tail`, `model.py`. Введи единый typed lifecycle: pre-send admission, reserve, transport, persist/settle response, local apply. Transport 429/5xx и локальный postprocessing должны иметь различимые statuses. Backoff по provider + persistent ledger сохраняется атомарно, всех новых paid вызовов касается до reserve, включая setup, triage, main, quick и adaptive tail. Обрабатывай delta/date Retry-After и ограничивай ошибочные таймстемпы. Уважай backoff при смене задачи и немедленном перезапуске. Уже отправленный запрос дозаверши и учти. Cooldown не мешает локальному tail или безопасной финализации, пока есть время. Сохраняй response до вторичного чтения состояния, settle ровно один раз. Для ошибочного локального apply верни resumable local status; повторное выполнение записанного ответа ограничить idempotent cursor, а неопределённый расход сохранить.
+
+Тесты: общий provider 429 из каждой фазы, restart и конкурирующие роли, истечение fake-clock cooldown, 5xx с неопределённым usage, ранний timeout и ответ после закрытия цели, success плюс OSError после ответа, crash до/после save и settle, старый ledger. Проверяй фактический mock count и содержимое ledger. Критерий: 0 новых запросов в cooldown, известный usage не теряется, ни один результат не засчитывается дважды.
+
+Новая ветка, только fake backend. Лимиты, persistent ledger и доверенный validator/judge не ослабляй. Не включай SDK retries, реальные вызовы или main push.

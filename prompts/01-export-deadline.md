@@ -1,0 +1,11 @@
+# Codex · ранняя перепроверка и общий дедлайн
+
+Исправь потерю готовых результатов в AvitoHack. На main 1256fb0 в синтетическом прогоне задача A закрывается на samples, задача B заканчивает mock HTTP за общим wall. Отчёт имеет 1 verified, итоговый ZIP — 0, A появляется в budget_skipped. Ветка аудита содержит `audit-experiments/lifecycle.py::deadline_export` для воспроизведения.
+
+Изучи `agent/bench.py::execute/process_task`, `ParallelTask.finalize/search_deadline/export_collected`, `evaluation/benchmark.py::export`, `agent/contest.py::export`, RunStore, `Session._batch` и runner. Добавь план финализации, который сохраняет export-ready на закрытой задаче до перехода дальше, а для частично закрытой отводит ограниченный резерв актуальных recheck. Используй имеющуюся обычную перепроверку. Различай локальный и общий wall; в новых задачах оцени стоимость validator/reference/checker/compile. Храни атомарное подтверждение по input hash + fingerprint + latest verdict. Дедуплицируй работу на resume; поздняя отрицательная перепроверка отзывает eligibility. Сохрани verified discoveries, export-ready, retryable и budget_skipped в отчёте как отдельные поля. Фоновый tail не должен съедать общий export reserve.
+
+Отдельный этап обязательной проверки: перед новым дорогим batch/reference/compile учитывать остаток. Если протягиваешь абсолютный wall в sandbox, отдели отменённый запуск/infra от CPU TLE и сохраняй непройденный суффикс, не меняя RLIMIT и конфигурацию judge. Покажи, как решён конфликт между доступом к поиску других задач и ранней recheck; лимитируй recheck за проход.
+
+Тесты: virtual clock A/B выше; частичный результат A с ещё незакрытыми решениями; авария до/после receipt commit; resume не запускает повторно не изменившуюся перепроверку; обрыв общего wall; tampered corpus, stale fingerprint, invalid latest; mock дорогой reference/checker; реальный Docker smoke обычной проверки. Готовность: сценарий даёт 1 актуальный файл и никаких новых ложных verified. Покажи временную шкалу и сколько recheck реально запускалось.
+
+Работай в отдельной ветке. Реальный API, смена ключей/квот, публикация в main и изменения доверия к supplied judge исключены. Сначала проверь, не исправлен ли сценарий в текущем main.

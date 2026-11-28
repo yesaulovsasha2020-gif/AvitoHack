@@ -1,0 +1,9 @@
+# Codex · неизменный план, причины отказов и лёгкая отчётность
+
+AvitoHack 1256fb0: `bench.config_for` записывает identity Groq, но default contest identity, `--output-budget` и `--wall-seconds` неполно представлены в plan. `Quota._locked` перезаписывает quota.json даже при чтении; synthetic report fixtures показали 68 atomic writes на один пустой ledger. Исторический резерв input в 6 записях был 4.328× факта по медиане. Данные в ветке audit/night-research, E07/E08.
+
+Сверь `agent/quota.py`, `agent/model.py`, `agent/bench.py::config_for/execute/make_report`, `agent/benchmark_metrics.py`. Явно зафиксируй backend/model, эффективные caps, scope и политику resume, включая намеренно изменяемые поля и миграцию старых plan. Проверь разделение ledger поставщиков без вывода ключей. Для report сделай единый согласованный read-only snapshot, без записи/создания обычного quota файла при чтении; retain lock и atomic reserve/settle для writers. Результат admission включает фазу, scope/cap, оценку входа, фактический остаток и классификацию локальный/серверный, без секретов. Счётчики confirmed/export-ready и time critical path отделить от общей длительности параллельных операций. Верхняя оценка токенов не снижается лишь на основании среднего исторического значения.
+
+Тесты: 2 процесса reserve одновременно, settle только один раз, 0 writer calls для summary, старый plan читается однозначно или отклоняется с диагностикой, явная ошибка при несовместимом provider, synthetic local quota denial vs fake 429, 0/5k/100k строк и накопленный ledger p50/p95 по нескольким прогонам. Цель: точная та же effective quota, воспроизводимые причины остановки и доказуемо сокращённые I/O. Отдельный этап с точным tokenizer только при подтверждённом соответствии провайдеру и shadow gate.
+
+Отдельная ветка, без реальных запросов и без изменения действующей quota. Не меняй trust/validator/judge, main или deployment.
