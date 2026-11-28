@@ -1,14 +1,102 @@
-# AGENTS.md
+# AGENTS.md — инструкции для машинных агентов
 
-Цель: автономный LLM-агент для поиска валидных контртестов (WA, RE, TLE) к олимпиадным решениям.
+Scope: весь репозиторий. Цель: максимизировать число **валидных, воспроизводимых** контртестов на неизвестных задачах, не оптимизировать результат под тренировочные ID.
 
-- Работай в своей feature-ветке и папке: agent/, sandbox/, tools/, retrieval/. Не меняй чужие компоненты без согласования.
-- Сохраняй публичные интерфейсы в __init__.py; перед их изменением согласуй контракт с командой.
-- Предпочитай простой Python-код и минимум зависимостей. Используй git checkout.
-- Недоверенный код (включая генераторы LLM) запускай только в изоляции, без сети, секретов и файлов хоста.
-- Не помечай тест verified без валидного входа и подтверждённой ошибки. Не путай успешный запуск с правильным ответом.
-- Лимиты run по умолчанию: 1 с CPU, 256 МиБ; для текущего набора задач: 2 с CPU, 256 МиБ.
-- Переиспользуй компиляцию, ответы эталона и тесты между решениями одной задачи.
-- Перед коммитом запускай релевантные тесты, обновляй README при изменении интерфейсов или запуска. Не коммить .env, ключи, .idea и сгенерированные результаты.
+## Неприкосновенные требования
 
-- Примеры публичного API: sandbox/playground.py; контракты: sandbox/README.md и agent/README.md. Не доверяй input_valid=True без проверки; валидаторы LLM запускай в песочнице.
+- Единица работы — задача: statement + предоставленный correct reference + несколько неправильных solutions. Один benchmark обрабатывает задачи последовательно. Контекст, генератор, валидатор, corpus и judge revision не переносятся между задачами.
+- Очередью управляет Python. Модель анализирует только выбранное ещё не закрытое решение, формулирует конкретную гипотезу и выбирает инструменты. Не заставляй LLM выбирать следующий solution ID.
+- Эталон предоставлен организатором: не генерируй его заново в task-oriented benchmark. Не раскрывай исходник эталона целевой модели. Выполняй его для сравнения результатов.
+- Общие тесты применяй к незакрытым решениям текущей задачи. Не хардкодь найденные входы, ID задач и баги тренировочного набора в универсальный агент. Локальные специализированные валидаторы допустимы только как часть benchmark judge, а не как алгоритм поиска для неизвестных задач.
+- Любой недоверенный код (решения, генераторы, валидаторы, чекеры, эталоны) выполняй только через Docker sandbox, без доступа к сети, секретам и файлам хоста. Не используй host exec/eval для LLM-кода.
+- Verified означает подтверждённую валидность входа и воспроизводимый WA/RE/CPU TLE. CE, сбой инфраструктуры и wall timeout не засчитывай. При нескольких допустимых ответах используй семантический checker, а не слепое сравнение строк. Сгенерированный валидатор/чекер не становится доверенным автоматически после примеров.
+- Сохраняй preliminary/candidate отдельно от verified. Не выдавай кандидата за подтверждённый результат. Не отправляй архив организатору без явного запроса пользователя.
+
+## Канонические точки входа
+
+Работай из корня репозитория. `run-night` выбирает доступный Python с numpy и openai; можно явно задать AVITOHACK_PYTHON.
+
+Без API:
+
+```bash
+./run-night preflight
+./run-night benchmark plan --run results/<new-run>
+./run-night benchmark report --run results/<existing-run>
+./run-night benchmark export --run results/<existing-run>
+python -m retrieval.setup --lexical-only --skip-codeflaws
+```
+
+Платный запуск, **только с явного разрешения пользователя**:
+
+```bash
+./run-night benchmark run --run results/<new-run> \
+  --output-budget 200000 --wall-seconds 3600 --export
+```
+
+Внешние задачи: добавь одинаковые `--manifest <path> --trust-manifest-judge` к plan/run/report/export, если предоставленный judge действительно доверенный. Импорт: `./run-night prepare <folder> <manifest> --include-reference --default-time 2 --default-memory 256`. Проверь actual limits и comparison. Для provisional результатов допустим отдельный `--include-candidates`.
+
+## Карта реализации
+
+| Компонент | Ответственность |
+|---|---|
+| agent/bench.py | config_for, execute, process_task, setup, make_report; task-level этапы, round-robin, scope quota |
+| agent/launch.py | импорт manifest, preflight, export_run; старый совместимый CLI |
+| agent/loop.py | messages, parse_action, run_loop; JSON protocol, model rounds, automatic fallback |
+| agent/session.py | Session, TOOLS, call, _batch, _check; инструменты, лимиты, журнал |
+| agent/external.py | ExternalSession; generated judge revisions, provisional evidence |
+| agent/quota.py | Quota.reserve/settle, scoped_summary; постоянная атомарная квота |
+| agent/generator.py | generate(code, seed, count), изолированная генерация |
+| agent/stress_templates.py | generic arrays, graphs, strings, matrices, numbers, intervals |
+| agent/rag_replay.py | historical, adapt, select, session_replay; источник/адаптация тестов |
+| evaluation/dataset.py | локальный доверенный набор и fingerprints |
+| evaluation/external.py | внешние задачи, validity, expected_output, check_external |
+| evaluation/storage.py | RunStore, append-only checks, content-addressed corpus |
+| evaluation/benchmark.py | check_group, summary, export |
+| sandbox/ | изолированное выполнение, компиляция, CPU/память |
+| coverage_engine/ | advisory branch/line coverage |
+
+Основная реализация — agent.bench, не ранние stub main.py, benchmark.py или agent.search. Сохраняй совместимость старых публичных API, если не согласовано иначе.
+
+## Протокол агента
+
+Targeted search: модель возвращает JSON object с hypothesis и 1..3 calls, например:
+
+```json
+{"hypothesis":"Explain a concrete faulty invariant","calls":[{"tool":"stress_test","args":{"seed":7,"count":32}}]}
+```
+
+Имена и аргументы сверяй с agent/session.py и agent/external.py. stress_test доступен после установки общего генератора. generate_and_test принимает Python-код; при templates=true внутри sandbox доступен stress. Генератор должен вывести JSON-массив строк stdin (1..64, не больше count для общего генератора). Установка judge допустима при отсутствии/исправлении валидатора или checker, но не для замены supplied reference.
+
+Порядок bench: samples → setup → bootstrap → rag → random → targeted → done. Сначала по first_rounds попыток для каждого оставшегося решения, затем увеличение потолка на один раунд за проход. Python автоматически запускает подготовленные дешёвые тесты; LLM используется для анализа и генерации. Не повторяй известные неудачные попытки. RAG предоставляет исторические входы, а не доверенный ожидаемый ответ.
+
+## Бюджет и возобновление
+
+- Жёсткий общий лимит разработки — 200000 выходных токенов, накопительно, включая uncertain reservations. Не создавай новый quota-файл для обхода лимита.
+- Настройки benchmark по умолчанию: task_output=20000, task_input=60000, setup_output=5000, solution_output=6000, setup_rounds=2, first_rounds=2, max_rounds=6, max_tokens=1600. Часовой лимит входа 100000 по последней известной конфигурации, не гарантия фактической серверной квоты.
+- Используй Quota.reserve до вызова API и settle после. При неопределённом исходе сохрани резерв. Не запускай скрытые retries, реальные API-пилоты или полный Qwen benchmark без явного разрешения. Для автотестов используй injected chat и изолированный тестовый quota.
+- Сохраняй неизменный benchmark-plan.json и путь прогона при resume. Не смешивай независимые эксперименты; не используй ручной corpus в чистом benchmark. Не изменяй/удаляй существующие результаты без разрешения.
+- Если API остановлен, сохрани отчёт и состояние; не представляй частичный прогон как полный.
+
+## Логи и артефакты
+
+После benchmark анализируй report.json и report.md (score, tools по origin, стратегия первого подтверждения, usage), timeline.md (читаемый журнал), events.jsonl (состояния цикла), checks.jsonl (каждая проверка), corpus/<task>/<hash>.in (точные входы). Model requests/responses находятся в sessions/qwen/<solution>/{requests,rounds}.jsonl; tool trace в sessions/{manual,qwen}/<solution>/trace.jsonl; общий генератор и setup logs в tasks/<task>/. RAG provenance хранит source_task/hack_id и исходный/адаптированный input ID.
+
+Отчёты отличают auto от model, ручной эксперимент от реального Qwen. Сравнение методов выполняй в независимых каталогах, при одинаковых лимитах или явно указывай различия бюджета. Не считай mock API benchmark результатом модели. Не заявляй, что логи содержат внутренние рассуждения модели.
+
+ZIP: <task>-<solution>.in непосредственно в корне, без README, JSON и подкаталогов. Перед экспортом перепроверяй. Для provisional кандидатов отдельный candidates.zip и отчёт со статусами.
+
+## Проверки и Git
+
+До коммита запускай релевантные проверки, для изменений цикла/судьи — весь набор:
+
+```bash
+python -m unittest discover -s tests -v
+python -m unittest discover -s sandbox/tests -v
+AVITOHACK_TEST_COVERAGE_SANDBOX=1 python -m unittest discover -s coverage_engine -p 'test_*.py' -v
+python -m unittest discover -s retrieval -p 'test_*.py' -v
+git diff --check
+```
+
+Используй git checkout (не switch). Не меняй чужие компоненты без необходимости, не перезаписывай чужие коммиты. Публикация в main только по указанию пользователя, без force push. Не коммить .env, ключи, quota, cache, .venv, сгенерированные логи/архивы и приватный новый набор. Обновляй README.md, BENCHMARK.md и AGENTS.md при изменении контрактов.
+
+Состояние на момент интеграции: 104/104 регрессионных тестов пройдены, mock smoke прошёл с реальным Docker; 49/50 — ручная работа ChatGPT, 27/50 — объединённый offline поиск, не результаты автономного Qwen. Реальный полный benchmark Qwen и закрытый набор ещё не проверены.
