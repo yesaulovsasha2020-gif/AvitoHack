@@ -382,7 +382,11 @@ class Session:
                 provenance(self,stdin,strategy)
             result=self._check(stdin,strategy)
             results.append(result)
-            if stop and result["status"]=="verified" and result["verdict"] in SCORING:
+            # A background batch is resumable. If its runner is now solved,
+            # leave the suffix for a fresh unsolved runner rather than recording
+            # already_solved/unknown results against the closed target.
+            background=getattr(self,"benchmark_stage","").startswith("background:")
+            if (stop or background) and result["status"]=="verified" and result["verdict"] in SCORING:
                 break
         hits=[r for r in results if r["verified_solutions"]]
         candidates=[r for r in results if r["status"]=="candidate" and r.get("verdict") in SCORING]
