@@ -199,8 +199,10 @@ def run_loop(session,*,quota=None,chat=None,max_rounds=10,max_tokens=1200,
                 break
         if not session.solved:
             session.state["stalled_rounds"]=0 if batch_used else session.state.get("stalled_rounds",0)+1
+            external=session.problem.get("judge_mode")=="external"
+            ready=not external or "validator" in session.task.supplied or "validator" in session.generated
             if (session.state["stalled_rounds"]>=2 and not session.state.get("auto_neighbors")
-                and "neighbor_search" in session.tools and session.available()):
+                and "neighbor_search" in session.tools and session.available() and ready):
                 session.state["auto_neighbors"]=True
                 session.save()
                 session.call("neighbor_search",{"limit":24})

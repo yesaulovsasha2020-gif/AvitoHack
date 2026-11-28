@@ -73,3 +73,36 @@ manifest adapter may need adjustments for the final organizer format.
 Generated judges can be wrong even when they agree. RAG data is not installed
 on this PC. The older main.py/agent.search callback contract is still a stub;
 the new runnable entry points are agent.night and agent.contest.
+
+
+## External structured search and independent audit
+
+Once a validator is installed, neighbor_search can propose up to 64 new
+numeric and structured variations of official examples and previously
+accepted small inputs. Every proposed input is evaluated using the existing
+Docker judge. Invalid proposals count against the test budget. Generated
+validators remain provisional. Identical tests with the same completed
+judge revision are cached; installing a revised judge permits reevaluation.
+The summary separates eligible provisional candidates from candidates
+whose input validity is unknown.
+
+For a separate offline audit, prepare a second manifest with exactly the
+same task IDs, statements, official samples, limits, and submitted source
+code. Add independently reviewed validators and reference algorithms or
+semantic checkers. This command never calls Qwen and never reuses generated
+judge scripts:
+
+```bash
+python3 -m agent.audit \
+  --source-manifest results/final-manifest.json \
+  --source-run results/final \
+  --trusted-manifest results/reviewed-manifest.json \
+  --confirm-reviewed-judge \
+  --output-run results/final-audit --export
+```
+
+The audit writes a separate journal and audit-report.json (confirmed,
+disproved, inconclusive). Only countertests confirmed by the supplied
+reviewed judge can enter its verified submission.zip. Source results are
+unchanged. This is an optional verification step; it needs an independently
+reviewed judge and cannot manufacture one for the hidden contest tasks.

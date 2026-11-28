@@ -186,3 +186,87 @@ class ExternalTests(unittest.TestCase):
             self.assertEqual(r["status"],"candidate")
             self.assertEqual(r["verdict"],"WA")
             self.assertFalse(s.solved)
+
+    def test_external_neighbors_require_validator_and_keep_provisional(self):
+        with tempfile.TemporaryDirectory() as name:
+            path=Path(name)
+            task=load_manifest(fixture(path/"tasks.json"))["71"]
+            s=ExternalSession(path/"run","71-1",task=task,share=False)
+            self.assertEqual(s.call("neighbor_search",{"limit":24})["status"],"unavailable")
+            self.assertEqual(s.call("install_judge",{"validator":VALIDATOR,"oracle":ORACLE,
+                                                    "oracle2":ORACLE2})["status"],"judge_installed")
+            result=s.call("neighbor_search",{"limit":24})
+            self.assertGreater(result["candidate_count"],0,result)
+            self.assertTrue(s.has_candidate)
+            self.assertFalse(s.solved)
+            for row in s.candidates():
+                self.assertEqual(row["evidence"]["validity"],"provisional_validator")
+                self.assertEqual(row["evidence"]["expected_source"],"two_provisional_oracles")
+                self.assertEqual(row["status"],"candidate")
+            before=s.budget()["tests_left"]
+            row=s.candidates()[0]
+            text=s.store.read_input(task.id,row["input_hash"])
+            self.assertEqual(s.call("try_test",{"stdin":text})["status"],"duplicate")
+            self.assertEqual(s.budget()["tests_left"],before)
+            self.assertEqual(export({"71":task},s.store,path/"verified.zip")["verified"],0)
+            self.assertEqual(export({"71":task},s.store,path/"candidate.zip",True)["candidates"],1)
+
+    def test_revision_change_rechecks_same_input(self):
+        with tempfile.TemporaryDirectory() as name:
+            path=Path(name)
+            task=load_manifest(fixture(path/"tasks.json"))["71"]
+            s=ExternalSession(path/"run","71-1",task=task,share=False)
+            s.call("install_judge",{"validator":VALIDATOR,"oracle":ORACLE})
+            result=s.call("try_test",{"stdin":"1 9\n"})
+            self.assertEqual(result["status"],"candidate")
+            self.assertEqual(s.call("try_test",{"stdin":"1 9\n"})["status"],"duplicate")
+            s.call("install_judge",{"oracle2":ORACLE2})
+            result=s.call("try_test",{"stdin":"1 9\n"})
+            self.assertEqual(result["status"],"candidate")
+            self.assertEqual(result["evidence"]["expected_source"],"two_provisional_oracles")
+            self.assertEqual(len(s.candidates()),2)
+
+    def test_unknown_validity_does_not_finish_search(self):
+        with tempfile.TemporaryDirectory() as name:
+            path=Path(name)
+            task=load_manifest(fixture(path/"tasks.json"))["71"]
+            s=ExternalSession(path/"run","71-1",task=task,share=False)
+            s.call("install_judge",{"oracle":ORACLE})
+            s.call("try_test",{"stdin":"1 9\n"})
+            self.assertFalse(s.has_candidate)
+            self.assertEqual(s.context()["judge"]["eligible_candidate_count"],0)
+            self.assertEqual(len(s.candidates()),1)
+
+    def test_independent_audit_rejects_bad_provisional_oracle(self):
+        from agent.audit import audit
+        with tempfile.TemporaryDirectory() as name:
+            path=Path(name)
+            task=load_manifest(fixture(path/"tasks.json"))["71"]
+            s=ExternalSession(path/"run","71-1",task=task,share=False)
+            wrong="a,b=map(int,input().split());print(a+b if a==b else max(a,b))"
+            self.assertEqual(s.call("install_judge",{"validator":VALIDATOR,"oracle":wrong})["status"],"judge_installed")
+            self.assertEqual(s.call("try_test",{"stdin":"2 2\n"})["status"],"candidate")
+            self.assertEqual(s.call("try_test",{"stdin":"1 9\n"})["status"],"candidate")
+            trusted=load_manifest(fixture(path/"reviewed.json",supplied=True),trust_judge=True)
+            result=audit({"71":task},trusted,path/"run",path/"audit")
+            self.assertEqual(result["tested"],2)
+            self.assertEqual(result["confirmed"],1)
+            self.assertEqual(result["disproved"],1)
+            self.assertEqual(result["score"]["verified"],1)
+            self.assertFalse(s.solved)
+            self.assertEqual(export(trusted,RunStore(path/"audit"),path/"audit.zip")["verified"],1)
+            with ZipFile(path/"audit.zip") as z:
+                self.assertEqual(z.read("71-1.in"),b"1 9\n")
+
+    def test_audit_rejects_mismatched_solution(self):
+        from agent.audit import assert_compatible
+        with tempfile.TemporaryDirectory() as name:
+            path=Path(name)
+            source_tasks=load_manifest(fixture(path/"tasks.json"))
+            reviewed=fixture(path/"reviewed.json",supplied=True)
+            raw=json.loads(reviewed.read_text())
+            raw["problems"][0]["solutions"][0]["code"]="print(0)"
+            reviewed.write_text(json.dumps(raw))
+            trusted=load_manifest(reviewed,trust_judge=True)
+            with self.assertRaises(ValueError):
+                assert_compatible(source_tasks,trusted)

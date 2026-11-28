@@ -9,7 +9,7 @@ import zipfile
 
 from evaluation.external import load_manifest,check_external,verify_scripts
 from evaluation.storage import RunStore,atomic_bytes,SCORING
-from .external import ExternalSession,candidate_rows
+from .external import ExternalSession,candidate_rows,ACCEPTED_VALIDITY
 from .loop import run_loop,messages
 from .night import run_lock,emit
 from .quota import Quota
@@ -33,16 +33,20 @@ def selected(tasks,targets):
 
 def summarize(tasks,store):
     rows={}
-    verified=provisional=0
+    verified=provisional=unvalidated=0
     for task in tasks.values():
         for s in task.solutions:
             good=store.verified(task,s)
             candidates=candidate_rows(store,task,s)
+            eligible=[r for r in candidates if r.get("evidence",{}).get("validity") in ACCEPTED_VALIDITY]
             verified+=bool(good)
-            provisional+=not good and bool(candidates)
+            provisional+=not good and bool(eligible)
+            unvalidated+=not good and not eligible and bool(candidates)
             rows[s["id"]]={"verified":len(good),"candidates":len(candidates),
-                          "best_verdict":(good or candidates or [{}])[0].get("verdict")}
-    return dict(total=len(rows),verified=verified,provisional_only=provisional,solutions=rows)
+                          "eligible_candidates":len(eligible),
+                          "best_verdict":(good or eligible or candidates or [{}])[0].get("verdict")}
+    return dict(total=len(rows),verified=verified,provisional_only=provisional,
+                unvalidated_only=unvalidated,solutions=rows)
 
 
 def export(tasks,store,output,include_candidates=False):
@@ -72,7 +76,7 @@ def export(tasks,store,output,include_candidates=False):
                     eligible=result["status"]=="verified" or (
                         include_candidates and result["status"]=="candidate"
                         and ev.get("reproduced") and ev.get("validity") in
-                        ("official_sample","trusted_validator","provisional_validator") and
+                        ACCEPTED_VALIDITY and
                         (result.get("verdict")!="TLE" or ev.get("cpu_timeout")))
                     if eligible and result.get("verdict") in SCORING:
                         # Keep manifest and status OUTSIDE archive, as required.

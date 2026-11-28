@@ -10,6 +10,8 @@ from evaluation.external import (source, verify_scripts, validity, check_externa
 from evaluation.storage import SCORING, atomic_bytes, short
 from .session import Session, ToolInputError, dump
 
+ACCEPTED_VALIDITY = {"official_sample","trusted_validator","provisional_validator"}
+
 NEW_TOOL = (
     "Propose independent isolated judge scripts. "
     '{"validator":"Python code reading exact stdin, printing VALID or INVALID",'
@@ -25,6 +27,10 @@ class ExternalSession(Session):
     def __init__(self,run_dir,solution_id,*,task,**kwargs):
         super().__init__(run_dir,solution_id,task=task,**kwargs)
         self.tools["install_judge"]=NEW_TOOL
+        self.tools["neighbor_search"] = (
+            'Generate bounded numeric and structured variants from public samples and previously '
+            'accepted inputs; {"limit":24}. Requires an installed or supplied validator. '
+            'Generated validation is provisional; every proposed input is checked in Docker.')
         self.tools["inspect_judge"]='Inspect one generated judge component: {"component":"validator" or "oracle" or "oracle2" or "checker"}.'
         self.judge_folder=self.store.root/"judges"/self.task.id
         self.judge_folder.mkdir(parents=True,exist_ok=True)
@@ -94,15 +100,34 @@ class ExternalSession(Session):
         return validity(self.task,stdin,self.generated)
 
     def _check(self,stdin,strategy):
-        self._consume_test()
         generated=self.generated
         revision=self.state.get("judge_revision")
+        previous=self.store.lookup(self.task,self.solution,stdin)
+        if previous and previous.get("evidence",{}).get("judge_revision")==revision:
+            ev=previous.get("evidence",{})
+            reusable=previous["status"] in ("passed","invalid","verified") or (
+                previous["status"]=="candidate" and (
+                    ev.get("validity")=="provisional_invalid" or ev.get("reproduced") or (
+                    previous.get("execution",{}).get("status")=="OK" and
+                    ev.get("validity") in ACCEPTED_VALIDITY and
+                    ev.get("expected_source") not in ("unknown","oracle_failed","oracle_disagreement"))))
+            if reusable:
+                return {"status":"duplicate","previous_status":previous["status"],
+                        "verdict":previous.get("verdict"),"evidence":ev,
+                        "input_id":digest(stdin),"input_preview":short(stdin,350),
+                        "reason":"already checked with this judge revision",
+                        "verified_solutions":{}}
+        self._consume_test()
         checked={}
         prepared=None
         solutions=self.task.solutions if self.state["config"]["share"] else [self.solution]
         for s in solutions:
             old=self.store.lookup(self.task,s,stdin)
             if old and old["status"]=="verified":
+                checked[s["id"]]=old
+                continue
+            if (old and old["status"]=="passed" and
+                old.get("evidence",{}).get("judge_revision")==revision):
                 checked[s["id"]]=old
                 continue
             if prepared is None:
@@ -124,7 +149,8 @@ class ExternalSession(Session):
 
     @property
     def has_candidate(self):
-        return bool(self.candidates())
+        return any(r.get("evidence",{}).get("validity") in ACCEPTED_VALIDITY
+                   for r in self.candidates())
 
     def candidates(self):
         return candidate_rows(self.store,self.task,self.solution)
@@ -169,6 +195,55 @@ class ExternalSession(Session):
         return {"status":"ok","novelty":novel,"feedback":tracker.feedback(max_items=12),
                 "advisory_only":True}
 
+    def _neighbors(self,args,start):
+        from .structured import mixed_neighbors
+        limit=args.get("limit",24)
+        if set(args)-{"limit"} or type(limit) is not int or not 1<=limit<=64:
+            raise ToolInputError("limit must be 1..64")
+        if "validator" not in self.task.supplied and "validator" not in self.generated:
+            return {"status":"unavailable","reason":"install an input validator first"}
+        revision=self.state.get("judge_revision")
+        fp=self.task.fingerprint(self.solution)
+        seeds=[]
+        # Prefer diverse official examples and recent accepted inputs from this
+        # run only. Never retrieve a hidden reference answer.
+        for sample in self.task.samples:
+            text=sample["stdin"]
+            if 0<len(text)<=4096 and text not in seeds:
+                seeds.append(text)
+            if len(seeds)>=4:
+                break
+        for row in reversed(self.store.records):
+            if (row["solution_id"]!=self.id or row["fingerprint"]!=fp
+                or row["input_bytes"]>4096 or row.get("verdict") in SCORING
+                or row.get("evidence",{}).get("validity") not in ACCEPTED_VALIDITY
+                or row.get("evidence",{}).get("judge_revision")!=revision):
+                continue
+            text=self.store.read_input(self.task.id,row["input_hash"])
+            if text not in seeds:
+                seeds.append(text)
+            if len(seeds)>=8:
+                break
+        if not seeds:
+            return {"status":"unavailable","reason":"no small accepted seed inputs"}
+        limit=min(limit,self.budget()["tests_left"])
+        proposed=[]
+        for i,seed in enumerate(seeds):
+            allowance=(limit-len(proposed))//(len(seeds)-i)
+            if allowance<1:
+                continue
+            def accept(text):
+                if text in seeds or text in proposed:
+                    return False
+                old=self.store.lookup(self.task,self.solution,text)
+                return old is None or old.get("evidence",{}).get("judge_revision")!=revision
+            # This callback is only a novelty filter. All validation of
+            # untrusted scripts occurs inside the regular isolated judge.
+            proposed.extend(mixed_neighbors(seed,accept,allowance))
+        if not proposed:
+            return {"status":"unavailable","reason":"no new neighboring inputs"}
+        return self._batch([{"stdin":x} for x in proposed],True,"neighbor_search",start)
+
     def _dispatch(self,name,args,start):
         if name=="install_judge":
             return self._install(args)
@@ -188,6 +263,8 @@ class ExternalSession(Session):
                       "generated_components":sorted(self.generated),
                       "sample_check":self.state.get("judge_sample_check"),
                       "candidate_count":len(candidates),
+                      "eligible_candidate_count":sum(r.get("evidence",{}).get("validity") in ACCEPTED_VALIDITY
+                                                     for r in candidates),
                       "best_candidate":{k:candidates[0].get(k) for k in ("input_hash","verdict","evidence")}
                                        if candidates else None}
         return ctx
