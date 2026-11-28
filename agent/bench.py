@@ -8,10 +8,11 @@ import argparse
 from collections import Counter
 import json
 from pathlib import Path
+import subprocess
 import time
 
 from evaluation.dataset import digest, examples
-from evaluation.storage import RunStore
+from evaluation.storage import RunStore, SCORING
 from evaluation.external import ExternalTask, validator_result
 from evaluation import benchmark
 from . import contest, model
@@ -24,11 +25,12 @@ from .api_errors import error_info
 from .protocol import completion_content
 from .night import run_lock
 from .offline import sample_candidates
-from .quota import Quota, QuotaExceeded
+from .quota import (Quota, QuotaExceeded, TASK_TOTAL_DEFAULT, TASK_INPUT_DEFAULT,
+                   TASK_OUTPUT_DEFAULT)
 from .session import Session, trace_append, bounded, dump
 
 
-DEFAULTS=dict(task_output=20000,task_input=60000,task_total=35000,setup_output=5000,
+DEFAULTS=dict(task_output=TASK_OUTPUT_DEFAULT,task_input=TASK_INPUT_DEFAULT,task_total=TASK_TOTAL_DEFAULT,setup_output=5000,
               solution_output=6000,setup_rounds=2,first_rounds=2,max_rounds=6,
               max_tokens=1600,random_tests=128,batch=32,bootstrap_tests=24,
               rag_tests=24,auto_seconds=180,max_tests=192,max_calls=40,
@@ -64,9 +66,20 @@ def config_for(tasks,targets,manifest,trust,**opts):
             and cfg["random_tests"]<=5000 and cfg["max_tests"]<=10000
             and cfg["max_calls"]<=1000 and cfg["max_time"]<=3600 and cfg["auto_seconds"]<=3600):
         raise ValueError("inconsistent benchmark limits")
+    retrieval_snapshot=None
+    if cfg["rag"]:
+        from retrieval.rag import runtime_snapshot
+        retrieval_snapshot=runtime_snapshot(verify_embedding=True)
+    try:
+        code_revision=subprocess.run(
+            ["git","rev-parse","HEAD"],cwd=Path(__file__).resolve().parents[1],
+            check=True,capture_output=True,text=True,timeout=2).stdout.strip()
+    except (OSError,subprocess.SubprocessError):
+        code_revision=None
     return dict(cfg,version=2,kind="external" if manifest else "local",
                 dataset_fingerprint=fingerprint({pid:tasks[pid] for pid in ids}),
-                targets=ids,trust_judge=bool(trust))
+                targets=ids,trust_judge=bool(trust),code_revision=code_revision,
+                retrieval_snapshot=retrieval_snapshot)
 
 
 class ScopedQuota:
@@ -570,8 +583,10 @@ def process_task(root,task,cfg,quota,request,deadline,notify,*,round_ceiling=Non
                         auto_call(root,task,cfg,deadline,"try_tests",{"inputs":[{"stdin":x} for x in cases],"stop_on_hit":False},notify)
         elif stage=="rag":
             if cfg["rag"] and cfg["rag_tests"]:
-                auto_call(root,task,cfg,deadline,"rag_replay",
+                result=auto_call(root,task,cfg,deadline,"rag_replay",
                           {"limit":cfg["rag_tests"],"method":"adapted","stop_on_hit":False},notify)
+                if result.get("retrieval_error"):
+                    raise RuntimeError("enabled RAG replay failed: "+str(result.get("reason")))
         elif stage=="random":
             while state["generated_requested"]<cfg["random_tests"] and (folder(root,pid)/"generator.py").exists():
                 if time.monotonic()>=deadline:
@@ -693,6 +708,126 @@ def write_transcript(root,tasks,cfg):
     atomic_bytes(root/"timeline.md",("\n".join(lines)+"\n").encode("utf-8"))
 
 
+def method_attribution(records,solution_id,current_fingerprint):
+    """First discoveries in journal order, not order of export selection."""
+    def hit(row):
+        return row.get("status")=="verified" and row.get("verdict") in SCORING
+    rows=[row for row in records if row.get("solution_id")==solution_id]
+    history=[row for row in rows if hit(row) and row.get("strategy")!="export_recheck"]
+    first_historical=next(iter(history),None)
+    current=[row for row in rows if row.get("fingerprint")==current_fingerprint]
+    latest={row.get("input_hash"):row for row in current}
+    surviving={key for key,row in latest.items()
+               if row.get("strategy")=="export_recheck" and hit(row)}
+    first_confirmed=next((row for row in history if row.get("input_hash") in surviving
+                          and row.get("fingerprint")==current_fingerprint),None)
+    return {
+        "first_historical_hit_strategy":first_historical.get("strategy") if first_historical else None,
+        "first_historical_hit_input_id":first_historical.get("input_hash") if first_historical else None,
+        "first_confirmed_after_recheck_strategy":first_confirmed.get("strategy") if first_confirmed else None,
+        "first_confirmed_after_recheck_input_id":first_confirmed.get("input_hash") if first_confirmed else None,
+        "active_method_contribution":first_confirmed.get("strategy") if first_confirmed else None,
+    }
+
+
+def reverify_run(source_root,target_root,tasks):
+    """Recheck old verified local inputs under the current judge in a new directory."""
+    source_root=Path(source_root).expanduser().resolve()
+    target_root=Path(target_root).expanduser().resolve()
+    if not (source_root/"checks.jsonl").is_file():
+        raise ValueError("source run must contain checks.jsonl")
+    if target_root.exists():
+        raise ValueError("reverification target must be a new, non-existing directory")
+    try:
+        target_root.relative_to(source_root)
+    except ValueError:
+        pass
+    else:
+        raise ValueError("reverification target must not be inside the source run")
+    source_plan_version=None
+    for name in ("benchmark-plan.json","plan.json"):
+        path=source_root/name
+        if path.is_file():
+            plan=json.loads(path.read_text())
+            if plan.get("kind") not in (None,"local"):
+                raise ValueError("reverify only supports local source runs")
+            source_plan_version=plan.get("version")
+            break
+    source=RunStore(source_root)
+    latest={}
+    for index,row in enumerate(source.records):
+        key=(row.get("problem_id"),row.get("solution_id"),row.get("input_hash"))
+        latest[key]=(index,row)
+    selected=sorted(
+        ((index,row) for index,row in latest.values()
+         if row.get("status")=="verified" and row.get("verdict") in SCORING),
+        key=lambda item:item[0])
+    if not selected:
+        raise ValueError("source run has no latest verified inputs to recheck")
+    prepared=[]
+    provenance=[]
+    origins={}
+    for row in source.records:
+        if row.get("status")=="verified" and row.get("verdict") in SCORING and row.get("strategy")!="export_recheck":
+            origins.setdefault((row["solution_id"],row["fingerprint"],row["input_hash"]),row.get("strategy"))
+    for _,old in selected:
+        pid=old["problem_id"]
+        if pid not in tasks or old["solution_id"] not in {s["id"] for s in tasks[pid].solutions}:
+            raise ValueError("source run contains a task/solution absent from the current dataset: "+old["solution_id"])
+        try:
+            stdin=source.read_input(pid,old["input_hash"])
+        except (OSError,ValueError) as exc:
+            provenance.append({"solution_id":old["solution_id"],"source_input_id":old["input_hash"],
+                               "status":"unreadable","reason":type(exc).__name__})
+            continue
+        strategy=origins.get((old["solution_id"],old["fingerprint"],old["input_hash"]),
+                             "reverify")
+        prepared.append((dict(old,source_discovery_strategy=strategy),stdin))
+    if not prepared:
+        raise ValueError("source run has no readable verified inputs to recheck")
+    target_root.mkdir(parents=True)
+    target_store=RunStore(target_root)
+    task_ids=sorted({old["problem_id"] for old,_ in prepared})
+    for old,stdin in prepared:
+        task=tasks[old["problem_id"]]
+        solution=next(s for s in task.solutions if s["id"]==old["solution_id"])
+        result=benchmark.check_group(task,stdin,target_store,solution_id=solution["id"],
+                                     strategy=old["source_discovery_strategy"],fresh=True)[solution["id"]]
+        current=target_store.lookup(task,solution,stdin)
+        provenance.append({
+            "problem_id":task.id,"solution_id":solution["id"],"source_input_id":old["input_hash"],
+            "source_fingerprint":old.get("fingerprint"),"source_strategy":old["source_discovery_strategy"],
+            "status":result.get("status"),"verdict":result.get("verdict"),
+            "current_fingerprint":current.get("fingerprint") if current else task.fingerprint(solution),
+            "current_input_id":current.get("input_hash") if current else old["input_hash"],
+        })
+    chosen={pid:tasks[pid] for pid in task_ids}
+    exported=benchmark.export([tasks[pid] for pid in task_ids],target_store,
+                              target_root/"submission.zip")
+    write_json(target_root/"submission.report.json",exported)
+    for row in provenance:
+        if row.get("status")=="unreadable":
+            continue
+        pid=row["problem_id"]
+        solution=next(sol for sol in tasks[pid].solutions if sol["id"]==row["solution_id"])
+        final=target_store.cache.get((solution["id"],tasks[pid].fingerprint(solution),row["current_input_id"]),{})
+        row["latest_status"]=final.get("status")
+        row["export_confirmed"]=final.get("strategy")=="export_recheck" and final.get("status")=="verified"
+    metadata={
+        "mode":"explicit_reverification_only_no_resume",
+        "source_run":str(source_root),"target_run":str(target_root),
+        "current_dataset_fingerprint":fingerprint(chosen),
+        "source_plan_version":source_plan_version,
+        "source_inputs_considered":len(selected),
+        "readable_inputs_rechecked":len(prepared),
+        "recheck_results":dict(Counter(x.get("status","unreadable") for x in provenance)),
+        "inputs":provenance,"export":exported,
+        "note":"Old records were not relabeled. Current checks and export rechecks use the current sandbox/judge; source run is unchanged.",
+    }
+    write_json(target_root/"reverification.json",metadata)
+    return metadata
+
+
 def make_report(root,tasks,cfg,quota,stop):
     root=Path(root)
     store=RunStore(root)
@@ -703,6 +838,7 @@ def make_report(root,tasks,cfg,quota,stop):
             "tasks":{},"tools":{}}
     total=Counter()
     all_tools=Counter()
+    all_methods=Counter()
     timeline=[]
     for pid,task in selected.items():
         state=read_state(root,pid)
@@ -711,6 +847,7 @@ def make_report(root,tasks,cfg,quota,stop):
                  "checks":len(records),"checks_by_strategy":dict(Counter(r["strategy"] for r in records)),
                  "checks_by_status":dict(Counter(r["status"] for r in records)),"solutions":{}}
         tools=Counter()
+        active_method_contributions=Counter()
         for sol in task.solutions:
             sid=sol["id"]
             good=store.verified(task,sol)
@@ -718,10 +855,16 @@ def make_report(root,tasks,cfg,quota,stop):
             status="verified" if good else "candidate" if candidates else "unsolved"
             total[status]+=1
             r=(good or candidates or [{}])[0]
-            first=next((x for x in records if x["solution_id"]==sid and x["status"]=="verified"),None)
+            attribution=method_attribution(records,sid,task.fingerprint(sol))
             solrow={"status":status,"verdict":r.get("verdict"),"input_id":r.get("input_hash"),
-                    "input_bytes":r.get("input_bytes"),"best_strategy":r.get("strategy"),
-                    "first_verified_strategy":first.get("strategy") if first else None,
+                    "input_bytes":r.get("input_bytes"),
+                    "best_strategy":next((x.get("strategy") for x in records
+                        if x["solution_id"]==sid and x.get("input_hash")==r.get("input_hash")
+                        and x.get("fingerprint")==r.get("fingerprint")
+                        and x.get("status")==status and x.get("strategy")!="export_recheck"),
+                        r.get("strategy")),
+                    **attribution,
+                    "first_verified_strategy":attribution["first_historical_hit_strategy"],
                     "usage":quota.scoped_summary(scope_for(root,pid)+":solution:"+sid),
                     "checks":sum(x["solution_id"]==sid for x in records),"tools":{}}
             st=Counter()
@@ -738,15 +881,20 @@ def make_report(root,tasks,cfg,quota,stop):
                     solrow[mode+"_state"]=json.loads((d/"state.json").read_text())
             solrow["tools"]=dict(st)
             tools.update(st)
+            if solrow["active_method_contribution"]:
+                active_method_contributions[solrow["active_method_contribution"]]+=1
             details["solutions"][sid]=solrow
         setup_events=[e for e in rows_from(root/"events.jsonl") if e.get("task")==pid and e.get("event")=="install_generator"]
         if setup_events:
             tools["model:install_generator_attempt"]+=len(setup_events)
             tools["model:install_generator"]+=sum(e.get("result",{}).get("status")=="generator_installed" for e in setup_events)
         details["tools"]=dict(tools)
+        details["method_contributions_after_recheck"]=dict(active_method_contributions)
         all_tools.update(tools)
+        all_methods.update(active_method_contributions)
         report["tasks"][pid]=details
     report["score"]={k:total[k] for k in ("verified","candidate","unsolved")}
+    report["method_contributions_after_recheck"]=dict(all_methods)
     report["score"]["total"]=sum(total.values())
     report["tools"]=dict(all_tools)
     archives={}
@@ -767,11 +915,13 @@ def make_report(root,tasks,cfg,quota,stop):
     for pid,d in report["tasks"].items():
         lines.extend(["",f"## Task {pid}","",
             f"Stage: {d['state']['stage']}; checks: {d['checks']}; input/output tokens: {d['usage']['input']}/{d['usage']['output']}",
-            "", "| Solution | Result | Verdict | First verified by | Best strategy | Output tokens | Checks |",
-            "|---|---|---|---|---|---:|---:|"])
+            "", "| Solution | Result | Verdict | First historical hit | First confirmed after recheck | Best strategy | Output tokens | Checks |",
+            "|---|---|---|---|---|---|---:|---:|"])
         for sid,r in d["solutions"].items():
-            lines.append(f"| {sid} | {r['status']} | {r['verdict'] or '-'} | {r['first_verified_strategy'] or '-'} | {r['best_strategy'] or '-'} | {r['usage']['output']} | {r['checks']} |")
-        lines.extend(["","Tool calls: "+(", ".join(f"{k}={v}" for k,v in sorted(d["tools"].items())) or "none"),
+            lines.append(f"| {sid} | {r['status']} | {r['verdict'] or '-'} | {r['first_historical_hit_strategy'] or '-'} | {r['first_confirmed_after_recheck_strategy'] or '-'} | {r['best_strategy'] or '-'} | {r['usage']['output']} | {r['checks']} |")
+        lines.extend(["","Active method contributions after export recheck: "+
+                      (", ".join(f"{k}={v}" for k,v in sorted(d["method_contributions_after_recheck"].items())) or "none"),
+                      "Tool calls: "+(", ".join(f"{k}={v}" for k,v in sorted(d["tools"].items())) or "none"),
                       f"Preparation: tasks/{pid}/setup-requests.jsonl, setup-responses.jsonl, generator.py (when present)"])
     lines.extend(["","## Tool log (all sessions)","",
                   "| Task | Solution | Session | Round | Origin | Tool | Status | Checked | Seconds |",
@@ -797,7 +947,22 @@ def make_report(root,tasks,cfg,quota,stop):
 def execute(root,tasks,cfg,quota,*,wall_seconds=3600,chat=None,notify=print):
     root=Path(root)
     if cfg.get("version")!=2:
-        raise ValueError("execution requires a version 2 plan in a new run directory; old report/export remain available")
+        raise ValueError("execution requires a version 2 plan; version-1 plans cannot be resumed by this executor")
+    old_plan=root/"benchmark-plan.json"
+    if old_plan.is_file() and json.loads(old_plan.read_text()).get("version")!=2:
+        raise ValueError("version-1 plan cannot be resumed by the version-2 executor; use the original commit for report/export or explicitly reverify into a new run directory")
+    if cfg.get("rag"):
+        from retrieval.rag import runtime_snapshot
+        saved=cfg.get("retrieval_snapshot")
+        if not saved or not saved.get("rag_available"):
+            raise RuntimeError("RAG is enabled but unavailable in the saved plan; inspect preflight or explicitly create a new --no-rag run")
+        current=runtime_snapshot(verify_embedding=True)
+        if not current.get("rag_available"):
+            raise RuntimeError("RAG is enabled but its lexical index is unavailable: "+str(current.get("lexical_reason")))
+        if current.get("resume_fingerprint")!=saved.get("resume_fingerprint"):
+            raise ValueError("RAG environment/index changed since planning; restore the recorded index or use a new run directory")
+        if current.get("mode")!=saved.get("mode"):
+            raise RuntimeError("RAG runtime mode differs from the saved plan; restore dependencies/index or use a new run directory")
     with run_lock(root):
         ledger=root/"quota-ledger.json"
         ledger_value={"path":str(quota.path.resolve())}
@@ -806,7 +971,11 @@ def execute(root,tasks,cfg,quota,*,wall_seconds=3600,chat=None,notify=print):
         plan=root/"benchmark-plan.json"
         if plan.exists():
             previous=json.loads(plan.read_text())
-            previous.setdefault("task_total",35000)
+            if previous.get("version")!=2:
+                raise ValueError("version-1 plan cannot be resumed by the version-2 executor; use the original commit for report/export or explicitly reverify into a new run directory")
+            previous.setdefault("task_total",TASK_TOTAL_DEFAULT)
+            if previous.get("retrieval_snapshot")!=cfg.get("retrieval_snapshot"):
+                raise ValueError("RAG environment/index changed; restore the recorded index or use a new run directory")
             if previous!=cfg:
                 raise ValueError("benchmark plan changed; use a new run directory")
         else:
@@ -853,11 +1022,14 @@ def execute(root,tasks,cfg,quota,*,wall_seconds=3600,chat=None,notify=print):
 def cli(argv=None):
     p=argparse.ArgumentParser(description=__doc__)
     sub=p.add_subparsers(dest="cmd",required=True)
-    for name in ("plan","run","report","export"):
+    for name in ("plan","run","report","export","reverify"):
         a=sub.add_parser(name)
         a.add_argument("--run",required=True)
         a.add_argument("--manifest")
         a.add_argument("--trust-manifest-judge",action="store_true")
+        if name=="reverify":
+            a.add_argument("--source-run",required=True,
+                           help="old local run whose historical verified inputs are to be rechecked")
         a.add_argument("--output-budget",type=int,default=200000)
         a.add_argument("--quota-file",help="existing persistent quota ledger; never change it to reset spent tokens")
         if name in ("plan","run"):
@@ -879,6 +1051,12 @@ def cli(argv=None):
     a=p.parse_args(argv)
     root=Path(a.run)
     tasks=task_map(a.manifest,a.trust_manifest_judge)
+    if a.cmd=="reverify":
+        if a.manifest:
+            p.error("reverify currently supports local datasets only; external manifests require their original supplied judge")
+        result=reverify_run(a.source_run,root,tasks)
+        print(json.dumps(result,ensure_ascii=False,indent=2))
+        return
     if a.cmd!="plan":
         saved_ledger=root/"quota-ledger.json"
         ledger_path=a.quota_file or (json.loads(saved_ledger.read_text())["path"] if saved_ledger.exists() else None)
@@ -899,8 +1077,10 @@ def cli(argv=None):
             return
     else:
         cfg=json.loads((root/"benchmark-plan.json").read_text())
+        if cfg.get("version")!=2:
+            p.error("version-1 plan is not resumable/exportable with the version-2 CLI; use its original commit for export or run explicit reverify into a new directory")
         if cfg["dataset_fingerprint"]!=fingerprint({pid:tasks[pid] for pid in cfg["targets"]}) or cfg["kind"]!=("external" if a.manifest else "local"):
-            p.error("dataset differs from saved benchmark")
+            p.error("saved report/export uses a different dataset or sandbox fingerprint; do not disable fingerprints: use the original commit for export or run 'benchmark reverify --source-run OLD --run NEW' to recheck inputs in a separate directory")
         if a.cmd=="report":
             with run_lock(root):
                 previous=json.loads((root/"report.json").read_text()) if (root/"report.json").exists() else {}

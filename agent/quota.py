@@ -15,6 +15,37 @@ BENCHMARK_TOTAL_LIMIT = 400_000
 INPUT_LIMIT = 1_997_645
 INPUT_HOUR = 450_000
 OUTPUT_HOUR = 500_000
+TASK_TOTAL_DEFAULT = 35_000
+TASK_INPUT_DEFAULT = 60_000
+TASK_OUTPUT_DEFAULT = 20_000
+TEAM_CLOSED_STAGE_INPUT_TARGET = 500_000
+TEAM_CLOSED_STAGE_OUTPUT_TARGET = 500_000
+
+
+def budget_profile():
+    """Report configured local caps separately from the team's announced target."""
+    return {
+        "configured_enforcement": {
+            "development_output_total": OUTPUT_LIMIT,
+            "benchmark_input_plus_output_total": BENCHMARK_TOTAL_LIMIT,
+            "global_input_total": INPUT_LIMIT,
+            "hourly_input": INPUT_HOUR,
+            "hourly_output": OUTPUT_HOUR,
+            "per_task_total_default": TASK_TOTAL_DEFAULT,
+            "per_task_input_default": TASK_INPUT_DEFAULT,
+            "per_task_output_default": TASK_OUTPUT_DEFAULT,
+        },
+        "team_closed_stage_target": {
+            "input": TEAM_CLOSED_STAGE_INPUT_TARGET,
+            "output": TEAM_CLOSED_STAGE_OUTPUT_TARGET,
+        },
+        "team_target_enforced_by_this_harness": False,
+        "quota_history_reset": False,
+        "note": ("Team targets are not local enforcement limits. Existing conservative "
+                 "development and benchmark caps remain in force; other team traffic is not visible."),
+    }
+
+
 
 
 class QuotaExceeded(RuntimeError):

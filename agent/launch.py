@@ -1,7 +1,6 @@
 """Reproducible, resumable contest runner. Only the run command calls Qwen."""
 import argparse
 import importlib.util
-import sqlite3
 import json
 import re
 import sys
@@ -219,6 +218,7 @@ def preflight():
     """Local-only environment check: no model request, no key output."""
     import sandbox
     from retrieval import rag
+    from .quota import Quota, budget_profile
     result={"python":sys.version.split()[0],
             "sdk_available":importlib.util.find_spec("openai") is not None}
     try:
@@ -232,18 +232,20 @@ def preflight():
     except Exception as exc:
         result["sandbox_ok"]=False
         result["sandbox_error"]=type(exc).__name__
-    result["retrieval"]={"database_present":rag.DB.is_file(),"mode":"unavailable"}
-    if rag.DB.is_file():
-        try:
-            with sqlite3.connect(rag.DB.as_uri()+"?mode=ro",uri=True) as db:
-                result["retrieval"]["tasks"],result["retrieval"]["countertests"]=db.execute(
-                    "SELECT COUNT(DISTINCT tasks.id),COUNT(*) FROM tasks JOIN hacks ON tasks.id=hacks.task_id").fetchone()
-            result["retrieval"]["mode"]=rag.CountertestSearch().mode
-        except Exception as exc:
-            result["retrieval"]["error"]=type(exc).__name__
+    result["retrieval"]=rag.runtime_snapshot(verify_embedding=True)
+    result["retrieval"]["codeflaws_available"]=result["retrieval"]["files"]["codeflaws"]["exists"]
     result["quota"]=Quota().summary()
     result["benchmark_quota"]=Quota().benchmark_summary()
-    result["ready"]=result["sdk_available"] and result["api_key_configured"] and result["sandbox_ok"]
+    result["budget_profile"]=budget_profile()
+    result["ready_without_rag"]=(result["sdk_available"] and result["api_key_configured"]
+                                 and result["sandbox_ok"])
+    result["ready"]=(result["ready_without_rag"] and result["retrieval"]["rag_available"])
+    if not result["retrieval"]["rag_available"]:
+        result["ready_reason"]="Default benchmark enables RAG, but the lexical index is unavailable. Use --no-rag only when intentionally running without retrieval."
+    elif result["retrieval"]["mode"]=="lexical":
+        result["ready_reason"]="RAG is available in lexical mode; embedding prerequisites/runtime are unavailable."
+    else:
+        result["ready_reason"]="RAG embedding and lexical retrieval are available."
     return result
 
 
@@ -309,7 +311,7 @@ def cli(argv=None):
         if (root/"plan.json").exists():
             plan=json.loads((root/"plan.json").read_text())
             if plan["dataset_fingerprint"]!=fingerprint(tasks) or plan["kind"]!=kind:
-                p.error("dataset differs from saved run")
+                p.error("saved report/export uses a different dataset or sandbox fingerprint; do not disable fingerprints: use the original commit in a detached worktree for an old export, or use 'run-night benchmark reverify --source-run OLD --run NEW' for an explicit current-judge recheck in a separate directory")
         if args.cmd=="export":
             result=export_run(root,tasks,kind,args.include_candidates)
         else:

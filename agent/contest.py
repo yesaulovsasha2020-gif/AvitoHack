@@ -52,6 +52,7 @@ def summarize(tasks,store):
 def export(tasks,store,output,include_candidates=False):
     data=io.BytesIO()
     entries={}
+    failed_rechecks=[]
     with zipfile.ZipFile(data,"w",compression=zipfile.ZIP_DEFLATED) as z:
         for task in tasks.values():
             for s in task.solutions:
@@ -59,7 +60,13 @@ def export(tasks,store,output,include_candidates=False):
                 if include_candidates:
                     rows+=candidate_rows(store,task,s)
                 for row in rows:
-                    stdin=store.read_input(task.id,row["input_hash"])
+                    try:
+                        stdin=store.read_input(task.id,row["input_hash"])
+                    except (OSError,ValueError) as exc:
+                        store.reject_unreadable_export(task,s,row,type(exc).__name__)
+                        failed_rechecks.append({"solution_id":s["id"],"input_hash":row["input_hash"],
+                                                "status":"error","reason":type(exc).__name__})
+                        continue
                     # Reuse the exact provisional script revision recorded at discovery.
                     rev=row.get("evidence",{}).get("judge_revision")
                     generated={}
@@ -72,6 +79,12 @@ def export(tasks,store,output,include_candidates=False):
                             raise ValueError("judge revision corrupted")
                         generated=json.loads(raw)
                     result=check_external(task,s,stdin,generated)
+                    result.setdefault("evidence",{})["judge_revision"]=rev
+                    if result["evidence"].get("validity")=="provisional_validator":
+                        result["evidence"]["sample_check"]=row.get("evidence",{}).get("sample_check")
+                    # Persist the latest current-fingerprint recheck. A rejected
+                    # historical hit must stop contributing to verified/method stats.
+                    store.append(task,s,stdin,result,strategy="export_recheck")
                     ev=result.get("evidence",{})
                     eligible=result["status"]=="verified" or (
                         include_candidates and result["status"]=="candidate"
@@ -85,11 +98,15 @@ def export(tasks,store,output,include_candidates=False):
                         entries[name]=dict(status=result["status"],verdict=result["verdict"],
                                            input_hash=row["input_hash"],evidence=ev)
                         break
+                    failed_rechecks.append({"solution_id":s["id"],"input_hash":row["input_hash"],
+                                            "status":result.get("status"),"verdict":result.get("verdict"),
+                                            "reason":result.get("reason")})
     output=Path(output)
     atomic_bytes(output,data.getvalue())
     metadata={"zip":str(output),"includes_candidates":include_candidates,"entries":entries,
               "verified":sum(r["status"]=="verified" for r in entries.values()),
-              "candidates":sum(r["status"]=="candidate" for r in entries.values())}
+              "candidates":sum(r["status"]=="candidate" for r in entries.values()),
+              "failed_rechecks":failed_rechecks}
     atomic_bytes(output.with_suffix(output.suffix+".report.json"),
                  json.dumps(metadata,ensure_ascii=False,indent=2).encode("utf-8"))
     return metadata

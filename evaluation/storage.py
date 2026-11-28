@@ -89,9 +89,26 @@ class RunStore:
 
     def append(self,task,solution,stdin,result,*,strategy):
         key = self.save_input(task.id,stdin)
+        return self._append(task,solution,key,len(stdin.encode("utf-8")),
+                            result,strategy=strategy)
+
+    def reject_unreadable_export(self,task,solution,record,reason):
+        """Revoke export eligibility, never create a hit without input bytes."""
+        if (record.get("problem_id")!=task.id or record.get("solution_id")!=solution["id"]
+                or record.get("fingerprint")!=task.fingerprint(solution)):
+            raise ValueError("unreadable export record does not match current task fingerprint")
+        return self._append(task,solution,record["input_hash"],record.get("input_bytes",0),
+                            {"status":"error","reason":"export input unreadable: "+reason},
+                            strategy="export_recheck")
+
+    def _append(self,task,solution,input_hash,input_bytes,result,*,strategy):
+        if not re.fullmatch(r"[a-f0-9]{64}",str(input_hash)):
+            raise ValueError("invalid input hash")
+        if type(input_bytes) is not int or input_bytes<0:
+            raise ValueError("invalid input byte count")
         record = dict(problem_id=task.id,solution_id=solution["id"],
-                      fingerprint=task.fingerprint(solution),input_hash=key,
-                      input_bytes=len(stdin.encode("utf-8")),strategy=strategy,
+                      fingerprint=task.fingerprint(solution),input_hash=input_hash,
+                      input_bytes=input_bytes,strategy=strategy,
                       timestamp=datetime.now(timezone.utc).isoformat(),**compact(result))
         with self.journal.open("a",encoding="utf-8") as file:
             file.write(json.dumps(record,ensure_ascii=False)+"\n")

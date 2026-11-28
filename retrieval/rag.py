@@ -1,4 +1,4 @@
-import argparse, collections, json, os, re, sqlite3, zipfile, math
+import argparse, collections, hashlib, importlib.metadata, json, os, platform, re, sqlite3, zipfile, math
 from pathlib import Path
 import numpy as np
 from html.parser import HTMLParser
@@ -18,7 +18,183 @@ def vector_length(data):
         raise ValueError("invalid vector tokenizer length")
     if "embedding_version" in data and str(data["embedding_version"]) != EMBED_VERSION:
         raise ValueError("incompatible embedding version")
+
     return value
+
+
+_FILE_HASH_CACHE = {}
+
+
+def _file_identity(path):
+    path = Path(path)
+    if not path.is_file():
+        return {"path": str(path), "exists": False}
+    stat = path.stat()
+    key = (str(path.resolve()), stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns, getattr(stat, "st_ino", 0))
+    sha = _FILE_HASH_CACHE.get(key)
+    if sha is None:
+        h = hashlib.sha256()
+        with path.open("rb") as stream:
+            for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                h.update(chunk)
+        sha = h.hexdigest()
+        _FILE_HASH_CACHE[key] = sha
+    return {"path": str(path.resolve()), "exists": True,
+            "size_bytes": stat.st_size, "mtime_ns": stat.st_mtime_ns, "sha256": sha}
+
+
+def _package_version(name):
+    try:
+        return importlib.metadata.version(name)
+    except importlib.metadata.PackageNotFoundError:
+        return None
+
+
+def load_vector_index(db):
+    """Use exactly the same validation for preflight and retrieval."""
+    with np.load(VEC,allow_pickle=False) as data:
+        max_length=vector_length(data)
+        ids=data["ids"]
+        vectors=data["vectors"]
+        version=str(data["embedding_version"].item()) if "embedding_version" in data else "legacy-unspecified"
+    if (ids.ndim!=1 or not len(ids) or vectors.shape!=(len(ids),384)
+            or not np.issubdtype(vectors.dtype,np.floating) or not np.isfinite(vectors).all()):
+        raise ValueError("invalid vector index shape or values")
+    expected=[row[0] for row in db.execute(
+        "SELECT t.id FROM tasks t WHERE EXISTS "
+        "(SELECT 1 FROM hacks h WHERE h.task_id=t.id) ORDER BY t.id")]
+    if ids.tolist()!=expected[:len(ids)]:
+        raise ValueError("vector IDs do not match ordered SQLite task index")
+    return ids,vectors,max_length,version
+
+
+def checked_embedder(max_length):
+    model=Embedder(max_length=max_length)
+    probe=model.encode(["retrieval preflight"],"query: ")
+    if probe.shape!=(1,384) or not np.isfinite(probe).all():
+        raise ValueError("invalid embedding probe")
+    return model
+
+
+def runtime_snapshot(*, verify_embedding=False):
+    """Report RAG availability and the immutable environment/index resume key."""
+    paths = {
+        "database": DB,
+        "vectors": VEC,
+        "model": ROOT / "model" / "model.onnx",
+        "tokenizer": ROOT / "model" / "tokenizer.json",
+        "codeflaws": ROOT / "index" / "codeflaws.sqlite",
+    }
+    files = {name: _file_identity(path) for name, path in paths.items()}
+    packages = {"numpy": getattr(np, "__version__", None),
+                "onnxruntime": _package_version("onnxruntime"),
+                "tokenizers": _package_version("tokenizers")}
+    database = {"ok": False, "tasks": 0, "countertests": 0}
+    database_error = None
+    if files["database"]["exists"]:
+        try:
+            with sqlite3.connect(DB.as_uri() + "?mode=ro", uri=True) as db:
+                tables = {row[0] for row in db.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table'")}
+                if not {"tasks", "hacks"}.issubset(tables):
+                    raise ValueError("missing tasks/hacks tables")
+                # Verify the actual retrieval columns as well as table names.
+                db.execute("SELECT id,title,tags,url,statement,input_spec FROM tasks LIMIT 0")
+                db.execute("SELECT id,task_id,verdict,input,expected,actual,checker FROM hacks LIMIT 0")
+                database["tasks"], database["countertests"] = db.execute(
+                    "SELECT COUNT(DISTINCT tasks.id),COUNT(*) FROM tasks "
+                    "JOIN hacks ON tasks.id=hacks.task_id").fetchone()
+                database["ok"] = database["tasks"] > 0 and database["countertests"] > 0
+                if not database["ok"]:
+                    database_error = "no joined tasks/countertests"
+        except Exception as exc:
+            database_error = f"{type(exc).__name__}: {str(exc)[:180]}"
+
+    lexical_available = bool(database["ok"])
+    lexical_reason = None if lexical_available else (
+        database_error or "Codehacks SQLite index is missing")
+    vector = {"ok": False, "max_length": None, "embedding_version": None,
+              "ids": 0, "shape": None, "dimension": None}
+    vector_error = "vector index is missing"
+    if files["vectors"]["exists"] and lexical_available:
+        try:
+            with sqlite3.connect(DB.as_uri()+"?mode=ro",uri=True) as db:
+                ids,vectors,max_length,version=load_vector_index(db)
+            vector.update(ok=True,max_length=max_length,embedding_version=version,
+                          ids=int(len(ids)),shape=list(vectors.shape),dimension=int(vectors.shape[1]))
+        except Exception as exc:
+            vector_error=f"{type(exc).__name__}: {str(exc)[:180]}"
+
+    embedding_dependencies = {
+        "onnxruntime": packages["onnxruntime"] is not None,
+        "tokenizers": packages["tokenizers"] is not None,
+        "model": files["model"]["exists"],
+        "tokenizer": files["tokenizer"]["exists"],
+        "vectors": vector["ok"],
+    }
+    embedding_prerequisites = lexical_available and all(embedding_dependencies.values())
+    embedding_available = embedding_prerequisites
+    embedding_error = None
+    if not embedding_prerequisites:
+        missing = [key for key, value in embedding_dependencies.items() if not value]
+        embedding_error = vector_error if "vectors" in missing else (
+            "missing embedding prerequisites: " + ", ".join(missing))
+    elif verify_embedding:
+        try:
+            checked_embedder(vector["max_length"])
+        except Exception as exc:
+            embedding_available = False
+            embedding_error = f"{type(exc).__name__}: {str(exc)[:180]}"
+
+    configured_mode = "embedding" if embedding_prerequisites else (
+        "lexical" if lexical_available else "unavailable")
+    mode = "embedding" if embedding_available else (
+        "lexical" if lexical_available else "unavailable")
+    code_root = Path(__file__).resolve().parents[1]
+    code_files = {
+        "rag": _file_identity(Path(__file__)),
+        "replay": _file_identity(code_root / "agent" / "rag_replay.py"),
+        "retrieval_api": _file_identity(code_root / "retrieval" / "__init__.py"),
+        "agent_tool": _file_identity(code_root / "retrieval" / "agent_tool.py"),
+        "codeflaws": _file_identity(code_root / "retrieval" / "codeflaws.py"),
+    }
+    material = {
+        "root": str(ROOT),
+        "environment_home": os.environ.get("AVITOHACK_RETRIEVAL_HOME"),
+        "files": files,
+        "database": database,
+        "vector": vector,
+        "packages": packages,
+        "runtime": {"python":platform.python_version(),"system":platform.system(),
+                    "architecture":platform.machine(),"sqlite":sqlite3.sqlite_version},
+        "embedding": {"version": EMBED_VERSION, "default_max_length": EMBED_MAX_LENGTH,
+                      "dimension": 384, "configured_mode": configured_mode, "mode":mode},
+        "code": {key: value.get("sha256") for key, value in code_files.items()},
+    }
+    resume_fingerprint = hashlib.sha256(
+        json.dumps(material, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+    return {
+        "root": str(ROOT),
+        "environment_home": os.environ.get("AVITOHACK_RETRIEVAL_HOME"),
+        "rag_available": lexical_available,
+        "lexical_available": lexical_available,
+        "lexical_reason": lexical_reason,
+        "embedding_available": embedding_available,
+        "embedding_prerequisites": embedding_prerequisites,
+        "embedding_reason": embedding_error,
+        "mode": mode,
+        "configured_mode": configured_mode,
+        "database": database,
+        "vector_index": vector,
+        "embedding": material["embedding"],
+        "packages": packages,
+        "runtime": material["runtime"],
+        "files": files,
+        "code": code_files,
+        "resume_fingerprint": resume_fingerprint,
+    }
+
 
 class Plain(HTMLParser):
     def __init__(self):
@@ -163,16 +339,14 @@ class CountertestSearch:
         self.max_length = None
         if VEC.is_file() and (ROOT/"model"/"model.onnx").is_file() and (ROOT/"model"/"tokenizer.json").is_file():
             try:
-                with np.load(VEC,allow_pickle=False) as data:
-                    self.max_length = vector_length(data)
-                    self.ids = data["ids"]
-                    self.vectors = data["vectors"]
-                if self.ids.ndim != 1 or self.vectors.shape != (len(self.ids), 384):
-                    raise ValueError("invalid vector index shape")
-                self.model = Embedder(max_length=self.max_length)
+                self.ids,self.vectors,self.max_length,_=load_vector_index(self.db)
+                self.model = checked_embedder(self.max_length)
                 self.mode = "embedding"
-            except (ImportError, OSError, RuntimeError, ValueError, KeyError, zipfile.BadZipFile):
+            except Exception:
+                # The optional embedding path may fail; preflight reports the
+                # underlying reason and the benchmark pins the selected mode.
                 self.model = None
+                self.max_length = None
         if self.model is None:
             rows = self.db.execute("""SELECT id,title,tags,statement,input_spec FROM tasks t
                 WHERE EXISTS(SELECT 1 FROM hacks h WHERE h.task_id=t.id) ORDER BY id""").fetchall()

@@ -227,7 +227,7 @@ def session_replay(session,args,start):
     try:
         records,ranked=retrieved_for(task.statement)
     except (OSError,RuntimeError,ImportError,sqlite3.Error) as exc:
-        return {"status":"unavailable","reason":type(exc).__name__}
+        return {"status":"unavailable","reason":type(exc).__name__,"retrieval_error":True}
     revision=session.state.get("judge_revision")
     def accept(x):
         old=session.store.lookup(task,session.solution,x)

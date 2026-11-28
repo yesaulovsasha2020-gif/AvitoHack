@@ -63,6 +63,7 @@ def export(tasks,store,output):
                 try:
                     stdin = store.read_input(task.id,record["input_hash"])
                 except (OSError,ValueError) as exc:
+                    store.reject_unreadable_export(task,s,record,type(exc).__name__)
                     rejected.append(s["id"])
                     details.setdefault(s["id"],{"rejected":[]})["rejected"].append(
                         {"input_hash":record["input_hash"],"reason":type(exc).__name__})

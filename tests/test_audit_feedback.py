@@ -185,7 +185,7 @@ class SetupAuditTests(unittest.TestCase):
             with self.subTest(reason=reason,shape=repr(malformed)), TemporaryDirectory() as d:
                 root=Path(d)/"run";task=load_task("2")
                 cfg=config_for({"2":task},["2"],None,False,random_tests=2,setup_rounds=2,
-                               diagnostics=False)
+                               diagnostics=False,rag=False)
                 q=Quota(Path(d)/"quota.json")
                 state=read_state(root,"2")
                 malformed.usage=SimpleNamespace(prompt_tokens=20,completion_tokens=10)

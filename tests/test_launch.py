@@ -111,7 +111,7 @@ class LaunchTests(unittest.TestCase):
             run.mkdir()
             (run/"checks.jsonl").write_text("")
             tasks=task_map()
-            cfg=config_for(tasks,["2-1"],None,False)
+            cfg=config_for(tasks,["2-1"],None,False,rag=False)
             with self.assertRaises(ValueError):
                 execute(run,tasks,cfg,Quota(root/"quota.json"),chat=lambda *a,**k: self.fail("API"))
 
