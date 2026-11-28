@@ -2,9 +2,9 @@
 
 Агент ищет воспроизводимые контртесты к ошибочным олимпиадным решениям. Python управляет поиском, Qwen3-Coder-Next анализирует код, Docker выполняет решения и генераторы, обычный judge подтверждает WA/RE/CPU TLE.
 
-## Эта тестовая ветка
+## Интегрированная сборка
 
-`codex/integrated-agent` объединяет main `3c68e85`, `codex/qwen-diagnostics` и `feature/anti-hash` (`f287530`). Изменения находятся в этой ветке; main не изменён.
+В main объединены codex/integrated-agent, codex/audit-fixes, feature/anti-hash, feature/code-mode и feature/stress-toolkit. История изменений сохранена. Результаты и ограничения текущего прогона: [release-integrated](reports/release-integrated/README.md).
 
 - **Qwen:** компактный [рабочий промпт](agent/QWEN_PROMPT.txt), API `json_object`, конкретная обратная связь при ошибке формата, восстановление после API-сбоев без потери раундов.
 - **Генератор:** единый адаптер для setup, stress_test и generate_and_test. Готовые входы проверяются отдельно от кода. Функция `generate(seed, count)` проходит два smoke-запуска в Docker до установки; старые stdout-скрипты поддерживаются.
@@ -19,7 +19,7 @@
 Нужны Python, Git, Bash и работающий Docker. Все недоверенные исходники выполняются внутри Docker без сети и секретов хоста.
 
 ```bash
-git clone --branch codex/integrated-agent https://github.com/yesaulovsasha2020-gif/AvitoHack.git
+git clone --branch main https://github.com/yesaulovsasha2020-gif/AvitoHack.git
 cd AvitoHack
 python3 -m venv .venv
 source .venv/bin/activate
@@ -150,3 +150,7 @@ git diff --check
 `AVITOHACK_CODE_MODE=1` включает ограниченные цепочки инструментов (найти коллизию → собрать stdin → обычный judge) без промежуточного API-запроса. По умолчанию режим выключен; эксперимент должен иметь отдельный run. Cloudflare для локального Python/Docker pipeline не требуется. [Контракт](code_mode/README.md).
 
 Харнесс передаёт только релевантные короткие `search_procedures`. `pending_evidence` означает подготовленную, ещё не проверенную находку; она не попадает в failed_hypotheses. После проверки без попадания сохраняется tested_no_hit, а не утверждение, что вся гипотеза опровергнута. Бесплатные доступные проверки проходят по всем задачам до первой платной подготовки. Лимиты раундов, вызовов и квоты сохраняются.
+
+### Проверенная интеграция и результаты
+
+Актуальная сборка объединяет audit-fixes, локальный Code Mode и stress-toolkit. [Состав, проверки, ограничения и новый release-бенчмарк](reports/release-integrated/README.md). Архивный результат 31/50 находится в [отдельной папке](reports/benchmark-31-of-50/README.md).

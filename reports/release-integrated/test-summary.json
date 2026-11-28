@@ -1,0 +1,40 @@
+{
+  "core": {
+    "run": 149,
+    "skipped": 3,
+    "passed": 146
+  },
+  "sandbox": {
+    "run": 17,
+    "passed": 17
+  },
+  "coverage": {
+    "run": 7,
+    "skipped": 1,
+    "passed": 6
+  },
+  "retrieval": {
+    "run": 10,
+    "passed": 10
+  },
+  "anti_hash": {
+    "run": 15,
+    "passed": 15
+  },
+  "code_mode_with_docker": {
+    "run": 15,
+    "passed": 15
+  },
+  "stress_with_docker": {
+    "run": 10,
+    "passed": 10
+  },
+  "unique_tests": 213,
+  "unique_passed": 211,
+  "unique_skipped": 2,
+  "skip_reasons": [
+    "openai SDK not installed in test Python",
+    "GNU gcov JSON unavailable on host"
+  ],
+  "note": "The 10-test stress suite repeats 8 core tests and runs its 2 opt-in Docker tests. No failed tests."
+}
