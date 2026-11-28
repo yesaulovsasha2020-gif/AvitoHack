@@ -1,0 +1,62 @@
+{
+  "429_resume": {
+    "statuses": [
+      "api_error",
+      "complete"
+    ],
+    "phases": [
+      "shared_triage",
+      "targeted",
+      "targeted"
+    ],
+    "uncertain": 1,
+    "triage_on_resume": {
+      "status": "skipped",
+      "reason": "scope_budget"
+    }
+  },
+  "post_http_failure": {
+    "loop_status": "api_error",
+    "known_mock_usage": [
+      20,
+      10
+    ],
+    "charged": [
+      7099,
+      1200
+    ],
+    "uncertain": 1,
+    "consumed_rounds": 0
+  },
+  "historical_reservation": {
+    "matched": 6,
+    "raw_sizes_and_usage": [
+      [
+        10362,
+        2343
+      ],
+      [
+        11071,
+        2511
+      ],
+      [
+        11623,
+        2744
+      ],
+      [
+        12049,
+        3015
+      ],
+      [
+        12726,
+        3127
+      ],
+      [
+        14476,
+        3735
+      ]
+    ],
+    "median_global_reservation_to_actual_input": 4.328,
+    "max_ratio": 4.641
+  }
+}

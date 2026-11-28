@@ -1,0 +1,135 @@
+{
+  "release-integrated": {
+    "response_finish": {
+      "stop": 2
+    },
+    "model_trace_statuses": {
+      "try_test:passed": 1,
+      "stress_test:checked": 1,
+      "try_tests:checked": 1
+    },
+    "batch_counts_nonexclusive": {
+      "duplicate": 12,
+      "passed": 8
+    },
+    "hard_target_hypotheses": {}
+  },
+  "qwen-tool-review-2026-11-28": {
+    "response_finish": {
+      "stop": 10,
+      "length": 1
+    },
+    "model_trace_statuses": {
+      "try_test:passed": 6,
+      "try_tests:checked": 2,
+      "generate_and_test:verified": 1,
+      "generate_and_test:checked": 14
+    },
+    "batch_counts_nonexclusive": {
+      "invalid": 37,
+      "verified": 1,
+      "passed": 91
+    },
+    "hard_target_hypotheses": {
+      "3-2": [
+        {
+          "round": 1,
+          "hypothesis": "The graph construction logic has flawed symmetry: for the circular adjacency (i=1 and i=n), the code adds edges in both directions (AddV(1,n,1) and AddV(n,1,1)), but the AddV function for oriented graphs only adds one direction. This results in missing.reverse"
+        }
+      ],
+      "8-3": [
+        {
+          "round": 1,
+          "hypothesis": "The code incorrectly declares `edgeB` array with size 10002 instead of 100002, which will cause out-of-bounds access when `m` approaches 10^5, leading to undefined behavior and incorrect results."
+        }
+      ],
+      "8-4": [
+        {
+          "round": 1,
+          "hypothesis": "The BFS implementation incorrectly checks all edges against `e.from == now`, resulting in O(M) per node instead of O(degree), but more critically — it has no adjacency list — edges are stored flat, so BFS scans entire edge list for each dequeued node. This lea"
+        }
+      ],
+      "8-5": [
+        {
+          "round": 1,
+          "hypothesis": "The code performs two BFS passes: one from s to compute distances, and one backwards from t to mark edges on shortest paths. However, the second BFS incorrectly traverses edges only when dist[to.first] == dist[p] - 1, but it does not verify that the edge actua"
+        },
+        {
+          "round": 2,
+          "hypothesis": "The code performs only a forward BFS from s, then attempts a backward BFS from t using those distances. But it never computes distances from t. The condition `dist[to.first] == dist[p] - 1` assumes symmetric distances, which is invalid. It should compute dista"
+        }
+      ],
+      "9-1": [
+        {
+          "round": 1,
+          "hypothesis": "The program uses floating-point arithmetic to check if a number is Fibonacci via the mathematical property that n is Fibonacci iff 5n²+4 or 5n²-4 is a perfect square. However, for numbers up to 5000 digits, computing 5*num**2 will create huge integers (10000+ "
+        },
+        {
+          "round": 2,
+          "hypothesis": "The program uses floating-point sqrt on huge integers (up to 10000 digits), causing precision loss. For large Fibonacci numbers, 5*n^2 ± 4 may be perfect squares but sqrt-based %1 check fails. Also, n=0 should likely return 'No' since Fib sequence starts at 1,"
+        }
+      ],
+      "9-3": [
+        {
+          "round": 1,
+          "hypothesis": "The program precomputes Fibonacci numbers modulo 100000 (mod) and stores them in buckets `a[f2 % mod]`. Then for input x, it checks if `x in a[x % mod]`. However, this approach is flawed: two different Fibonacci numbers can have the same modulo, but different "
+        }
+      ]
+    }
+  },
+  "workflow-verified-2026-11-28": {
+    "response_finish": {
+      "stop": 6
+    },
+    "model_trace_statuses": {
+      "try_test:passed": 4,
+      "generate_and_test:checked": 2,
+      "stress_help:ok": 1,
+      "try_tests:checked": 1
+    },
+    "batch_counts_nonexclusive": {
+      "passed": 8,
+      "valid": 8,
+      "invalid": 16,
+      "unknown": 0,
+      "duplicate": 1,
+      "verified": 0
+    },
+    "hard_target_hypotheses": {
+      "8-3": [
+        {
+          "round": 1,
+          "hypothesis": "The program miscounts лишние рёбра on test cases where an edge connects vertices equidistant from both S and T but is not on any shortest path, due to comparing `distS[u] + 1 + distT[v]` vs `shortestPath` without considering when the edge itself forms a detour"
+        }
+      ],
+      "8-4": [
+        {
+          "round": 1,
+          "hypothesis": "The program incorrectly checks only one direction of each edge (from `u` to `v`) for being on a shortest path, but due to storing bidirectional edges, it may miss edges used in the reverse direction (from `v` to `u`), especially in undirected graphs where a sh"
+        }
+      ],
+      "8-5": [
+        {
+          "round": 1,
+          "hypothesis": "The BFS backward pass Markov overwrites edge_used only once per edge, but multiple shortest paths can traverse the same edge. This causes undercounting of used edges, thus overcounting 'extra' edges. Critical fault: edge_used[to.second] = 1 sets to 1 unconditi"
+        }
+      ],
+      "9-1": [
+        {
+          "round": 1,
+          "hypothesis": "The program uses floating-point sqrt(5*num²±4), which loses precision for huge numbers (up to 5000 digits), causing arithmetically incorrect membership tests despite fact being mathematically valid."
+        },
+        {
+          "round": 2,
+          "hypothesis": "The sqrt-based mathematical test uses floating-point arithmetic and loses precision for large numbers (>~15 digits), so Fibonacci numbers beyond ~89 (value ~1.77e18) produce false negatives."
+        }
+      ],
+      "9-3": [
+        {
+          "round": 1,
+          "hypothesis": "The modulo-based precomputation (mod=100000) causes collisions: distinct Fibonacci numbers can have the same mod, and non-Fibonacci numbers with matching mod may falsely test 'Yes'."
+        }
+      ]
+    }
+  }
+}

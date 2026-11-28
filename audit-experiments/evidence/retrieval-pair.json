@@ -1,0 +1,421 @@
+{
+  "embedding": {
+    "init_s": 0.4729,
+    "tasks": {
+      "1": {
+        "wall_s": 0.0353,
+        "selected": 23,
+        "by_kind": {
+          "adapted": 23
+        },
+        "not_in_official_samples": 23,
+        "ranked_ids": [
+          "649B",
+          "1175C",
+          "1446D2",
+          "1992E",
+          "524B",
+          "1286C2",
+          "1923C",
+          "1342B",
+          "1286C1",
+          "1093C"
+        ],
+        "hints": 0,
+        "hints_directly_valid": 0
+      },
+      "2": {
+        "wall_s": 0.0624,
+        "selected": 24,
+        "by_kind": {
+          "adapted": 24
+        },
+        "not_in_official_samples": 24,
+        "ranked_ids": [
+          "664A",
+          "1732A",
+          "1945H",
+          "338D",
+          "1872C",
+          "1401C",
+          "1349A",
+          "1350C",
+          "66D",
+          "822A"
+        ],
+        "hints": 3,
+        "hints_directly_valid": 0
+      },
+      "3": {
+        "wall_s": 0.0349,
+        "selected": 0,
+        "by_kind": {},
+        "not_in_official_samples": 0,
+        "ranked_ids": [
+          "649C",
+          "66C",
+          "94C",
+          "2036C",
+          "1726F",
+          "93A",
+          "832B",
+          "524B",
+          "96C",
+          "681C"
+        ],
+        "hints": 3,
+        "hints_directly_valid": 0
+      },
+      "4": {
+        "wall_s": 0.0759,
+        "selected": 0,
+        "by_kind": {},
+        "not_in_official_samples": 0,
+        "ranked_ids": [
+          "1132E",
+          "zz:hardtests:f8e16a8d94ae3ffa3961e9df",
+          "185C",
+          "632E",
+          "339C",
+          "552C",
+          "355C",
+          "295C",
+          "960F",
+          "1814E"
+        ],
+        "hints": 3,
+        "hints_directly_valid": 0
+      },
+      "5": {
+        "wall_s": 0.032,
+        "selected": 11,
+        "by_kind": {
+          "adapted": 11
+        },
+        "not_in_official_samples": 11,
+        "ranked_ids": [
+          "649B",
+          "1992E",
+          "zz:hardtests:d70dc7c59ac6b4fcf5fc28eb",
+          "1175C",
+          "zz:hardtests:cdf6e6fd9a78c229cc8ee98e",
+          "1301A",
+          "1204A",
+          "1801B",
+          "1093C",
+          "1088C"
+        ],
+        "hints": 3,
+        "hints_directly_valid": 0
+      },
+      "6": {
+        "wall_s": 0.0317,
+        "selected": 0,
+        "by_kind": {},
+        "not_in_official_samples": 0,
+        "ranked_ids": [
+          "zz:hardtests:cdf6e6fd9a78c229cc8ee98e",
+          "649A",
+          "1141F2",
+          "804A",
+          "111A",
+          "805C",
+          "1446D2",
+          "139A",
+          "977D",
+          "1801B"
+        ],
+        "hints": 3,
+        "hints_directly_valid": 0
+      },
+      "7": {
+        "wall_s": 0.0338,
+        "selected": 1,
+        "by_kind": {
+          "direct": 1
+        },
+        "not_in_official_samples": 1,
+        "ranked_ids": [
+          "1569E",
+          "1992E",
+          "1175C",
+          "649B",
+          "1707E",
+          "1088C",
+          "417C",
+          "977D",
+          "418A",
+          "1651A"
+        ],
+        "hints": 3,
+        "hints_directly_valid": 0
+      },
+      "8": {
+        "wall_s": 0.0748,
+        "selected": 0,
+        "by_kind": {},
+        "not_in_official_samples": 0,
+        "ranked_ids": [
+          "350E",
+          "545E",
+          "1566G",
+          "666B",
+          "zz:hardtests:f50ba462f98680a1b5df7992",
+          "1790F",
+          "389D",
+          "1081D",
+          "1204C",
+          "715B"
+        ],
+        "hints": 3,
+        "hints_directly_valid": 0
+      },
+      "9": {
+        "wall_s": 0.0663,
+        "selected": 24,
+        "by_kind": {
+          "adapted": 24
+        },
+        "not_in_official_samples": 24,
+        "ranked_ids": [
+          "2033F",
+          "226C",
+          "633D",
+          "227E",
+          "217B",
+          "1491E",
+          "1811D",
+          "1208A",
+          "199A",
+          "225B"
+        ],
+        "hints": 3,
+        "hints_directly_valid": 0
+      },
+      "10": {
+        "wall_s": 0.0656,
+        "selected": 14,
+        "by_kind": {
+          "direct": 8,
+          "adapted": 6
+        },
+        "not_in_official_samples": 14,
+        "ranked_ids": [
+          "1299B",
+          "1300D",
+          "166B",
+          "703C",
+          "340B",
+          "614C",
+          "75E",
+          "613A",
+          "67E",
+          "1519E"
+        ],
+        "hints": 3,
+        "hints_directly_valid": 2
+      }
+    }
+  },
+  "lexical": {
+    "init_s": 0.3573,
+    "tasks": {
+      "1": {
+        "wall_s": 0.0263,
+        "selected": 21,
+        "by_kind": {
+          "adapted": 21
+        },
+        "not_in_official_samples": 21,
+        "ranked_ids": [
+          "649B",
+          "649A",
+          "649C",
+          "524B"
+        ],
+        "hints": 0,
+        "hints_directly_valid": 0
+      },
+      "2": {
+        "wall_s": 0.0495,
+        "selected": 11,
+        "by_kind": {
+          "adapted": 11
+        },
+        "not_in_official_samples": 11,
+        "ranked_ids": [
+          "664A",
+          "803C",
+          "75C",
+          "1499D",
+          "583C",
+          "1047C",
+          "1034A",
+          "582A",
+          "1736B",
+          "1350C"
+        ],
+        "hints": 3,
+        "hints_directly_valid": 0
+      },
+      "3": {
+        "wall_s": 0.0628,
+        "selected": 0,
+        "by_kind": {},
+        "not_in_official_samples": 0,
+        "ranked_ids": [
+          "649B",
+          "649A",
+          "649C",
+          "524B",
+          "116C",
+          "115A",
+          "631C",
+          "810B",
+          "1244C",
+          "1175F"
+        ],
+        "hints": 3,
+        "hints_directly_valid": 0
+      },
+      "4": {
+        "wall_s": 0.061,
+        "selected": 9,
+        "by_kind": {
+          "direct": 3,
+          "adapted": 6
+        },
+        "not_in_official_samples": 9,
+        "ranked_ids": [
+          "zz:hardtests:f8e16a8d94ae3ffa3961e9df",
+          "1132E",
+          "632E",
+          "185C",
+          "653D",
+          "1016C",
+          "808E",
+          "1140D",
+          "588C",
+          "587A"
+        ],
+        "hints": 3,
+        "hints_directly_valid": 0
+      },
+      "5": {
+        "wall_s": 0.0248,
+        "selected": 18,
+        "by_kind": {
+          "adapted": 18
+        },
+        "not_in_official_samples": 18,
+        "ranked_ids": [
+          "649A",
+          "649B",
+          "524B",
+          "649C"
+        ],
+        "hints": 3,
+        "hints_directly_valid": 0
+      },
+      "6": {
+        "wall_s": 0.0216,
+        "selected": 0,
+        "by_kind": {},
+        "not_in_official_samples": 0,
+        "ranked_ids": [
+          "649A",
+          "649B",
+          "649C",
+          "524B",
+          "1175F",
+          "47A",
+          "1197D",
+          "1272D",
+          "1141C",
+          "2026D"
+        ],
+        "hints": 3,
+        "hints_directly_valid": 0
+      },
+      "7": {
+        "wall_s": 0.0329,
+        "selected": 0,
+        "by_kind": {},
+        "not_in_official_samples": 0,
+        "ranked_ids": [
+          "649C",
+          "649A",
+          "649B",
+          "524B"
+        ],
+        "hints": 3,
+        "hints_directly_valid": 0
+      },
+      "8": {
+        "wall_s": 0.0599,
+        "selected": 0,
+        "by_kind": {},
+        "not_in_official_samples": 0,
+        "ranked_ids": [
+          "zz:hardtests:f50ba462f98680a1b5df7992",
+          "20C",
+          "916C",
+          "1037D",
+          "1566G",
+          "1076D",
+          "1081D",
+          "545E",
+          "715B",
+          "1790F"
+        ],
+        "hints": 3,
+        "hints_directly_valid": 0
+      },
+      "9": {
+        "wall_s": 0.0469,
+        "selected": 24,
+        "by_kind": {
+          "adapted": 24
+        },
+        "not_in_official_samples": 24,
+        "ranked_ids": [
+          "199A",
+          "633D",
+          "2033F",
+          "365B",
+          "225B",
+          "217B",
+          "1811D",
+          "226C",
+          "918A",
+          "227E"
+        ],
+        "hints": 3,
+        "hints_directly_valid": 0
+      },
+      "10": {
+        "wall_s": 0.0458,
+        "selected": 14,
+        "by_kind": {
+          "direct": 8,
+          "adapted": 6
+        },
+        "not_in_official_samples": 14,
+        "ranked_ids": [
+          "166B",
+          "614C",
+          "613A",
+          "1096C",
+          "1312A",
+          "75E",
+          "1299B",
+          "1300D",
+          "598F",
+          "340B"
+        ],
+        "hints": 3,
+        "hints_directly_valid": 2
+      }
+    }
+  }
+}

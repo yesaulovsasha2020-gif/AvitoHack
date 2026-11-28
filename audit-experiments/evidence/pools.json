@@ -1,0 +1,265 @@
+{
+  "1": {
+    "finite_first_48_raw": 48,
+    "finite_unique": 48,
+    "finite_valid_unique": 0,
+    "finite_max_bytes": 12,
+    "sample_max_bytes": 14,
+    "bootstrap_valid": 24,
+    "bootstrap_max_bytes": 14,
+    "retrieval_seconds": 0.642,
+    "rag_top_titles": [
+      "B. Этажи",
+      "C. Electrification",
+      "D2. Frequency Problem (Hard Version)"
+    ],
+    "rag_local": {
+      "unique_retrieved": 45,
+      "direct_valid": 0,
+      "adapted_valid": 23,
+      "selected": 23,
+      "selected_by_kind": {
+        "adapted": 23
+      }
+    },
+    "rag_external_layout_selected": 24,
+    "would_pass_trusted_validator": 23,
+    "rag_selected_max_bytes": 16
+  },
+  "2": {
+    "finite_first_48_raw": 6,
+    "finite_unique": 6,
+    "finite_valid_unique": 4,
+    "finite_max_bytes": 6,
+    "sample_max_bytes": 6,
+    "bootstrap_valid": 21,
+    "bootstrap_max_bytes": 14,
+    "retrieval_seconds": 0.068,
+    "rag_top_titles": [
+      "A. Complicated GCD",
+      "A. Bestie",
+      "H. GCD is Greater"
+    ],
+    "rag_local": {
+      "unique_retrieved": 38,
+      "direct_valid": 0,
+      "adapted_valid": 29,
+      "selected": 24,
+      "selected_by_kind": {
+        "adapted": 24
+      }
+    },
+    "rag_external_layout_selected": 24,
+    "would_pass_trusted_validator": 24,
+    "rag_selected_max_bytes": 14
+  },
+  "3": {
+    "finite_first_48_raw": 48,
+    "finite_unique": 48,
+    "finite_valid_unique": 0,
+    "finite_max_bytes": 26,
+    "sample_max_bytes": 24,
+    "bootstrap_valid": 24,
+    "bootstrap_max_bytes": 24,
+    "retrieval_seconds": 0.034,
+    "rag_top_titles": [
+      "C. Печать условий",
+      "C. Petya and File System",
+      "C. Frames"
+    ],
+    "rag_local": {
+      "unique_retrieved": 104,
+      "direct_valid": 0,
+      "adapted_valid": 0,
+      "selected": 0,
+      "selected_by_kind": {}
+    },
+    "rag_external_layout_selected": 0,
+    "would_pass_trusted_validator": 0,
+    "rag_selected_max_bytes": 0
+  },
+  "4": {
+    "finite_first_48_raw": 48,
+    "finite_unique": 48,
+    "finite_valid_unique": 8,
+    "finite_max_bytes": 16,
+    "sample_max_bytes": 18,
+    "bootstrap_valid": 24,
+    "bootstrap_max_bytes": 54,
+    "retrieval_seconds": 0.079,
+    "rag_top_titles": [
+      "E. Knapsack",
+      "[ABC032D] Knapsack Problem",
+      "C. Clever Fat Rat"
+    ],
+    "rag_local": {
+      "unique_retrieved": 65,
+      "direct_valid": 0,
+      "adapted_valid": 0,
+      "selected": 0,
+      "selected_by_kind": {}
+    },
+    "rag_external_layout_selected": 5,
+    "would_pass_trusted_validator": 0,
+    "rag_selected_max_bytes": 0
+  },
+  "5": {
+    "finite_first_48_raw": 48,
+    "finite_unique": 48,
+    "finite_valid_unique": 42,
+    "finite_max_bytes": 29,
+    "sample_max_bytes": 30,
+    "bootstrap_valid": 24,
+    "bootstrap_max_bytes": 98,
+    "retrieval_seconds": 0.032,
+    "rag_top_titles": [
+      "B. Этажи",
+      "E. Novice's Mistake",
+      "[ABC040A] Red Red Red Red Blue"
+    ],
+    "rag_local": {
+      "unique_retrieved": 69,
+      "direct_valid": 0,
+      "adapted_valid": 11,
+      "selected": 11,
+      "selected_by_kind": {
+        "adapted": 11
+      }
+    },
+    "rag_external_layout_selected": 21,
+    "would_pass_trusted_validator": 11,
+    "rag_selected_max_bytes": 11
+  },
+  "6": {
+    "finite_first_48_raw": 48,
+    "finite_unique": 48,
+    "finite_valid_unique": 3,
+    "finite_max_bytes": 67,
+    "sample_max_bytes": 66,
+    "bootstrap_valid": 24,
+    "bootstrap_max_bytes": 96,
+    "retrieval_seconds": 0.033,
+    "rag_top_titles": [
+      "Coincidence",
+      "A. Любимые числа Поликарпа",
+      "F2. Same Sum Blocks (Hard)"
+    ],
+    "rag_local": {
+      "unique_retrieved": 88,
+      "direct_valid": 0,
+      "adapted_valid": 0,
+      "selected": 0,
+      "selected_by_kind": {}
+    },
+    "rag_external_layout_selected": 0,
+    "would_pass_trusted_validator": 0,
+    "rag_selected_max_bytes": 0
+  },
+  "7": {
+    "finite_first_48_raw": 48,
+    "finite_unique": 48,
+    "finite_valid_unique": 3,
+    "finite_max_bytes": 11,
+    "sample_max_bytes": 10,
+    "bootstrap_valid": 11,
+    "bootstrap_max_bytes": 10,
+    "retrieval_seconds": 0.034,
+    "rag_top_titles": [
+      "E. Playoff Restoration",
+      "E. Novice's Mistake",
+      "C. Electrification"
+    ],
+    "rag_local": {
+      "unique_retrieved": 46,
+      "direct_valid": 1,
+      "adapted_valid": 0,
+      "selected": 1,
+      "selected_by_kind": {
+        "direct": 1
+      }
+    },
+    "rag_external_layout_selected": 24,
+    "would_pass_trusted_validator": 1,
+    "rag_selected_max_bytes": 3
+  },
+  "8": {
+    "finite_first_48_raw": 48,
+    "finite_unique": 48,
+    "finite_valid_unique": 1,
+    "finite_max_bytes": 33,
+    "sample_max_bytes": 32,
+    "bootstrap_valid": 24,
+    "bootstrap_max_bytes": 105,
+    "retrieval_seconds": 0.073,
+    "rag_top_titles": [
+      "E. Wrong Floyd",
+      "E. Paths and Trees",
+      "G. Four Vertices"
+    ],
+    "rag_local": {
+      "unique_retrieved": 72,
+      "direct_valid": 0,
+      "adapted_valid": 0,
+      "selected": 0,
+      "selected_by_kind": {}
+    },
+    "rag_external_layout_selected": 18,
+    "would_pass_trusted_validator": 0,
+    "rag_selected_max_bytes": 0
+  },
+  "9": {
+    "finite_first_48_raw": 48,
+    "finite_unique": 48,
+    "finite_valid_unique": 48,
+    "finite_max_bytes": 20,
+    "sample_max_bytes": 18,
+    "bootstrap_valid": 24,
+    "bootstrap_max_bytes": 67,
+    "retrieval_seconds": 0.06,
+    "rag_top_titles": [
+      "F. Kosuke's Sloth",
+      "C. Anniversary",
+      "D. Fibonacci-ish"
+    ],
+    "rag_local": {
+      "unique_retrieved": 76,
+      "direct_valid": 0,
+      "adapted_valid": 96,
+      "selected": 24,
+      "selected_by_kind": {
+        "adapted": 24
+      }
+    },
+    "rag_external_layout_selected": 24,
+    "would_pass_trusted_validator": 24,
+    "rag_selected_max_bytes": 120
+  },
+  "10": {
+    "finite_first_48_raw": 48,
+    "finite_unique": 48,
+    "finite_valid_unique": 12,
+    "finite_max_bytes": 20,
+    "sample_max_bytes": 19,
+    "bootstrap_valid": 24,
+    "bootstrap_max_bytes": 20,
+    "retrieval_seconds": 0.062,
+    "rag_top_titles": [
+      "B. Aerodynamic",
+      "D. Aerodynamic",
+      "B. Polygons"
+    ],
+    "rag_local": {
+      "unique_retrieved": 33,
+      "direct_valid": 8,
+      "adapted_valid": 6,
+      "selected": 14,
+      "selected_by_kind": {
+        "direct": 8,
+        "adapted": 6
+      }
+    },
+    "rag_external_layout_selected": 22,
+    "would_pass_trusted_validator": 14,
+    "rag_selected_max_bytes": 24
+  }
+}

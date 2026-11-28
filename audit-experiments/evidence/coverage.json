@@ -1,0 +1,14 @@
+{
+  "status": "ok",
+  "coverage_seconds": 1.7664,
+  "ordinary_seconds": 0.0517,
+  "same_signature": true,
+  "ordinary_cpu_s": [
+    0.010431,
+    0.024884999999999997
+  ],
+  "valid_input_sizes": [
+    2,
+    200000
+  ]
+}

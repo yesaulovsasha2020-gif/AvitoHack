@@ -1,0 +1,75 @@
+{
+  "triage": {
+    "True": {
+      "requests": [
+        "shared_triage"
+      ],
+      "score": {
+        "verified": 0,
+        "candidate": 0,
+        "unsolved": 3,
+        "total": 3
+      },
+      "stop": "complete"
+    },
+    "False": {
+      "requests": [
+        "targeted",
+        "targeted",
+        "targeted"
+      ],
+      "score": {
+        "verified": 0,
+        "candidate": 0,
+        "unsolved": 3,
+        "total": 3
+      },
+      "stop": "complete"
+    }
+  },
+  "generator_repair_history": {
+    "history": [
+      {
+        "hypothesis": "preprocessing common prefixes",
+        "plan": {
+          "trigger": "large legal size",
+          "test_family": "long common prefix"
+        },
+        "status": "no_valid_evidence",
+        "attempts": 2,
+        "counts": {
+          "invalid": 2
+        },
+        "round": 2
+      }
+    ],
+    "directives": [
+      "",
+      "No valid evidence yet. Repair the exact technical error once or use concrete try_tests instead of repeating the same broken strategy."
+    ]
+  },
+  "candidate_latest": {
+    "before": 1,
+    "after": 1,
+    "latest_status": "passed"
+  },
+  "plan_backend": {
+    "contest_backend_plan": null,
+    "groq_backend_plan": {
+      "provider": "groq",
+      "model": "openai/gpt-oss-120b"
+    },
+    "default_output_cap_in_plan": null,
+    "wall_seconds_in_plan": null,
+    "groq_request_fields_without_network": {
+      "model": "openai/gpt-oss-120b",
+      "messages": [],
+      "stream": false,
+      "response_format": {
+        "type": "json_object"
+      },
+      "reasoning_effort": "low",
+      "max_completion_tokens": 1600
+    }
+  }
+}
