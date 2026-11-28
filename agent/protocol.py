@@ -73,6 +73,18 @@ def parse_action(content):
         raise ValueError("hypothesis must be a string")
     if "finish" in action and type(action["finish"]) is not bool:
         raise ValueError("finish must be boolean")
+    # Qwen copied the old schema heading into an object in real responses.
+    # Flatten advisory metadata only; never interpret nested executable calls.
+    for alias in ("optional_test_plan", "opt_test_plan", "test_plan"):
+        if alias not in action:
+            continue
+        nested = action.pop(alias)
+        if not isinstance(nested, dict) or set(nested) - PLAN_FIELDS.keys():
+            raise ValueError("nested test plan may contain only advisory plan fields")
+        if any(k in action and action[k] != v for k,v in nested.items()):
+            raise ValueError("conflicting root and nested test plan fields")
+        action.update(nested)
+        repairs.append("flattened_test_plan")
     plan = test_plan(action)
     action = {k:v for k,v in action.items() if k not in PLAN_FIELDS}
     action.update(plan)
@@ -111,13 +123,15 @@ def parse_action(content):
 def contract(tool_names):
     return {"required": ["hypothesis", "calls"],
             "hypothesis": "specific suspected line/invariant and predicted failure",
-            "optional_test_plan": {
+            "optional_root_fields": {
                 "fault_line": "line or short code region",
                 "failure_type": "logic|runtime|complexity",
                 "trigger": "concrete condition, including numeric boundary if relevant",
                 "test_family": "input structure and size range that reach the trigger"},
             "calls": {"min": 1, "max": 3, "item": {"tool": sorted(tool_names), "args": "object"}},
             "finish_alternative": {"finish": True, "hypothesis": "reason"},
-            "example_shape": {"hypothesis": "Inspect the remaining search budget", "calls": [
+            "example_shape": {"hypothesis": "Inspect the remaining search budget",
+                "fault_line":"source line or region","failure_type":"logic",
+                "trigger":"specific condition","test_family":"valid input family", "calls": [
                 {"tool": "budget", "args": {}}]},
-            "rules": "No root code field, string calls, markdown or unfinished JSON. Close the object."}
+            "rules": "Plan fields go directly at the root, not inside optional_root_fields/test_plan. No root code field, string calls, markdown or unfinished JSON. Close the object."}

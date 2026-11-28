@@ -77,7 +77,19 @@ class AdvisoryPlanTests(unittest.TestCase):
         self.assertEqual(malformed["fault_line"],"3")
         self.assertEqual(len(malformed["test_family"]),180)
         self.assertEqual(contract(["budget"])["required"],["hypothesis","calls"])
-        self.assertEqual(set(contract(["budget"])["optional_test_plan"]),set(BOUNDARY_PLAN))
+        self.assertEqual(set(contract(["budget"])["optional_root_fields"]),set(BOUNDARY_PLAN))
+
+    def test_observed_nested_plan_is_normalized_without_changing_calls(self):
+        calls=[{"tool":"try_tests","args":{"inputs":[{"stdin":array_case(9)}]}}]
+        for alias in ("optional_test_plan","opt_test_plan","test_plan"):
+            action=parse_action(json.dumps({"hypothesis":"boundary",alias:BOUNDARY_PLAN,"calls":calls}))
+            self.assertEqual(action["calls"],calls)
+            self.assertEqual({k:action[k] for k in BOUNDARY_PLAN},BOUNDARY_PLAN)
+            self.assertIn("flattened_test_plan",action["_protocol_repairs"])
+        for nested,root in (({"calls":calls},{}),([BOUNDARY_PLAN],{}),
+                            (BOUNDARY_PLAN,{"trigger":"different condition"})):
+            with self.assertRaises(ValueError):
+                parse_action(json.dumps({"optional_test_plan":nested,"calls":calls,**root}))
 
     def test_unreached_boundary_assertion_reaches_next_request(self):
         with TemporaryDirectory() as d:
