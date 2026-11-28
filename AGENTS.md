@@ -76,6 +76,14 @@ python -m retrieval.setup --lexical-only --skip-codeflaws
 
 Основная реализация — agent.bench, не ранние stub main.py, benchmark.py или agent.search. Сохраняй совместимость старых публичных API, если не согласовано иначе.
 
+## Anti-hash: контракт для агента
+
+- Модуль `anti_hash/`: `detect(code, statement)`, `TOOLS`, `tool_call(name, args)`; см. [anti_hash/README.md](anti_hash/README.md). Не исполняет целевой код и не расходует API.
+- Инструменты: `find_hash_collision(base, mod, ...)`, `find_double_hash_collision(base1, mod1, base2, mod2, ...)`, `aggregate_examples(low, high)`. Используй фактические параметры/арифметику/алфавит из решения, не тренировочные константы. Двойной поиск: auto/direct/compose; длина 192–256 часто полезна, но никогда не превышай ограничения задачи. `not_found` не доказывает отсутствия коллизий.
+- Регистрируй TOOLS и диспетчеризацию tool_call в Session после согласования с core; соблюдай call budget и ограничивай обратную связь. Пока модуль автономен. Не передавай все стратегии в каждый запрос: используй релевантные detect-подсказки.
+- `verified_collision` подтверждает только математическое совпадение хешей. Преобразуй пару в допустимый stdin и проверь существующим judge с предоставленным эталоном/чекером; только он может подтвердить WA/RE/CPU TLE.
+- Проверка: `python -m unittest discover -s anti_hash -v`. Не запускай платный benchmark для этой проверки.
+
 ## Протокол агента
 
 Targeted search: модель возвращает JSON object с hypothesis и 1..3 calls, например:

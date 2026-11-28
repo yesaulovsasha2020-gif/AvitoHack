@@ -1,0 +1,85 @@
+[
+  {
+    "id": "rolling_birthday",
+    "signals": [
+      "rolling",
+      "polynomial",
+      "hash",
+      "хеш",
+      "hashes",
+      "hashed",
+      "rolling_hash",
+      "polyhash",
+      "hash1",
+      "hash2"
+    ],
+    "hint": "For fixed base/modulus, use equal-length distinct strings with equal polynomial hashes. The birthday search is bounded and may fail. Match the encoding and alphabet to the target.",
+    "source": "https://codeforces.com/blog/entry/60442",
+    "tool": "find_hash_collision"
+  },
+  {
+    "id": "overflow_thue_morse",
+    "signals": [
+      "uint64_t",
+      "unsigned long long",
+      "ull",
+      "2^64",
+      "overflow"
+    ],
+    "hint": "For unsigned overflow hashes, complementary Thue-Morse strings can collide even with variable base. Verify the pair using the actual arithmetic and respect the allowed input length.",
+    "source": "https://codeforces.com/blog/entry/60442",
+    "tool": "find_hash_collision"
+  },
+  {
+    "id": "multiple_hashes",
+    "signals": [
+      "double hash",
+      "double_hash",
+      "hash1",
+      "hash2",
+      "mod1",
+      "mod2",
+      "hash_1",
+      "hash_2",
+      "mod_1",
+      "mod_2",
+      "base1",
+      "base2"
+    ],
+    "hint": "Verify collisions in both polynomial components. Use bounded direct search or compose equal-length blocks colliding in one hash and search the other. Composition often requires longer strings; respect the allowed input length. Lattice reduction is not implemented.",
+    "source": "https://codeforces.com/blog/entry/129538",
+    "tool": "find_double_hash_collision"
+  },
+  {
+    "id": "unordered_container",
+    "signals": [
+      "unordered_map",
+      "unordered_set"
+    ],
+    "hint": "Hash containers can have implementation-dependent worst-case performance. Compare permitted distributions, sizes and duplicates under the actual isolated judge; confirm CPU TLE, not wall timeout.",
+    "source": "https://codeforces.com/blog/entry/62393",
+    "tool": null
+  },
+  {
+    "id": "xor_aggregate",
+    "signals": [
+      "xor",
+      "^=",
+      "bit_xor"
+    ],
+    "hint": "Equal repeated elements cancel under XOR. Distinct equal-length multisets can share the same XOR; only useful when the compared property distinguishes these multisets.",
+    "source": null,
+    "tool": "aggregate_examples"
+  },
+  {
+    "id": "sum_aggregate",
+    "signals": [
+      "sum",
+      "accumulate",
+      "checksum"
+    ],
+    "hint": "Distinct multisets can have the same sum and length. Check whether the solution incorrectly treats this summary as a unique representation.",
+    "source": null,
+    "tool": "aggregate_examples"
+  }
+]
