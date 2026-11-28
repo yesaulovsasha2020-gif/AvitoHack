@@ -25,7 +25,7 @@ from .quota import Quota, QuotaExceeded
 from .session import Session, trace_append, bounded, dump
 
 
-DEFAULTS=dict(task_output=20000,task_input=60000,setup_output=5000,
+DEFAULTS=dict(task_output=20000,task_input=60000,task_total=35000,setup_output=5000,
               solution_output=6000,setup_rounds=2,first_rounds=2,max_rounds=6,
               max_tokens=1600,random_tests=128,batch=32,bootstrap_tests=24,
               rag_tests=24,auto_seconds=180,max_tests=192,max_calls=40,
@@ -45,7 +45,7 @@ def config_for(tasks,targets,manifest,trust,**opts):
         for pid in ids:
             if "oracle" not in tasks[pid].supplied:
                 raise ValueError(f"{pid}: benchmark requires an organizer-supplied reference (oracle)")
-    for k in ("task_output","task_input","setup_output","solution_output","setup_rounds",
+    for k in ("task_output","task_input","task_total","setup_output","solution_output","setup_rounds",
               "first_rounds","max_rounds","max_tokens","batch","max_tests",
               "max_calls","auto_seconds","max_time"):
         if type(cfg[k]) is not int or cfg[k]<1:
@@ -54,7 +54,7 @@ def config_for(tasks,targets,manifest,trust,**opts):
         if type(cfg[k]) is not int or cfg[k]<0:
             raise ValueError("invalid "+k)
     if not (cfg["task_output"]<=200000 and cfg["task_input"]<=1997645
-            and cfg["setup_output"]<=cfg["task_output"] and cfg["solution_output"]<=cfg["task_output"]
+            and cfg["task_total"]<=400000 and cfg["setup_output"]<=cfg["task_output"] and cfg["solution_output"]<=cfg["task_output"]
             and cfg["first_rounds"]<=cfg["max_rounds"]<=100
             and cfg["setup_rounds"]<=8 and cfg["max_tokens"]<=4096
             and cfg["batch"]<=64 and cfg["bootstrap_tests"]<=64 and cfg["rag_tests"]<=64
@@ -91,7 +91,7 @@ class ScopedQuota:
         for scope,limits in self.scopes.items():
             if limits:
                 usage=self.quota.scoped_summary(scope)
-                result[scope.rsplit(":",1)[-1]]={k:max(0,v-usage[k]) for k,v in limits.items()}
+                result[scope.rsplit(":",1)[-1]]={k:max(0,v-(usage["input"]+usage["output"] if k=="total" else usage[k])) for k,v in limits.items()}
         return result
 
 
@@ -105,7 +105,7 @@ def scope_for(root,pid):
 
 def quota_for(root,pid,cfg,quota,phase):
     task=scope_for(root,pid)
-    limits={scope_root(root):{},task:{"input":cfg["task_input"],"output":cfg["task_output"]}}
+    limits={scope_root(root):{},task:{"input":cfg["task_input"],"output":cfg["task_output"],"total":cfg.get("task_total",35000)}}
     if phase=="setup":
         limits[task+":setup"]={"output":cfg["setup_output"]}
     else:
@@ -560,6 +560,7 @@ def make_report(root,tasks,cfg,quota,stop):
     selected={pid:tasks[pid] for pid in cfg["targets"]}
     report={"stop_reason":stop,"kind":cfg["kind"],"config":cfg,
             "run_usage":quota.scoped_summary(scope_root(root)),"global_quota":quota.summary(),
+            "benchmark_quota":quota.benchmark_summary(),
             "tasks":{},"tools":{}}
     total=Counter()
     all_tools=Counter()
@@ -620,6 +621,7 @@ def make_report(root,tasks,cfg,quota,stop):
            f"Stop: {stop} | dataset: {cfg['kind']}",
            f"Verified: {total['verified']} / {sum(total.values())}; provisional: {total['candidate']}; unsolved: {total['unsolved']}",
            f"Qwen usage (this run, including reservations): {report['run_usage']['input']} input / {report['run_usage']['output']} output; {report['run_usage']['requests']} requests",
+           f"All benchmark runs combined: {report['benchmark_quota']['total']} / {report['benchmark_quota']['limit']} tokens; left: {report['benchmark_quota']['left']}",
            "", "## Tool usage","", "| Origin / tool | Calls |","|---|---:|"]
     lines.extend(f"| {k} | {v} |" for k,v in sorted(all_tools.items()))
     for pid,d in report["tasks"].items():
@@ -657,7 +659,9 @@ def execute(root,tasks,cfg,quota,*,wall_seconds=3600,chat=None,notify=print):
     with run_lock(root):
         plan=root/"benchmark-plan.json"
         if plan.exists():
-            if json.loads(plan.read_text())!=cfg:
+            previous=json.loads(plan.read_text())
+            previous.setdefault("task_total",35000)
+            if previous!=cfg:
                 raise ValueError("benchmark plan changed; use a new run directory")
         else:
             if any((root/x).exists() for x in ("plan.json","checks.jsonl","sessions","tasks")):

@@ -28,6 +28,36 @@ class BenchmarkTests(unittest.TestCase):
         value=parse_setup(json.dumps({"validator":None,"generator":{"code":"print('[]')"}}))
         self.assertEqual(value["generator"],"print('[]')")
 
+    def test_combined_quota_across_benchmark_directories(self):
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as name:
+            path=Path(name)/"quota.json"
+            q=Quota(path,output_limit=10000)
+            # Previous unrelated development requests do not count against this benchmark.
+            key,_=q.reserve([],100)
+            q.settle(key,{"prompt_tokens":100,"completion_tokens":20})
+            with patch("agent.quota.BENCHMARK_TOTAL_LIMIT",1300):
+                key,_=q.reserve([],100,scopes={"benchmark:old":{}})
+                q.settle(key,{"prompt_tokens":600,"completion_tokens":100})
+                q=Quota(path,output_limit=10000)
+                key,cap=q.reserve([],1000,scopes={"benchmark:new":{}})
+                self.assertEqual(cap,86)
+                q.settle(key)
+                self.assertEqual(q.benchmark_summary()["total"],1300)
+                self.assertEqual(q.benchmark_summary()["left"],0)
+                with self.assertRaisesRegex(QuotaExceeded,"combined benchmark"):
+                    q.reserve([],1,scopes={"benchmark:third":{}})
+    def test_combined_task_scope(self):
+        with tempfile.TemporaryDirectory() as name:
+            q=Quota(Path(name)/"quota.json")
+            limits={"benchmark:run:task:1":{"total":700}}
+            key,cap=q.reserve([],1000,scopes=limits)
+            self.assertEqual(cap,186)
+            q.settle(key)
+            with self.assertRaisesRegex(QuotaExceeded,"scope total"):
+                q.reserve([],1,scopes=limits)
+            self.assertEqual(q.benchmark_summary()["total"],700)
+
     def test_scopes_are_persistent_and_atomic(self):
         with tempfile.TemporaryDirectory() as name:
             path=Path(name)/"quota.json"

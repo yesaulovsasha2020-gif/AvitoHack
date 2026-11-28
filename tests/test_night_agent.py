@@ -107,7 +107,7 @@ class QuotaTests(unittest.TestCase):
             now=[1000]
             q=Quota(Path(name)/"quota.json",clock=lambda:now[0])
             key,_=q.reserve([],10)
-            q.settle(key,{"prompt_tokens":99999,"completion_tokens":1})
+            q.settle(key,{"prompt_tokens":450000-1,"completion_tokens":1})
             with self.assertRaises(QuotaExceeded):
                 q.reserve([],10)
             now[0]+=3601

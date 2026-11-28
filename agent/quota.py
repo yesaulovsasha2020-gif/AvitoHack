@@ -11,8 +11,9 @@ from evaluation.storage import atomic_bytes
 
 DEFAULT_PATH = Path.home()/".local/state/avitohack/night-quota.json"
 OUTPUT_LIMIT = 200_000
+BENCHMARK_TOTAL_LIMIT = 400_000
 INPUT_LIMIT = 1_997_645
-INPUT_HOUR = 100_000
+INPUT_HOUR = 450_000
 OUTPUT_HOUR = 500_000
 
 
@@ -75,12 +76,24 @@ class Quota:
             cap=min(max_tokens,self.output_limit-totals["output"],OUTPUT_HOUR-totals["output_hour"])
             if cap<1:
                 raise QuotaExceeded("output quota exhausted")
+            # Count all real task-oriented benchmark runs, including legacy
+            # benchmark scopes created before the combined cap existed.
+            if any(k.startswith("benchmark:") for k in (scopes or {})):
+                used=sum(r["input"]+r["output"] for r in state["requests"]
+                         if any(k.startswith("benchmark:") for k in r.get("scopes",[])))
+                cap=min(cap,BENCHMARK_TOTAL_LIMIT-used-estimate)
+                if cap<1:
+                    raise QuotaExceeded("combined benchmark quota exhausted")
             # Scope limits are checked atomically with the global reservation.
             # They include uncertain requests and survive restart.
             for scope,limits in (scopes or {}).items():
                 rows=[r for r in state["requests"] if scope in r.get("scopes",[])]
                 if "input" in limits and estimate>limits["input"]-sum(r["input"] for r in rows):
                     raise QuotaExceeded("scope input: "+scope)
+                if "total" in limits:
+                    cap=min(cap,limits["total"]-estimate-sum(r["input"]+r["output"] for r in rows))
+                    if cap<1:
+                        raise QuotaExceeded("scope total: "+scope)
                 if "output" in limits:
                     cap=min(cap,limits["output"]-sum(r["output"] for r in rows))
                     if cap<1:
@@ -91,6 +104,16 @@ class Quota:
                 row["scopes"]=list(scopes)
             state["requests"].append(row)
         return key,cap
+
+    def benchmark_summary(self):
+        with self._locked() as state:
+            rows=[r for r in state["requests"]
+                  if any(k.startswith("benchmark:") for k in r.get("scopes",[]))]
+            inp=sum(r["input"] for r in rows)
+            out=sum(r["output"] for r in rows)
+            return {"input":inp,"output":out,"total":inp+out,"limit":BENCHMARK_TOTAL_LIMIT,
+                    "left":max(0,BENCHMARK_TOTAL_LIMIT-inp-out),
+                    "requests":len(rows),"uncertain":sum(r["status"]!="settled" for r in rows)}
 
     def scoped_summary(self,scope):
         with self._locked() as state:

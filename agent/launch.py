@@ -242,6 +242,7 @@ def preflight():
         except Exception as exc:
             result["retrieval"]["error"]=type(exc).__name__
     result["quota"]=Quota().summary()
+    result["benchmark_quota"]=Quota().benchmark_summary()
     result["ready"]=result["sdk_available"] and result["api_key_configured"] and result["sandbox_ok"]
     return result
 
