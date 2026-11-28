@@ -1,0 +1,40 @@
+{
+  "counted_names_and_indices": {
+    "sample_shaped": {
+      "raw": 48,
+      "valid_unique": 0,
+      "max_size": 0,
+      "size_levels": []
+    },
+    "declared_shape": {
+      "raw": 48,
+      "valid_unique": 48,
+      "max_size": 64,
+      "size_levels": [
+        2,
+        4,
+        16,
+        64
+      ]
+    }
+  },
+  "connected_simple_graph_with_tail": {
+    "sample_shaped": {
+      "raw": 48,
+      "valid_unique": 0,
+      "max_size": 0,
+      "size_levels": []
+    },
+    "declared_shape": {
+      "raw": 36,
+      "valid_unique": 36,
+      "max_size": 32,
+      "size_levels": [
+        3,
+        4,
+        16,
+        32
+      ]
+    }
+  }
+}

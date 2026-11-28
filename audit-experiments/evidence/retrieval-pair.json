@@ -1,9 +1,51 @@
 {
+  "query_lengths": {
+    "1": {
+      "query_tokens_without_cut": 298,
+      "hints_tokens_without_cut": 6
+    },
+    "2": {
+      "query_tokens_without_cut": 99,
+      "hints_tokens_without_cut": 15
+    },
+    "3": {
+      "query_tokens_without_cut": 1047,
+      "hints_tokens_without_cut": 6
+    },
+    "4": {
+      "query_tokens_without_cut": 207,
+      "hints_tokens_without_cut": 20
+    },
+    "5": {
+      "query_tokens_without_cut": 323,
+      "hints_tokens_without_cut": 6
+    },
+    "6": {
+      "query_tokens_without_cut": 269,
+      "hints_tokens_without_cut": 6
+    },
+    "7": {
+      "query_tokens_without_cut": 396,
+      "hints_tokens_without_cut": 6
+    },
+    "8": {
+      "query_tokens_without_cut": 320,
+      "hints_tokens_without_cut": 19
+    },
+    "9": {
+      "query_tokens_without_cut": 225,
+      "hints_tokens_without_cut": 12
+    },
+    "10": {
+      "query_tokens_without_cut": 168,
+      "hints_tokens_without_cut": 14
+    }
+  },
   "embedding": {
-    "init_s": 0.4729,
+    "init_s": 0.602,
     "tasks": {
       "1": {
-        "wall_s": 0.0353,
+        "wall_s": 0.036,
         "selected": 23,
         "by_kind": {
           "adapted": 23
@@ -25,7 +67,7 @@
         "hints_directly_valid": 0
       },
       "2": {
-        "wall_s": 0.0624,
+        "wall_s": 0.0658,
         "selected": 24,
         "by_kind": {
           "adapted": 24
@@ -47,7 +89,7 @@
         "hints_directly_valid": 0
       },
       "3": {
-        "wall_s": 0.0349,
+        "wall_s": 0.0347,
         "selected": 0,
         "by_kind": {},
         "not_in_official_samples": 0,
@@ -67,7 +109,7 @@
         "hints_directly_valid": 0
       },
       "4": {
-        "wall_s": 0.0759,
+        "wall_s": 0.0694,
         "selected": 0,
         "by_kind": {},
         "not_in_official_samples": 0,
@@ -87,7 +129,7 @@
         "hints_directly_valid": 0
       },
       "5": {
-        "wall_s": 0.032,
+        "wall_s": 0.0323,
         "selected": 11,
         "by_kind": {
           "adapted": 11
@@ -109,7 +151,7 @@
         "hints_directly_valid": 0
       },
       "6": {
-        "wall_s": 0.0317,
+        "wall_s": 0.0331,
         "selected": 0,
         "by_kind": {},
         "not_in_official_samples": 0,
@@ -129,7 +171,7 @@
         "hints_directly_valid": 0
       },
       "7": {
-        "wall_s": 0.0338,
+        "wall_s": 0.032,
         "selected": 1,
         "by_kind": {
           "direct": 1
@@ -151,7 +193,7 @@
         "hints_directly_valid": 0
       },
       "8": {
-        "wall_s": 0.0748,
+        "wall_s": 0.0714,
         "selected": 0,
         "by_kind": {},
         "not_in_official_samples": 0,
@@ -171,7 +213,7 @@
         "hints_directly_valid": 0
       },
       "9": {
-        "wall_s": 0.0663,
+        "wall_s": 0.0591,
         "selected": 24,
         "by_kind": {
           "adapted": 24
@@ -193,7 +235,7 @@
         "hints_directly_valid": 0
       },
       "10": {
-        "wall_s": 0.0656,
+        "wall_s": 0.0605,
         "selected": 14,
         "by_kind": {
           "direct": 8,
@@ -218,10 +260,10 @@
     }
   },
   "lexical": {
-    "init_s": 0.3573,
+    "init_s": 0.3478,
     "tasks": {
       "1": {
-        "wall_s": 0.0263,
+        "wall_s": 0.0259,
         "selected": 21,
         "by_kind": {
           "adapted": 21
@@ -237,7 +279,7 @@
         "hints_directly_valid": 0
       },
       "2": {
-        "wall_s": 0.0495,
+        "wall_s": 0.0503,
         "selected": 11,
         "by_kind": {
           "adapted": 11
@@ -259,7 +301,7 @@
         "hints_directly_valid": 0
       },
       "3": {
-        "wall_s": 0.0628,
+        "wall_s": 0.0616,
         "selected": 0,
         "by_kind": {},
         "not_in_official_samples": 0,
@@ -279,7 +321,7 @@
         "hints_directly_valid": 0
       },
       "4": {
-        "wall_s": 0.061,
+        "wall_s": 0.0597,
         "selected": 9,
         "by_kind": {
           "direct": 3,
@@ -302,7 +344,7 @@
         "hints_directly_valid": 0
       },
       "5": {
-        "wall_s": 0.0248,
+        "wall_s": 0.0244,
         "selected": 18,
         "by_kind": {
           "adapted": 18
@@ -318,7 +360,7 @@
         "hints_directly_valid": 0
       },
       "6": {
-        "wall_s": 0.0216,
+        "wall_s": 0.0229,
         "selected": 0,
         "by_kind": {},
         "not_in_official_samples": 0,
@@ -338,7 +380,7 @@
         "hints_directly_valid": 0
       },
       "7": {
-        "wall_s": 0.0329,
+        "wall_s": 0.0321,
         "selected": 0,
         "by_kind": {},
         "not_in_official_samples": 0,
@@ -352,7 +394,7 @@
         "hints_directly_valid": 0
       },
       "8": {
-        "wall_s": 0.0599,
+        "wall_s": 0.059,
         "selected": 0,
         "by_kind": {},
         "not_in_official_samples": 0,
@@ -372,7 +414,7 @@
         "hints_directly_valid": 0
       },
       "9": {
-        "wall_s": 0.0469,
+        "wall_s": 0.0454,
         "selected": 24,
         "by_kind": {
           "adapted": 24
@@ -394,7 +436,7 @@
         "hints_directly_valid": 0
       },
       "10": {
-        "wall_s": 0.0458,
+        "wall_s": 0.0438,
         "selected": 14,
         "by_kind": {
           "direct": 8,

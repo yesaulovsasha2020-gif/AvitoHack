@@ -1,5 +1,4 @@
 """Compare retrieval on the same DB. Read-only; no Qwen and no judge execution."""
-from collections import Counter
 import json
 from pathlib import Path
 import time
@@ -32,7 +31,16 @@ def measure(searcher):
 
 
 def main():
-    result={}
+    from tokenizers import Tokenizer
+    tokenizer=Tokenizer.from_file(str(rag.ROOT/'model/tokenizer.json'))
+    tokenizer.no_truncation()
+    tokenizer.no_padding()
+    lengths={}
+    for pid in range(1,11):
+        query,hints,_,_=rag.query_features(load_task(pid).statement)
+        lengths[str(pid)]={'query_tokens_without_cut':len(tokenizer.encode('query: '+query).ids),
+                           'hints_tokens_without_cut':len(tokenizer.encode('query: '+hints).ids)}
+    result={'query_lengths':lengths}
     for kind in ('embedding','lexical'):
         start=time.monotonic()
         if kind=='embedding':
