@@ -65,6 +65,13 @@ python -m retrieval.setup --lexical-only --skip-codeflaws
 - `verified_collision` подтверждает только математическое совпадение хешей. Преобразуй пару в допустимый stdin и проверь существующим judge с предоставленным эталоном/чекером; только он может подтвердить WA/RE/CPU TLE.
 - Проверка: `python -m unittest discover -s anti_hash -v`. Не запускай платный benchmark для этой проверки.
 
+## Local Code Mode: контракт и ревью
+
+- `code_mode/` — ограниченный JSON-план (не MCP/Cloudflare, не eval/exec). Включение только `AVITOHACK_CODE_MODE=1` или явный параметр Session. Benchmark фиксирует режим; не смешивай baseline и эксперимент в одном run.
+- Реестр Session содержит code_mode и math tools при opt-in. Разрешены 1–4 последовательных шага из find_hash_collision, find_double_hash_collision, aggregate_examples, try_test, try_tests; ссылки $ref, конкатенация $concat, условие when. Не добавляй произвольные shell/JS/Python execution или доступ к секретам.
+- Вложенные шаги проходят через Session.call, сохраняют бюджет, trace и доверенный judge; внешний план тоже расходует call. Не засчитывай math found как verified. Отключённые RAG/Coverage нельзя вызвать из плана.
+- Тесты: `python -m unittest discover -s code_mode -v`; opt-in Docker: `AVITOHACK_TEST_CODE_MODE_DOCKER=1 python -m unittest discover -s code_mode -v`. [README](code_mode/README.md), [отчёт и checklist независимого ревью](code_mode/REVIEW.md). Реальный API только после явного разрешения.
+
 ## Протокол агента
 
 Targeted search: модель возвращает JSON object с hypothesis и 1..3 calls, например:

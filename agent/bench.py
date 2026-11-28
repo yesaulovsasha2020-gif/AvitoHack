@@ -7,6 +7,7 @@ The existing sandbox, quota, corpus and tool registry remain authoritative.
 import argparse
 from collections import Counter
 import json
+import os
 from pathlib import Path
 import time
 
@@ -38,6 +39,11 @@ STRESS_TOOL=('Run the task-shared installed generator in Docker with '
 
 def config_for(tasks,targets,manifest,trust,**opts):
     cfg=dict(DEFAULTS,**opts)
+    mode=cfg.pop("code_mode",os.environ.get("AVITOHACK_CODE_MODE")=="1")
+    if type(mode) is not bool:
+        raise ValueError("code_mode must be boolean")
+    if mode:
+        cfg["code_mode"]=True
     ids=targets or list(tasks)
     if len(set(ids))!=len(ids) or any(pid not in tasks for pid in ids):
         raise ValueError("benchmark selectors must be distinct task IDs, not solution IDs")
@@ -162,7 +168,8 @@ def session_for(root,task,sid,cfg,mode,deadline):
     s=cls(root,sid,task=task,mode=mode,share=True,
           max_tests=max(256,cfg["random_tests"]+cfg["bootstrap_tests"]+cfg["rag_tests"]+64) if auto else cfg["max_tests"],
           max_calls=min(1000,max(40,cfg["random_tests"]+16)) if auto else cfg["max_calls"],
-          max_time=cfg["auto_seconds"] if auto else cfg["max_time"])
+          max_time=cfg["auto_seconds"] if auto else cfg["max_time"],
+          code_mode=cfg.get("code_mode",False))
     s.skip_solved=True
     s.skip_candidates=cfg["stop_on_candidate"]
     s.hard_deadline=deadline

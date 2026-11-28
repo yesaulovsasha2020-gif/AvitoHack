@@ -4,6 +4,7 @@ Only trusted evaluation code runs on the host. Candidate code and generated
 Python run through the existing Docker sandbox, never through exec/eval here.
 """
 import json
+import os
 import re
 import time
 from pathlib import Path
@@ -59,7 +60,7 @@ def bounded(value,limit=MAX_FEEDBACK):
 
 class Session:
     def __init__(self,run_dir,solution_id,*,mode="manual",max_tests=96,max_calls=32,
-                 max_time=240,share=True,task=None):
+                 max_time=240,share=True,task=None,code_mode=None):
         if not re.fullmatch(r"[1-9][0-9]{0,5}-[1-9][0-9]{0,5}",solution_id):
             raise ValueError("invalid solution ID")
         if mode not in ("manual","qwen"):
@@ -68,6 +69,15 @@ class Session:
             raise ValueError("bad session limits")
         self.task = task if task is not None else load_task(solution_id.split("-")[0])
         self.tools = dict(TOOLS)
+        self.code_mode_enabled = (os.environ.get("AVITOHACK_CODE_MODE") == "1"
+                                  if code_mode is None else code_mode)
+        if type(self.code_mode_enabled) is not bool:
+            raise ValueError("code_mode must be boolean")
+        if self.code_mode_enabled:
+            from anti_hash import TOOLS as math_tools
+            from code_mode import DESCRIPTION
+            self.tools.update(math_tools)
+            self.tools["code_mode"] = DESCRIPTION
         if not callable(self.task.judge.get("validator")):
             self.tools.pop("neighbor_search",None)
         self.problem = self.task.agent_problem(solution_id)
@@ -81,6 +91,8 @@ class Session:
         self.trace_path = folder/"trace.jsonl"
         config = dict(fingerprint=self.task.fingerprint(self.solution),mode=mode,
                       share=share,max_tests=max_tests,max_calls=max_calls,max_time=max_time)
+        if self.code_mode_enabled:
+            config["code_mode"] = True
         if self.state_path.exists():
             self.state = json.loads(self.state_path.read_text(encoding="utf-8"))
             if self.state["config"] != config:
@@ -281,6 +293,19 @@ class Session:
         return self._batch([{"stdin":s} for s in result],True,"neighbor_search",start)
 
     def _dispatch(self,name,args,start):
+        if self.code_mode_enabled:
+            from anti_hash import TOOLS as math_tools, tool_call
+            if name in math_tools and name in self.tools:
+                return tool_call(name,args)
+            if name=="code_mode" and name in self.tools:
+                from code_mode import execute
+                return execute(args,lambda tool,params:self.call(
+                    tool,params,origin=self.call_origin),
+                    enabled=self.tools,available=lambda: self.available() and
+                    time.monotonic()<getattr(self,"hard_deadline",float("inf")),
+                    solved=lambda:self.solved)
+        elif name=="code_mode" or name in ("find_hash_collision","find_double_hash_collision","aggregate_examples"):
+            raise ToolInputError("Code Mode is disabled")
         if name=="stress_test" and hasattr(self,"benchmark_generator"):
             from .generator import generate
             if set(args)-{"seed","count","stop_on_hit"}:
@@ -366,6 +391,7 @@ class Session:
         if not self.available():
             return {"status":"budget_exceeded",**self.budget()}
         start=time.monotonic()
+        active_before=self.state["active_s"]
         self.state["calls"]+=1
         self.call_origin=origin
         self.save()
@@ -380,7 +406,11 @@ class Session:
         except Exception as exc:
             result={"status":"tool_error","reason":type(exc).__name__}
         finally:
-            self.state["active_s"]+=time.monotonic()-start
+            elapsed=time.monotonic()-start
+            if name=="code_mode":
+                nested=self.state["active_s"]-active_before
+                elapsed=max(0.0,elapsed-nested)
+            self.state["active_s"]+=elapsed
             self.save()
         result=bounded(result)
         result["budget"]=self.budget()

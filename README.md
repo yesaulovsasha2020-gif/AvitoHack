@@ -71,6 +71,17 @@ echo '{"base1":31,"mod1":1000000007,"base2":37,"mod2":1000000009,"length":192,"s
 
 JSON-интерфейс для интеграции готов; регистрация в основном агенте ещё не выполнена. Пара строк — кандидат, не подтверждённый WA. Смотри [README модуля](anti_hash/README.md) для параметров и [AGENTS.md](AGENTS.md) для инструкций интеграции.
 
+## Local Code Mode (экспериментальный)
+
+[code_mode/](code_mode/README.md) связывает до четырёх разрешённых вызовов за один ответ Qwen: например, математическая коллизия → форматирование stdin → проверка. Без произвольного исполнения кода на хосте и без Cloudflare. Режим выключен по умолчанию; включается через `AVITOHACK_CODE_MODE=1`. Для новой независимой конфигурации:
+
+```bash
+AVITOHACK_CODE_MODE=1 ./run-night benchmark plan --run results/code-mode-ab
+python -m unittest discover -s code_mode -v
+```
+
+Реальный эффект на токены и score не измерен. [Отчёт для ревью](code_mode/REVIEW.md).
+
 ## Результаты и логи
 
 В каталоге `results/benchmark-final/`:
