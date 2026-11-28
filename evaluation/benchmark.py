@@ -56,23 +56,38 @@ def export(tasks,store,output):
     """Always recheck chosen tests with current judge before writing flat ZIP."""
     entries = {}
     rejected = []
+    details = {}
     for task in tasks:
         for s in task.solutions:
             for record in store.verified(task,s):
-                stdin = store.read_input(task.id,record["input_hash"])
+                try:
+                    stdin = store.read_input(task.id,record["input_hash"])
+                except (OSError,ValueError) as exc:
+                    rejected.append(s["id"])
+                    details.setdefault(s["id"],{"rejected":[]})["rejected"].append(
+                        {"input_hash":record["input_hash"],"reason":type(exc).__name__})
+                    continue
                 row = check_group(task,stdin,store,solution_id=s["id"],fresh=True,
                                   strategy="export_recheck")[s["id"]]
                 if row["status"]=="verified" and row.get("verdict") in SCORING:
                     entries[s["id"]+".in"] = stdin.encode("utf-8")
+                    details.setdefault(s["id"],{"rejected":[]})["selected"]={
+                        "input_hash":row["input_hash"],"verdict":row["verdict"],
+                        "input_bytes":row["input_bytes"]}
                     break
                 rejected.append(s["id"])
+                details.setdefault(s["id"],{"rejected":[]})["rejected"].append(
+                    {"input_hash":record["input_hash"],"status":row["status"],
+                     "verdict":row.get("verdict"),"reason":row.get("reason")})
     data = io.BytesIO()
     with zipfile.ZipFile(data,"w",compression=zipfile.ZIP_DEFLATED) as zipf:
         for name,stdin in sorted(entries.items()):
-            zipf.writestr(name,stdin)
+            info=zipfile.ZipInfo(name,date_time=(1980,1,1,0,0,0))
+            info.compress_type=zipfile.ZIP_DEFLATED
+            zipf.writestr(info,stdin)
     atomic_bytes(output,data.getvalue())
     return {"zip":str(output),"entries":sorted(entries),"count":len(entries),
-            "failed_rechecks":rejected}
+            "failed_rechecks":rejected,"details":details}
 
 
 def show_result(rows):
