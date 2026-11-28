@@ -109,12 +109,25 @@ def execute(src,stdin,*,timeout=8,memory=256):
     return sandbox.run(src["code"],src["language"],stdin,timeout_s=timeout,memory_mb=memory)
 
 
-def validator_result(src,stdin):
+def validator_details(src,stdin):
+    """Same exact VALID/INVALID stdout protocol; optional reason on stderr."""
     r=execute(src,stdin)
     if r["status"]!="OK":
-        return None
+        return None,None
     token=r.get("stdout","").strip()
-    return True if token=="VALID" else False if token=="INVALID" else None
+    valid=True if token=="VALID" else False if token=="INVALID" else None
+    reason=None
+    if valid is False:
+        for line in (r.get("stderr") or "").splitlines():
+            if line.startswith("VALIDATOR_REASON:"):
+                reason=line[len("VALIDATOR_REASON:"):].strip()[:240] or None
+                if reason:
+                    break
+    return valid,reason
+
+
+def validator_result(src,stdin):
+    return validator_details(src,stdin)[0]
 
 
 def token_equal(a,b):
@@ -159,18 +172,25 @@ def verify_scripts(task,scripts,comparison):
             "checks":checks}
 
 
-def validity(task,stdin,generated):
+def validity(task,stdin,generated,*,detail=None):
+    def validate(src):
+        if detail is None:
+            return validator_result(src,stdin)
+        value,reason=validator_details(src,stdin)
+        if reason is not None:
+            detail["validator_reason"]=reason
+        return value
     if sample_for(task,stdin) is not None:
         return "official_sample"
     if "validator" in task.supplied:
-        r=validator_result(task.supplied["validator"],stdin)
+        r=validate(task.supplied["validator"])
         if r is False:
             return "invalid" if task.trusted else "provisional_invalid"
         if r is True:
             return "trusted_validator" if task.trusted else "provisional_validator"
         return "unknown"
     if "validator" in generated:
-        r=validator_result(generated["validator"],stdin)
+        r=validate(generated["validator"])
         return "provisional_validator" if r is True else "provisional_invalid" if r is False else "unknown"
     return "unknown"
 
@@ -200,21 +220,25 @@ def expected_output(task,stdin,generated):
     return a["stdout"],"provisional_oracle"
 
 
-def prepare_evidence(task,stdin,generated):
+def prepare_evidence(task,stdin,generated,*,detail=None):
     """Reuse validator/oracle runs across all solutions of one task/input."""
-    valid=validity(task,stdin,generated)
+    valid=validity(task,stdin,generated,detail=detail)
     if valid in ("invalid","provisional_invalid"):
         return valid,None,"unknown"
     expected,origin=expected_output(task,stdin,generated)
     return valid,expected,origin
 
 
-def check_external(task,solution,stdin,generated,*,prepared=None):
-    valid,expected,origin=prepared if prepared is not None else prepare_evidence(task,stdin,generated)
+def check_external(task,solution,stdin,generated,*,prepared=None,validation_detail=None):
+    detail={} if validation_detail is None else validation_detail
+    valid,expected,origin=prepared if prepared is not None else prepare_evidence(task,stdin,generated,detail=detail)
     ev={"validity":valid,"expected_source":origin}
     if valid in ("invalid","provisional_invalid"):
-        return dict(status="invalid" if valid=="invalid" else "candidate",
+        result=dict(status="invalid" if valid=="invalid" else "candidate",
                     reason=valid,evidence=ev)
+        if detail.get("validator_reason"):
+            result["validator_reason"]=detail["validator_reason"]
+        return result
     comparison=task.judge["comparison"]
     inferred=comparison!="tokens" and generated.get("comparison")=="tokens"
     checker=task.supplied.get("checker") or generated.get("checker")

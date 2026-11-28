@@ -212,7 +212,8 @@ def execute(args, call, *, enabled=ALLOWED_TOOLS, available=lambda:True,
     response={"status":status,"steps":summaries,"last_tool":last_tool}
     # Preserve the actual judge feedback / collision pair, not all intermediate data.
     for field in ("verdict","input_id","input_preview","actual","expected","checked",
-                  "counts","verified_solutions","reason","hashes","strings","method",
+                  "counts","requested","produced","unique","unprocessed_unique","invalid_example",
+                  "input_format_hint","validation_status","verified_solutions","reason","hashes","strings","method",
                   "attempts","examples","verified_collision","hits","all_verified_solutions",
                   "candidate_count","samples","evidence","cpu_s","stderr","previous_status"):
         if field in last:

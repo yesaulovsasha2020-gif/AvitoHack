@@ -333,6 +333,9 @@ def install_generator(root,task,s,code):
         counts={"valid":0,"invalid":0,"unknown":0}
         for index,text in enumerate(unique_cases,1):
             value=validate(text)
+            from evaluation.validation_feedback import ValidationResult
+            if isinstance(value,ValidationResult):
+                value=bool(value)
             kind="valid" if value is True else "invalid" if value is False else "unknown"
             counts[kind]+=1
             if kind=="valid":

@@ -156,3 +156,7 @@ git diff --check
 Актуальная сборка объединяет audit-fixes, локальный Code Mode и stress-toolkit. [Состав, проверки, ограничения и новый release-бенчмарк](reports/release-integrated/README.md). Архивный результат 31/50 находится в [отдельной папке](reports/benchmark-31-of-50/README.md).
 
 `--compact-tools` — экспериментальный сокращённый каталог модели; сохраняет релевантные math tools и включённую диагностику. По умолчанию используется полный каталог.
+
+### Обратная связь проверки входов
+
+Результаты инструментов содержат числа requested/produced/unique, counts.valid/invalid/duplicate/verified/unknown и unprocessed_unique. При отказе валидатора агент получает один компактный invalid_example с input_id, коротким stdin или preview и явной причиной, если она предоставлена. Если валидатор возвращает только bool, конкретная причина неизвестна. Каждый элемент списка generate() должен содержать один полный stdin. Judge, trust и критерии verified не изменены; детали в BENCHMARK.md.

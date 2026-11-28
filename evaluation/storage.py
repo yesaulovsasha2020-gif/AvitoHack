@@ -33,7 +33,7 @@ def short(value,limit=1000):
 
 
 def compact(result):
-    info = {k:result[k] for k in ("status","verdict","reason","evidence") if k in result}
+    info = {k:result[k] for k in ("status","verdict","reason","evidence","validator_reason") if k in result}
     for key in ("actual","expected"):
         if key in result:
             info[key] = short(result[key])

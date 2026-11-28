@@ -9,6 +9,7 @@ from evaluation.dataset import digest
 from evaluation.external import (source, verify_scripts, validity, check_external, prepare_evidence)
 from evaluation.storage import SCORING, atomic_bytes, short
 from .session import Session, ToolInputError, dump
+from .check_feedback import annotate
 
 ACCEPTED_VALIDITY = {"official_sample","trusted_validator","provisional_validator"}
 
@@ -112,14 +113,15 @@ class ExternalSession(Session):
                     ev.get("validity") in ACCEPTED_VALIDITY and
                     ev.get("expected_source") not in ("unknown","oracle_failed","oracle_disagreement"))))
             if reusable:
-                return {"status":"duplicate","previous_status":previous["status"],
+                return annotate({"status":"duplicate","previous_status":previous["status"],
                         "verdict":previous.get("verdict"),"evidence":ev,
                         "input_id":digest(stdin),"input_preview":short(stdin,350),
                         "reason":"already checked with this judge revision",
-                        "verified_solutions":{}}
+                        "verified_solutions":{}},previous,stdin)
         self._consume_test()
         checked={}
         prepared=None
+        detail={}
         solutions=self.task.solutions if self.state["config"]["share"] else [self.solution]
         for s in solutions:
             old=self.store.lookup(self.task,s,stdin)
@@ -137,21 +139,21 @@ class ExternalSession(Session):
                 checked[s["id"]]=old
                 continue
             if prepared is None:
-                prepared=prepare_evidence(self.task,stdin,generated)
-            result=check_external(self.task,s,stdin,generated,prepared=prepared)
+                prepared=prepare_evidence(self.task,stdin,generated,detail=detail)
+            result=check_external(self.task,s,stdin,generated,prepared=prepared,validation_detail=detail)
             result.setdefault("evidence",{})["judge_revision"]=revision
             if result["evidence"].get("validity")=="provisional_validator":
                 result["evidence"]["sample_check"]=self.state.get("judge_sample_check")
             checked[s["id"]]=self.store.append(self.task,s,stdin,result,strategy=self.check_strategy(strategy))
         target=checked[self.id]
         verdicts={sid:r.get("verdict") for sid,r in checked.items() if r["status"]=="verified"}
-        return {"status":target["status"],"verdict":target.get("verdict"),
+        return annotate({"status":target["status"],"verdict":target.get("verdict"),
                 "input_id":target["input_hash"],"input_preview":short(stdin,350),
                 "actual":short(target.get("actual"),700),"expected":short(target.get("expected"),700),
                 "cpu_s":target.get("execution",{}).get("cpu_s"),
                 "stderr":short(target.get("execution",{}).get("stderr"),400),
                 "reason":target.get("reason"),"evidence":target.get("evidence"),
-                "verified_solutions":verdicts}
+                "verified_solutions":verdicts},target,stdin)
 
     @property
     def has_candidate(self):
@@ -164,9 +166,11 @@ class ExternalSession(Session):
     def _run_solution(self,stdin):
         self._consume_test()
         key=self.store.save_input(self.task.id,stdin)
-        valid=self._valid(stdin)
+        detail={}
+        valid=validity(self.task,stdin,self.generated,detail=detail)
         if valid=="invalid":
-            return {"status":"invalid","input_id":key}
+            record={"status":"invalid","input_id":key,"evidence":{"validity":valid},**detail}
+            return annotate(dict(record),record,stdin)
         r=sandbox.run(self.problem["code"],self.problem["language"],stdin,
                       timeout_s=self.problem["time_limit_s"],memory_mb=self.problem["memory_limit_mb"])
         return dict(input_id=key,validity=valid,status=r["status"],stdout=short(r.get("stdout"),800),

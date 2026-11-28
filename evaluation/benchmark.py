@@ -10,6 +10,7 @@ import sys
 from sandbox import check_all
 from .dataset import load_task, examples
 from .storage import RunStore, atomic_bytes, SCORING
+from .validation_feedback import explicit_reason
 
 
 def check_group(task,stdin,store,*,solution_id=None,strategy="manual",fresh=False,
@@ -28,9 +29,24 @@ def check_group(task,stdin,store,*,solution_id=None,strategy="manual",fresh=Fals
         else:
             pending.append(s)
     if pending:
-        checked = check_all(task.judge,stdin,pending,workers=workers)
+        # Capture an optional explanation during the same validation call.
+        # The sandbox judge still receives the original boolean decision.
+        judge = task.judge
+        reason = None
+        validator = judge.get("validator")
+        if callable(validator):
+            def explained(text):
+                nonlocal reason
+                value = validator(text)
+                reason = explicit_reason(value)
+                return bool(value)
+            judge = dict(judge,validator=explained)
+        checked = check_all(judge,stdin,pending,workers=workers)
         for s in pending:
-            result[s["id"]] = store.append(task,s,stdin,checked[s["id"]],strategy=strategy)
+            row = checked[s["id"]]
+            if row["status"]=="invalid" and reason:
+                row = dict(row,validator_reason=reason)
+            result[s["id"]] = store.append(task,s,stdin,row,strategy=strategy)
     return {s["id"]:result[s["id"]] for s in chosen}
 
 

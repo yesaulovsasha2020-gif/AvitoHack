@@ -15,6 +15,7 @@ from coverage_engine import CoverageTracker, collect
 import retrieval
 from .feedback import (ARTIFACT_TOOLS, ARTIFACT_MAX, PAGE_MAX, HISTORY_MAX,
                        compact_result, compact_attempt, serialized, size)
+from .check_feedback import annotate, summarize
 from evaluation.dataset import load_task, digest
 from evaluation.benchmark import check_group
 from evaluation.storage import RunStore, atomic_bytes, short, SCORING
@@ -27,7 +28,7 @@ MAX_FEEDBACK = 9000
 TOOLS = {
     "try_test": 'Check one input, {"stdin":"..."} or {"input_id":"sha256"}.',
     "try_tests": 'Check a batch, {"inputs":[{"stdin":"..."},{"input_id":"..."}], "stop_on_hit":true}. Max 64.',
-    "generate_and_test": 'Run isolated Python generate(seed,count) returning 1..count complete stdin strings (legacy stdout JSON supported). {"code":"...","seed":0,"count":32,"stop_on_hit":true,"templates":true}. Max 64. Preloaded stress: arrays/array, graphs/edges/weighted_edges, strings/brackets, matrices/matrix, points, numbers/sizes/pairs/partition, permutation, intervals/ranges, exhaustive. Use stress_help for exact signatures. Serialize task constraints; no files/network.',
+    "generate_and_test": 'Run isolated Python generate(seed,count) returning 1..count complete stdin strings, one entire input per element (not separate header/lines). Legacy stdout JSON supported. {"code":"...","seed":0,"count":32,"stop_on_hit":true,"templates":true}. Max 64. Preloaded stress: arrays/array, graphs/edges/weighted_edges, strings/brackets, matrices/matrix, points, numbers/sizes/pairs/partition, permutation, intervals/ranges, exhaustive. Use stress_help for exact signatures. Serialize task constraints; no files/network.',
     "stress_help": 'Compact stress library reference: {"category":"arrays"}; categories arrays, graphs, strings, grids, numbers, queries, geometry, exhaustive, all. No execution or judge tests.',
     "run_solution": 'Run target without comparison, {"stdin":"..."} or {"input_id":"..."}.',
     "get_coverage": 'Collect target coverage on up to 8 valid inputs, {"inputs":[{"input_id":"..."}]}. Advisory, not judge.',
@@ -217,10 +218,11 @@ class Session:
     def _check(self,stdin,strategy):
         previous=self.store.lookup(self.task,self.solution,stdin)
         if previous is not None and previous["status"] in ("passed","invalid"):
-            return {"status":"duplicate","previous_status":previous["status"],
+            return annotate({"status":"duplicate","previous_status":previous["status"],
                     "input_id":digest(stdin),"input_preview":short(stdin,350),
                     "reason":"already checked; generate a different input",
-                    "verified_solutions":{}}
+                    "verified_solutions":{}},previous,stdin,local=True,
+                    validator_present=callable(self.task.judge.get("validator")))
         self._consume_test()
         rows=check_group(self.task,stdin,self.store,
                          solution_id=None if self.state["config"]["share"] else self.id,
@@ -229,7 +231,7 @@ class Session:
         target=rows[self.id]
         verdicts={sid:r.get("verdict") for sid,r in rows.items()
                   if r["status"]=="verified"}
-        return {"status":target["status"],"verdict":target.get("verdict"),
+        return annotate({"status":target["status"],"verdict":target.get("verdict"),
                 "input_id":target.get("input_hash") or digest(stdin),
                 "input_preview":short(stdin,350),
                 "actual":short(target.get("actual"),700),
@@ -237,9 +239,10 @@ class Session:
                 "cpu_s":target.get("execution",{}).get("cpu_s"),
                 "stderr":short(target.get("execution",{}).get("stderr"),400),
                 "reason":target.get("reason"),
-                "verified_solutions":verdicts}
+                "verified_solutions":verdicts},target,stdin,local=True,
+                    validator_present=callable(self.task.judge.get("validator")))
 
-    def _batch(self,inputs,stop,strategy,start):
+    def _batch(self,inputs,stop,strategy,start,*,generation=None):
         if not isinstance(inputs,list) or not 1<=len(inputs)<=MAX_BATCH:
             raise ToolInputError("expected 1..64 inputs")
         if type(stop) is not bool:
@@ -261,18 +264,30 @@ class Session:
             results.append(result)
             if stop and result["status"]=="verified" and result["verdict"] in SCORING:
                 break
-        from collections import Counter
         hits=[r for r in results if r["verified_solutions"]]
         candidates=[r for r in results if r["status"]=="candidate" and r.get("verdict") in SCORING]
         # Always show a target failure before sibling-only hits, even if it
         # occurred at the end of a long batch.
         hits.sort(key=lambda r: (r["status"]!="verified" or r["verdict"] not in SCORING,
                                  -len(r["verified_solutions"])))
-        visible=hits[:3]+candidates[:2]+[r for r in results if not r["verified_solutions"] and r not in candidates][:2]
+        # Do not let numerous invalid samples crowd out hits or duplicate the
+        # single dedicated rejection example.
+        visible=hits[:3]+[r for r in candidates if "invalid_example" not in r][:2]+[
+            r for r in results if not r["verified_solutions"] and r not in candidates
+            and "invalid_example" not in r][:2]
+        unique=len(set(texts))
+        requested=produced=len(texts)
+        if generation is not None:
+            def number(key,default):
+                value=generation.get(key)
+                return value if type(value) is int and 0<=value<=MAX_BATCH else default
+            requested=number("requested",requested)
+            unique=max(unique,number("unique",unique))
+            produced=max(unique,number("produced",produced))
         return {"status":"verified" if any(r["status"]=="verified" and
                     r["verdict"] in SCORING for r in results) else "checked",
-                "checked":len(results),"requested":len(inputs),
-                "counts":dict(Counter(r["status"] for r in results)),
+                "checked":len(results),
+                **summarize(results,requested=requested,produced=produced,unique=unique),
                 "hit_count":len(hits),"candidate_count":len(candidates),
                 "all_verified_solutions":sorted({sid for r in hits for sid in r["verified_solutions"]}),
                 "hits":[{"input_id":r["input_id"],"solutions":r["verified_solutions"]} for r in hits[:12]],
@@ -281,8 +296,11 @@ class Session:
     def _run_solution(self,stdin):
         self._consume_test()
         key=self.store.save_input(self.task.id,stdin)
-        if not self.task.judge["validator"](stdin):
-            return {"status":"invalid","input_id":key}
+        value=self.task.judge["validator"](stdin)
+        if not value:
+            from evaluation.validation_feedback import explicit_reason
+            record={"status":"invalid","input_id":key,"validator_reason":explicit_reason(value)}
+            return annotate(dict(record),record,stdin,local=True)
         r=sandbox.run(self.problem["code"],self.problem["language"],stdin,
                       timeout_s=self.problem["time_limit_s"],memory_mb=self.problem["memory_limit_mb"])
         return {"input_id":key,"status":r["status"],"stdout":short(r.get("stdout"),800),
@@ -420,7 +438,8 @@ class Session:
             cases,info=generate(self.benchmark_generator,args.get("seed",0),count)
             if cases is None:
                 return info
-            result=self._batch([{"stdin":s} for s in cases],args.get("stop_on_hit",True),"stress_test",start)
+            info=dict(info,requested=count)
+            result=self._batch([{"stdin":s} for s in cases],args.get("stop_on_hit",True),"stress_test",start,generation=info)
             result["generation"]={k:v for k,v in info.items() if k!="normalized_source"}
             return result
         if name=="rag_replay":
@@ -429,7 +448,9 @@ class Session:
         if name=="neighbor_search":
             return self._neighbors(args,start)
         if name=="try_test":
-            return self._check(self._input(args),name)
+            result=self._check(self._input(args),name)
+            result.update(summarize([result],requested=1,produced=1,unique=1))
+            return result
         if name=="try_tests":
             if set(args)-{"inputs","stop_on_hit"}:
                 raise ToolInputError("unknown arguments")
@@ -447,7 +468,8 @@ class Session:
             generated,info=generate(code,args.get("seed",0),args.get("count",64),templates=templates)
             if generated is None:
                 return info
-            result=self._batch([{"stdin":s} for s in generated],args.get("stop_on_hit",True),name,start)
+            info=dict(info,requested=args.get("count",64))
+            result=self._batch([{"stdin":s} for s in generated],args.get("stop_on_hit",True),name,start,generation=info)
             result["generation"]={k:v for k,v in info.items() if k!="normalized_source"}
             return result
         if name=="run_solution":
