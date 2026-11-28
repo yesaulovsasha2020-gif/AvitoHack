@@ -25,7 +25,7 @@ cd ~/AvitoNight
 ```
 
 
-Команда run использует настоящий Qwen API. Plan, preflight, report и export не вызывают модель. Новый полный прогон этой интеграции не выполнен. Исторические 31/50 относятся к двум запускам версии 7f45685, см. reports/2026-11-28/ANALYSIS.md. При остановке повторить ту же команду с тем же каталогом и параметрами. Каталог не переносить во время benchmark: область токенов привязана к абсолютному пути. Version 2 требует нового каталога; старые report/export доступны. Новый каталог не сбрасывает накопительную квоту.
+Команда run использует настоящий Qwen API. Plan, preflight, report и export не вызывают модель. Новый полный прогон этой интеграции не выполнен. Исторические 31/50 относятся к двум запускам версии 7f45685, см. reports/2026-11-28/ANALYSIS.md. При остановке повторить ту же команду с тем же каталогом и параметрами. Каталог не переносить во время benchmark: область токенов привязана к абсолютному пути. Version 2 не продолжает version-1 plan. Старые report/export могут отказать после изменения sandbox fingerprint; безопасный старый export выполняй в detached worktree исходного commit, либо явно перепроверь inputs в новом каталоге через benchmark reverify (см. раздел ниже). Новый каталог не сбрасывает накопительную квоту.
 
 Benchmark запрашивает API response_format={"type":"json_object"}; это не гарантия корректности кода внутри JSON. --text-protocol отключает режим для отдельного нового прогона. Автоматического платного fallback/retry нет. Для нестандартного существующего журнала добавить одинаковый --quota-file /absolute/path/quota.json к run/report/export; quota-ledger.json фиксирует путь для resume.
 
@@ -63,6 +63,36 @@ Benchmark запрашивает API response_format={"type":"json_object"}; э�
 | Лимит проверок / вызовов tools на решение | 192 / 40 |
 
 Жёсткие квоты резервируются перед API-запросом и включают неизвестный расход при ошибке API. Настройки на задачу и решение не сбрасываются при resume. Общая квота включает прежние Night-запросы; не является достоверной квотой всей команды. Часовая входная квота и консервативная оценка запроса могут остановить прогон раньше выходной. Автоматические тесты ограничиваются временем, доступными допустимыми входами и уже закрытыми решениями; числа в таблице не гарантируют столько запусков. Время является мягким пределом для уже начатой операции sandbox. Параметры можно поменять для нового прогона; посмотреть все опции: ./run-night benchmark run --help.
+
+## Старые планы, fingerprints и явная перепроверка
+
+Fingerprint sandbox/judge не отключается. Старый локальный checks.jsonl сохраняет исторические строки, но после изменения sandbox fingerprint прежние результаты не становятся текущими verified автоматически; report/export могут отказать из-за несовпадения fingerprint.
+
+Старый экспорт в прежней среде (только если точно известен исходный commit):
+
+~~~bash
+git worktree add --detach /tmp/AvitoHack-old-export <recorded-commit>
+cd /tmp/AvitoHack-old-export
+./run-night benchmark export --run /absolute/path/to/OLD-RUN
+~~~
+
+В версии 7f45685 (plan v1) также используется ./run-night benchmark export. Для других старых версий проверь --help в их worktree. Не запускать execute в старом каталоге. Старые планы без сохранённого code_revision требуют достоверного восстановления commit из истории запуска; не угадывай. Перед export останови другие процессы, сделай резервную копию: старый export может дописать recheck в журнал и перезаписать ZIP.
+
+Явная перепроверка текущим sandbox/judge в новом каталоге:
+
+~~~bash
+./run-night benchmark reverify --source-run results/OLD-RUN --run results/REVERIFIED
+~~~
+
+Target должен ещё не существовать и не находиться внутри source. Останови запись в source перед перепроверкой. Команда выбирает последнюю запись каждого исторического input/solution, повторно проверяет только пары, чей последний исторический статус verified, и затем делает дополнительный export recheck. Создаёт checks.jsonl, submission.zip, submission.report.json, reverification.json; исходный каталог не меняется. Это локальный dataset workflow без Qwen/API/quota, но он использует текущий Docker sandbox. Version-1 plan не исполняется и не мигрируется; reverify — отдельная операция. Внешние manifests пока не поддерживаются этой командой.
+
+## RAG preflight и resume
+
+run-night preflight показывает наличие Codehacks SQLite, lexical и embedding режимы, vector IDs/shape/dimension, max_length, embedding version, model/tokenizer, package versions и resume_fingerprint. При включённом RAG отсутствие lexical индекса блокирует v2 execution. Изменение DB/vector/model/tokenizer/package/code fingerprint между plan и resume требует восстановления того же окружения или нового каталога. Если RAG намеренно не нужен, явно используй --no-rag в новом каталоге. Legacy 192-token index сохраняет 192 и не пересобирается автоматически. Codeflaws index — отдельный optional source. Старые v2 планы без новых полей code_revision/retrieval_snapshot нельзя продолжать текущим runner; исходный commit или новый независимый run с прежним quota ledger. Snapshot фиксирует runtime mode, Python/SQLite/architecture и версии пакетов. Совместимый report/export не требует RAG.
+
+## Статистика методов после перепроверки
+
+Отчёт показывает first_historical_hit_strategy (первый когда-либо verified) отдельно от first_confirmed_after_recheck_strategy (первый input, который остался verified после текущего export_recheck). active_method_contribution и task-level method counts учитывают только второй случай и атрибутируют его исходному discovery strategy, не export_recheck. Rejected, unreadable и candidate rechecks не дают действующего вклада. Raw checks_by_strategy остаётся журналом всех попыток.
 
 ## Отчёты и журналы
 
@@ -127,6 +157,22 @@ xdg-open results/benchmark-final/timeline.md
 --trust-manifest-judge означает доверие к предоставленным организатором компонентам; сгенерированный валидатор/checker всё равно предварительный. Указать comparison=tokens только когда задача имеет уникальный токенный ответ; для задач с несколькими допустимыми ответами необходим семантический checker. По умолчанию comparison=unknown, модель может предложить сравнение, оно предварительное. Внешний бенчмарк требует предоставленный oracle, не генерирует его. Кандидаты, найденные со сгенерированным валидатором, не считаются verified. По умолчанию модель прекращает поиск на таком воспроизводимом допустимом по предварительному валидатору кандидате; --strict-only отключает это. При --include-candidates создаётся дополнительный candidates.zip с проверенными и предварительными входами, отдельным отчётом и указанием статуса каждого. Он не заменяет submission.zip. Перед отправкой предварительных тестов нужна независимая проверка.
 
 Команды report/export для внешнего набора используют те же --manifest и --trust-manifest-judge. Нельзя автоматически считать оценку тренировочного набора оценкой скрытых задач.
+
+### Профиль закрытого этапа и текущие enforcement limits
+
+Командная цель закрытого этапа — 500000 input + 500000 output. Она не настроена как разрешённая квота этого harness. Существующие ограничения сохраняются:
+
+| Уровень | Текущий лимит | Область действия |
+|---|---:|---|
+| task_total | 35000 combined | одна задача в одном run directory |
+| task_input | 60000 input | одна задача/run; фактически дополнительно ограничен task_total |
+| task_output | 20000 output | одна задача/run |
+| Development output | 200000 output | накопительно в persistent quota ledger |
+| Benchmark combined | 400000 input + output | накопительно по benchmark-scoped запросам в том же ledger |
+| Global input | 1997645 input | persistent quota ledger |
+| Hourly input / output | 450000 / 500000 | скользящий локальный час |
+
+task_total — дополнительный per-task cap, а не командная сумма. Per-task scope адресуется run directory и при создании нового каталога начинается заново; global development/benchmark quota не сбрасываются. Локальный ledger не видит трафик других участников и не заменяет серверную квоту. Preflight показывает текущие enforcement и командную цель отдельно. Не повышать лимиты и не удалять quota history без отдельного согласования.
 
 ### Общий бюджет benchmark
 

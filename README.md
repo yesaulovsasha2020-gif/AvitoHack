@@ -45,9 +45,34 @@ python -m retrieval.setup --lexical-only --skip-codeflaws
   --output-budget 200000 --wall-seconds 3600 --export
 ```
 
-По умолчанию используются 10 публичных задач, 50 решений. Для поднабора добавить ID целых задач в конец команды. При остановке повторить команду с теми же параметрами и каталогом; сохранённый путь quota подхватывается автоматически. Явная смена журнала при resume отклоняется. Версия плана — 2: старые отчёты доступны через report/export, исполнение нового алгоритма требует нового каталога. Новый каталог не сбрасывает общую квоту.
+По умолчанию используются 10 публичных задач, 50 решений. Для поднабора добавить ID целых задач в конец команды. При остановке повторить команду с теми же параметрами и каталогом; сохранённый путь quota подхватывается автоматически. Явная смена журнала при resume отклоняется. Версия плана — 2; version-1 планы не продолжаются исполнителем v2. Старые report/export могут быть отклонены после изменения sandbox fingerprint. Не отключай fingerprint: используй исходный commit в detached worktree только для старого export либо явную перепроверку в новом каталоге (см. ниже). Новый каталог не сбрасывает общую квоту.
 
 `--no-diagnostics` отключает advisory-диагностику, `--text-protocol` отключает API JSON-режим. Для каждого сравнения нужен отдельный каталог с одинаковым бюджетом. Если API не поддержит json_object, скрытого повторного запроса нет: ошибка сохраняется.
+
+## Старые результаты после изменения sandbox
+
+Fingerprint намеренно включает sandbox/judge code. Если текущий report/export отказывает из-за старого fingerprint, безопасные варианты:
+
+1. Старый экспорт с прежней семантикой (если известен исходный commit):
+   ~~~bash
+   git worktree add --detach /tmp/AvitoHack-old-export <recorded-commit>
+   cd /tmp/AvitoHack-old-export
+   ./run-night benchmark export --run /absolute/path/to/OLD-RUN
+   ~~~
+   В известной версии 7f45685 (plan v1) также используется ./run-night benchmark export. Для других старых версий проверь --help в их worktree. Только export/report, не execute. Старые планы без достоверно восстановимого commit не угадывать. Перед старым export останови запись в run и сделай резервную копию: export может дописать recheck в журнал и перезаписать ZIP.
+2. Перепроверить текущим judge в отдельном каталоге:
+   ~~~bash
+   ./run-night benchmark reverify --source-run results/OLD-RUN --run results/REVERIFIED
+   ~~~
+   Останови запись в исходный run. Команда выбирает последние исторические verified input/solution пары, проверяет их текущим sandbox/judge, затем повторно проверяет перед ZIP. Источник не меняется; новый каталог содержит reverification.json и новый ZIP. Только локальный датасет; Docker нужен, API/quota не используются. Это не продолжение старого плана.
+
+## RAG, методы и бюджет
+
+preflight отдельно показывает lexical/embedding availability, фактический режим и hash-параметры индекса. Включённый RAG без lexical индекса или с изменившимся resume fingerprint останавливает запуск; для намеренного отключения используй --no-rag в новом каталоге. Старый v2 plan без нового RAG snapshot/code_revision также требует прежней версии runner или нового run с прежним quota ledger.
+
+Методы в report разделены: первое историческое попадание и первое попадание, оставшееся verified после export_recheck. Только второе формирует active method contribution; отклонённый при экспорте тест не засчитывается как действующий вклад.
+
+Командная цель закрытого этапа — 500000 input + 500000 output. Текущие локальные ограничения не равны этой цели и не повышаются этой веткой: task_total=35000 combined на задачу; development output=200000 накопительно; benchmark combined=400000 накопительно; дополнительно input_hour=450000 и output_hour=500000. Quota history не сбрасывается, серверная/командная активность других участников локальному harness не видна.
 
 ## Что происходит на новых задачах
 
@@ -80,7 +105,7 @@ python -m retrieval.setup --lexical-only --skip-codeflaws
 
 ## Логи и вклад методов
 
-В каталоге прогона: `report.md`/`report.json` — score, первый подтверждённый метод и usage; `timeline.md` — читаемый журнал; `events.jsonl` — этапы; `checks.jsonl` и `corpus/` — проверки и точные входы; `sessions/qwen/` — запросы/ответы; `tasks/<id>/` — setup и генератор. `generator-meta.json` сохраняет hash и smoke-статистику. Установки генератора и попытки установки считаются отдельно.
+В каталоге прогона: `report.md`/`report.json` — score, первый исторический метод, первый метод после export recheck и active method contributions и usage; `timeline.md` — читаемый журнал; `events.jsonl` — этапы; `checks.jsonl` и `corpus/` — проверки и точные входы; `sessions/qwen/` — запросы/ответы; `tasks/<id>/` — setup и генератор. `generator-meta.json` сохраняет hash и smoke-статистику. Установки генератора и попытки установки считаются отдельно.
 
 ```bash
 ./run-night benchmark report --run results/integrated-v2

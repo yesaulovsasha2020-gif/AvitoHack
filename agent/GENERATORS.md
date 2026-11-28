@@ -24,6 +24,51 @@ def generate(seed, count):
 
 После установки общего генератора доступен `stress_test` с `seed`, `count`, `stop_on_hit`. Общий генератор остаётся в пределах одной задачи; разовый generate_and_test его не заменяет.
 
+## Единый путь команды и существующие stress API
+
+Путь для любого источника генерации один:
+
+~~~text
+seed + count + task constraints
+        ↓
+adapter / source normalization in agent.generator.generate()
+        ↓
+list[str] — each item is the complete stdin, not a token/value fragment
+        ↓
+task validator (local validator or ExternalSession._valid)
+        ↓
+ordinary judge/reference via Session._check / ExternalSession._check
+        ↓
+RunStore: verified / candidate / invalid / error
+~~~
+
+Текущие точки входа уже используют один Docker adapter (agent/generator.py → agent/generator_harness.py):
+
+- Setup install/smoke: два seed, count 8 и 4; затем validator проверяет все возвращённые уникальные stdin до установки.
+- stress_test: только установленный task-shared generator; аргументы seed (0..2^31-1), count (1..64), stop_on_hit. Использует тот же generate() и затем обычный _batch.
+- generate_and_test: одноразовый code, seed, count, templates, stop_on_hit; тот же generate() и тот же _batch, но исходник не устанавливается.
+- Готовые inputs: отдельный ready_inputs → try_tests; не проходят через generator adapter и не заменяют его.
+
+Сейчас функция генератора получает seed/count (или legacy globals) и опциональный stress module. Parsed constraints отдельным аргументом не передаются: ограничения из statement/manifest должны быть выражены в исходнике генератора. Для командного генератора, который выдаёт значения/структуры, добавляй тонкий сериализатор/adapter, превращающий их в полные stdin. Минимальный будущий registry — обычный mapping name → adapter, где adapter возвращает source и metadata и подключается к текущему generate(); пока backend один, дополнительный registry не нужен. Не добавляй отдельный judge path и не обходи validator.
+
+Пример тонкого адаптера для условной задачи «n, затем n целых в пределах 1..100» (не универсальный формат):
+
+~~~python
+def generate(seed, count):
+    import random
+    rng = random.Random(seed)
+    result = []
+    for _ in range(count):
+        n = rng.randint(1, 10)
+        values = [rng.randint(1, 100) for _ in range(n)]
+        result.append(str(n) + "\n" + " ".join(map(str, values)) + "\n")
+    return result
+~~~
+
+Передавай исходник как generator в setup либо code в generate_and_test. После штатной установки общий генератор доступен через stress_test {"seed":7,"count":32,"stop_on_hit":false}. Не выполняй сторонний генератор на хосте и не редактируй generator.py в активном run в обход smoke. Конкретный backend команды подключать только после проверки его контракта; нового registry пока нет.
+
+Командный C++ static analyzer не дублировать. Существующий C++ UBSan/ASan (diagnose) остаётся advisory: его findings должны преобразоваться в конкретный полный stdin и пройти тот же validator → judge путь. Анализатор сам по себе не подтверждает контртест.
+
 ## Совместимость и ограничения
 
 - Поддерживаются старые скрипты `print(json.dumps(list_of_stdin))`, глобальные `seed`/`count`, функции `generate_input(seed,count)`/`generate_cases(seed,count)` и legacy-функция без параметров. Предпочтение — `generate`; неоднозначные aliases отклоняются. Поддержка legacy не гарантирует разнообразия.
