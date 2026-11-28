@@ -1,0 +1,13 @@
+{
+  "scope": "existing evaluation cache, explicit AVITOHACK_RETRIEVAL_HOME",
+  "rag_available": true,
+  "mode": "embedding",
+  "embedding_available": true,
+  "lexical_reason": null,
+  "embedding_reason": null,
+  "database": {
+    "ok": true,
+    "tasks": 4177,
+    "countertests": 288243
+  }
+}

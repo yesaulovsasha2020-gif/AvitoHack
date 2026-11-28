@@ -102,7 +102,7 @@ def messages(session,feedback=None,*,allow_rag=True,allow_coverage=True,allow_di
         content["protocol_feedback"]=str(feedback)[:500]
     system=SYSTEM
     if getattr(session,"role",None)=="quick":
-        system += "\nQuick-search role: propose a distinct boundary/structured family or a short parameterized generator. Use current results; avoid repeating tested families. All offered tools remain available."
+        system += "\nQuick-search role: propose a distinct boundary/structured family or a short parameterized generator. Use current results; avoid repeating tested families. If primary_solution_id matches your target, choose a complementary family. All offered tools remain available."
     if context["problem"].get("judge_mode")=="external":
         if hasattr(session,"benchmark_context") and "oracle" in context.get("judge",{}).get("supplied_components",[]):
             system += (

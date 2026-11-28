@@ -4,6 +4,8 @@ Scope: весь репозиторий. Цель: максимизировать
 
 ## Opt-in parallel search
 
+Controller fixes: auto_session/auto_call in parallel mode must reuse the controller's cached Session and store; constructing a second writer object for the same session file can overwrite newer counters. Refresh task_progress after overlapped HTTP. Preserve pending inputs on budget_exceeded; do not blame the generator for a spent budget. Quick prefers a different remaining solution; background last_issue must preserve a bounded exact reason. Session.call rejects work after hard_deadline before consuming counters. CRT history keeps small complete congruences or explicitly marks their omission; exact no_solution/no_inverse/all_pairs are mathematical preparation only, never judge evidence. Regression: PYTHONPATH=tests:. python -m unittest test_review_regressions -v.
+
 `--parallel-search` сохраняет обычный путь при выключенном флаге. Новые модули: agent/parallel.py (контроллер), agent/exhaustive.py (ограниченные sample-shaped семейства). Только HTTP выполняется в потоках; Session, Docker judge и RunStore изменяются контроллером. Обе роли Qwen используют прежний run_loop и вложенные scopes прежней Quota. Quick имеет отдельное состояние roles/quick и треть общего task-бюджета, не новую квоту. Не восстанавливать удалённые Code Mode/Codeflaws.
 
 360 секунд задачи включают API/локальные стадии и резерв 30 секунд на обычный export recheck; уже начатые операции bounded, дедлайн мягкий. Resume сохраняет elapsed, finite cursor и непроверенный suffix; immutable source registry до 3×8 профилей. Генераторы исполняются только Docker-адаптером, mode/size передаются явно. Итоговый export собирает ранее перепроверенные task ZIP, сверяя latest export_recheck, fingerprint и corpus. Не заменять отсутствующую перепроверку историческим verified; учитывать budget_skipped. Provisional trust неизменен. Проверки: PYTHONPATH=tests:. python -m unittest test_parallel_search -v; AVITOHACK_TEST_PARALLEL_DOCKER=1 включает реальный Docker. Качество Qwen оценивается отдельно от mock.
@@ -217,3 +219,17 @@ Compact-tools must retain relevant members of the shared feedback.MATH set,
 including in parallel primary/quick roles; calculation alone never writes a judge hit.
 Regression: python -m unittest discover -s anti_hash -v and
 PYTHONPATH=tests:. python -m unittest test_math_extensions_session -v.
+
+### Published public RAG bundle
+
+The explicitly authorized public retrieval distribution is
+retrieval/precomputed (not the mutable runtime cache). Do not add private
+contest data, secrets, quota, original raw archives or .cache. The bundle
+includes the exact public SQLite index and pinned model/tokenizer split into
+gzip parts, plus the vector matrix. Install with the same Python environment
+as the agent: pip install -r requirements.txt; python -m retrieval.setup
+--precomputed --replace-existing. Stop active runs before replacement;
+incompatible cache is backed up, never silently overwritten. A changed
+retrieval snapshot requires a fresh run. Verify with python -m
+retrieval.install_bundle --verify-only. The query token length remains 192
+for this published matrix; do not silently rebuild or mix vector versions.

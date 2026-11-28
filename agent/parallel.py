@@ -178,6 +178,7 @@ class ParallelTask:
     def summary(self):
         if not self.adaptive:
             return {'attempted':self.state['attempted'],'counts':self.state['counts'],
+                'last_issue':self.state.get('last_issue'),
                     'generators':len(self.state['sources']),
                     'profiles':[{'id':k[:12],'requested':p['params'],'steps':p['steps'],
                                  'counts':p['counts'],'stopped':p['stopped']}
@@ -192,12 +193,21 @@ class ParallelTask:
         selected=sorted(active,key=lambda kv:(-len(kv[1].get('hits',[])),-kv[1].get('steps',0)))[:2]
         selected+=(stopped+retired)[-3:]
         return {'attempted':self.state['attempted'],'counts':self.state['counts'],
+                'last_issue':self.state.get('last_issue'),
                 'generators':len(self.state['sources']),'active_profiles':len(active),
                 'retired_generators':len(self.state['retired']),
                 'queued_generators':len(self.state['queued']),
                 'refresh_reason':adaptive.refresh_reason(self.state),
                 'refresh_requests':self.state['refresh_requests'],
                 'profiles':[adaptive.compact_profile(k,p) for k,p in selected]}
+
+    def note_issue(self,label,kind,info):
+        issue={'profile':label,'kind':kind}
+        for key in ('reason','error_type','line','input_id'):
+            if info.get(key) is not None:issue[key]=str(info[key])[:240]
+        text=info.get('stdin',info.get('input_preview'))
+        if isinstance(text,str):issue['input_preview']=text[:180]
+        self.state['last_issue']=issue
 
     def step(self):
         from .bench import task_samples
@@ -228,6 +238,7 @@ class ParallelTask:
                 if digest(source)!=p['source']:raise ValueError('source corrupted')
             except (OSError,ValueError):
                 p['stopped']='source_corrupted'
+                self.note_issue(key[:12],p['stopped'],{'reason':'Saved generator source missing or checksum mismatch'})
                 if self.adaptive:
                     self.state['generator_errors']+=1
                     self._record_event('generator_stopped',profile=key,reason=p['stopped'])
@@ -245,6 +256,7 @@ class ParallelTask:
             p['steps']+=1;family=p
             if cases is None:
                 p['stopped']='generator_error';p['error']={k:info[k] for k in ('reason','line','error_type') if k in info}
+                self.note_issue(key[:12],p['stopped'],info)
                 if self.adaptive:
                     self.state['generator_errors']+=1
                     adaptive.record(p,{},0,time.monotonic()-started,error=p['error'])
@@ -298,7 +310,9 @@ class ParallelTask:
             self.state['hit_solutions']=sorted(set(self.state.get('hit_solutions',[]))|set(hits))
         if family:
             c=Counter(family['counts']);c.update(counts);family['counts']=dict(c)
-            if self.adaptive:
+            if result['status']=='budget_exceeded':
+                pass  # Preserve the unchecked suffix; not a generator failure.
+            elif self.adaptive:
                 invalid=result.get('invalid_example',{})
                 error={k:str(invalid[k])[:180] for k in ('reason','input_format_hint','input_id') if k in invalid}
                 elapsed=time.monotonic()-started
@@ -314,16 +328,19 @@ class ParallelTask:
                 if adaptive.source_stopped(progress,related):
                     for row in related:
                         if not row.get('stopped'):row['stopped']='source_stagnation'
+                if invalid or result['status'] in ('tool_error','invalid_tool_call'):
+                    self.note_issue(label,family.get('stopped') or 'invalid_input',invalid or result)
                 if family.get('stopped'):
                     self._record_event('generator_stopped',profile=pending.get('profile'),reason=family['stopped'],
                                        counts=family['counts'],hits=family.get('hits',[]))
             else:
-                if (result['status'] in ('tool_error','invalid_tool_call','budget_exceeded') or
+                if (result['status'] in ('tool_error','invalid_tool_call') or
                     counts.get('invalid') or counts.get('unknown') or result.get('invalid_example')):
                     family['stopped']='invalid_or_error'
-                elif family['smoke']<2:
+                    self.note_issue(label,family['stopped'],result.get('invalid_example') or result)
+                elif checked and family['smoke']<2:
                     family['smoke']+=1
-                elif not counts.get('valid'):
+                elif checked and not counts.get('valid'):
                     family['stopped']='duplicate_only'
         if self.adaptive and label=='finite' and 'finite_slot' in pending:
             self.state['finite_attempted']+=checked
@@ -394,8 +411,7 @@ class ParallelTask:
         if refresh_only and not allow_extra:return False
         # Different underexplored targets are still preferred; adaptive
         # refresh is an opportunity, not a dedicated permanent LLM role.
-        if ceiling is not None:
-            ids=sorted(ids,key=lambda sid:(sid==primary_id,search_rounds(self.root,sid)))
+        ids=sorted(ids,key=lambda sid:(sid==primary_id,search_rounds(self.root,sid)))
         task_state=read_state(self.root,self.task.id)
         for sid in ids:
             rounds=search_rounds(self.root,sid)
@@ -409,7 +425,7 @@ class ParallelTask:
             extra=refresh_only or s.state['finished'] or s.state['rounds']>=2
             if not s.available() or (extra and not allow_extra):continue
             s.benchmark_context=task_context(self.root,self.task,self.cfg,task_state,sid,self.store,role='quick')
-            s.benchmark_context['parallel']=self.summary();s.min_request_seconds=15
+            s.benchmark_context['parallel']=dict(self.summary(),primary_solution_id=primary_id);s.min_request_seconds=15
             if reason:
                 s.benchmark_context['adaptive_directive']={
                     'reason':reason,
@@ -467,6 +483,9 @@ class ParallelTask:
                 while not future.done() and self.safe_step():pass
                 response=future.result()
             self.observe(session)
+            from .bench import task_context,read_state
+            session.benchmark_context.update(task_context(self.root,self.task,self.cfg,
+                read_state(self.root,self.task.id),session.id,self.store))
             session.benchmark_context['parallel']=self.summary()
             return response
         return chat

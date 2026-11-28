@@ -14,7 +14,8 @@ def observation(tool,result):
         prepared={k:result[k] for k in ("strings","hashes","parameters","base","mod","examples") if k in result}
         if not prepared and result.get("artifact"):
             prepared=result["artifact"]
-    if actual in {"math_operation","hashmap_attack","hash_preimage"} and result.get("status") in ("ok","found"):
+    if actual in {"math_operation","hashmap_attack","hash_preimage"} and result.get("status") in (
+            "ok","found","no_inverse","no_solution","all_pairs"):
         # A successful bounded computation prepares evidence, not a judge hit.
         # Artifact identity is stable across compact feedback/history.
         if result.get("artifact"):

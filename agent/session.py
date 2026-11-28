@@ -693,6 +693,8 @@ class Session:
         raise ToolInputError("unknown tool")
 
     def call(self,name,args,*,origin="manual"):
+        if time.monotonic()>=getattr(self,"hard_deadline",float("inf")):
+            return {"status":"budget_exceeded","reason":"deadline reached before tool execution",**self.budget()}
         if not self.available():
             return {"status":"budget_exceeded",**self.budget()}
         start=time.monotonic()

@@ -13,28 +13,43 @@ embedding_max_tokens. Прирост качества от 512 токенов т
 
 ## Установка (из корня репозитория)
 
+Используйте то же виртуальное окружение, что и агент:
+
 ```bash
-python3 -m venv .venv
-source .venv/bin/activate
-pip install -r retrieval/requirements.txt
-python -m retrieval.setup
+python -m pip install -r requirements.txt
+python -m retrieval.setup --precomputed --replace-existing
+python -m retrieval.install_bundle --verify-only
 ```
 
-Setup скачивает обе базы и модель (~440 МБ), проверяет контрольные суммы и строит индексы. Сделать до начала задачи. Кэш игнорируется Git; повторный запуск использует готовые файлы. На Mac с уже подготовленной базой:
+Полный готовый комплект в retrieval/precomputed: расширенная SQLite-база,
+вектора, ONNX-модель и токенизатор. Сжатые части проверяются по SHA256,
+после распаковки проверяются база, соответствие ID/текста, матрица и
+реальная ONNX-инференция. Не требуется пересчитывать вектора или заново
+скачивать датасеты/модель. Pip устанавливает платформенные зависимости.
+Без --replace-existing несовместимый кэш не перезаписывается; с флагом
+старая папка сохраняется как резервная копия после проверки новой.
+Остановите активные прогоны перед заменой; запускайте новый benchmark run.
+Путь по умолчанию retrieval/.cache, либо AVITOHACK_RETRIEVAL_HOME.
+Для независимой пересборки из источников используйте --build-from-source
+с новым путём. Подробнее: [precomputed/README.md](precomputed/README.md).
+
+На этом Mac также подготовлен и проверен расширенный кэш:
+
 ```bash
-export AVITOHACK_RETRIEVAL_HOME=/Users/Shared/GPT-Projects/countertest_rag
+export AVITOHACK_RETRIEVAL_HOME=/Users/Shared/GPT-Projects/countertest_rag_expanded
+./run-night preflight
 ```
+
+Он содержит 4 384 задачи и 290 743 исторических входа; текст задач и векторы совпадают с manifest в retrieval/precomputed. Query остаётся 192-токенным, как опубликованная матрица. Git pull доставляет сжатый комплект, но не распаковывает и не выбирает runtime-кэш. Изменение кэша требует нового каталога benchmark, прежний resume snapshot менять нельзя. На другом компьютере используйте --precomputed из инструкции выше; пересборка из расширенного архива нужна только для изменения набора.
 
 ## Интеграция
 
 ```python
-from retrieval import search_examples, search_context
+from retrieval import search_examples
 
 # problem = {"statement": "...", "code": "...", "language": "cpp"}
-task_examples = search_examples(problem, max_result_chars=2500)  # один раз на задачу
-context = search_context(problem, task_examples=task_examples,
-                         hypothesis="", max_result_chars=5000)  # на каждый исходник
-# Передать context в LLM как JSON: task_examples и bug_examples.
+task_examples = search_examples(problem, max_result_chars=2500)
+# Передать примеры в LLM как JSON; входы проверять текущим судьёй.
 ```
 
 

@@ -37,7 +37,8 @@ cd AvitoHack
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
-python -m retrieval.setup --lexical-only
+python -m retrieval.setup --precomputed
+python -m retrieval.install_bundle --verify-only
 ```
 
 Ключ команды задаётся через `TEAM_API_KEY` или приватный файл `~/.config/avitohack/team_api_key` с правами 600. Ключи и quota не добавлять в Git. Endpoint: `https://hack-contest.hse-hack-club.ru/v1`, модель: `Qwen/Qwen3-Coder-Next`. Сервер принимает новые запросы только во время активного этапа.
@@ -47,7 +48,7 @@ python -m retrieval.setup --lexical-only
 ./run-night benchmark plan --run results/integrated-v2
 ```
 
-Эти команды не обращаются к модели. Для векторного RAG дополнительно см. [retrieval/README.md](retrieval/README.md): новые индексы используют 512 токенов, старые 192 совместимы до явного `embed --rebuild`.
+Эти команды не обращаются к модели. Готовый RAG-комплект устанавливается без скачивания датасетов/модели и без пересчёта векторов. Если существующий кэш отличается, выберите новый путь либо после остановки прогонов используйте --replace-existing с сохранением резервной копии. Опубликованная матрица использует совместимый 192-токенный query; новые самостоятельно построенные индексы — 512. Подробнее — [retrieval/README.md](retrieval/README.md).
 
 ## Запуск и возобновление
 
@@ -200,3 +201,5 @@ theory), `hashmap_attack` (synthetic fixed-bucket key progression) and
 advisory fragments, not confirmed countertests. See [anti_hash/README.md](anti_hash/README.md).
 
 Совместимость математических инструментов с обеими ролями параллельного поиска и compact-tools проверена; [отчёт объединённой версии](reports/math-extensions-2026-11-28/README.md).
+
+[Повторный аудит контроллера и помощи Qwen](reports/deep-review-2026-11-28/README.md): устранены потери счётчиков/feedback, повторная работа ролей, неполная история CRT и отображение quick-квот. Проверен готовый расширенный RAG-кэш; его нужно явно выбрать через AVITOHACK_RETRIEVAL_HOME.

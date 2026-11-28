@@ -1,0 +1,32 @@
+{
+  "scope": "retrieval smoke only, no generated or judged new countertests",
+  "queries": [
+    {
+      "task": "8",
+      "matches": 2,
+      "historical_inputs": 2,
+      "search_modes": [
+        "embedding"
+      ],
+      "elapsed_s": 0.723
+    },
+    {
+      "task": "3",
+      "matches": 2,
+      "historical_inputs": 3,
+      "search_modes": [
+        "embedding"
+      ],
+      "elapsed_s": 0.035
+    },
+    {
+      "task": "9",
+      "matches": 2,
+      "historical_inputs": 4,
+      "search_modes": [
+        "embedding"
+      ],
+      "elapsed_s": 0.059
+    }
+  ]
+}

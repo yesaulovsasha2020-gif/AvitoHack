@@ -15,10 +15,11 @@ Adapt that example to the actual input format. Always RETURN a list of complete
 stdin strings, including all header/body/tail lines; no CLI, input(), or print().
 Seed must affect the family even when count=1: shuffle/rotate fixed edge cases
 or sample directly; never return the same fixed prefix on every seed.
-Only request size/mode or replay_sizes if the saved function supports them.
+Only request size/mode or replay_sizes if the saved function supports them. Apply each declared mode/size; changing seed alone does not increase size.
 stress is preloaded by default;
 ask stress_help for exact signatures. For N-followed-by-N-lines formats ONLY,
 return [stress.counted_lines(records)]. Helpers do not validate task constraints.
+Apply each declared mode/size; changing seed alone does not increase size.
 
 Choose legal sizes that reach the trigger; assert the chosen boundary inside the
 Docker generator before returning each targeted case. For a membership/predicate

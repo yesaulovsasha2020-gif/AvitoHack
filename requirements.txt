@@ -1,4 +1,3 @@
-# Core + tests currently use only the standard library.
-# Install these when implementing agent/ and retrieval/:
+# Core agent and local RAG runtime (install in the same environment).
 openai
-numpy
+-r retrieval/requirements.txt

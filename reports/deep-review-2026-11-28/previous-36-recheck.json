@@ -1,0 +1,50 @@
+{
+  "mode": "explicit_reverification_only_no_resume",
+  "source_inputs_considered": 39,
+  "readable_inputs_rechecked": 39,
+  "recheck_results": {
+    "verified": 39
+  },
+  "export": {
+    "count": 36,
+    "entries": [
+      "1-1.in",
+      "1-2.in",
+      "1-3.in",
+      "1-4.in",
+      "1-5.in",
+      "10-1.in",
+      "10-2.in",
+      "10-3.in",
+      "10-4.in",
+      "2-1.in",
+      "2-2.in",
+      "2-3.in",
+      "2-4.in",
+      "3-1.in",
+      "3-3.in",
+      "3-4.in",
+      "3-5.in",
+      "4-1.in",
+      "4-2.in",
+      "4-3.in",
+      "4-4.in",
+      "4-5.in",
+      "5-1.in",
+      "5-2.in",
+      "5-4.in",
+      "5-5.in",
+      "6-2.in",
+      "6-3.in",
+      "7-1.in",
+      "7-2.in",
+      "7-3.in",
+      "8-1.in",
+      "8-2.in",
+      "9-2.in",
+      "9-4.in",
+      "9-5.in"
+    ],
+    "failed_rechecks": []
+  }
+}
