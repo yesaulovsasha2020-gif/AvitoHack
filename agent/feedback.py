@@ -120,7 +120,8 @@ def compact_result(tool, result, cap=RECENT_MAX):
                     out["feedback"].pop(k)
         _append(out, "novelty", result.get("novelty", []), cap)
     else:
-        for k in ("checked", "requested", "counts", "hit_count", "candidate_count",
+        for k in ("checked", "requested", "produced", "unique", "counts", "hit_count", "candidate_count",
+                  "valid", "invalid", "duplicate", "verified", "invalid_example",
                   "all_verified_solutions", "verified_solutions", "evidence", "cpu_s",
                   "exit_code", "timeout_kind", "input_preview", "actual", "expected",
                   "stdout", "stderr", "generation", "context", "feedback", "source",
@@ -132,8 +133,10 @@ def compact_result(tool, result, cap=RECENT_MAX):
         _append(out, "hits", result.get("hits", []), cap)
         for row in result.get("samples", []):
             value = fields(row, ("status", "verdict", "input_id", "reason", "evidence",
-                                 "input_preview", "actual", "expected", "verified_solutions"))
-            for k in ("input_preview", "actual", "expected", "reason"):
+                                 "input_preview", "stdin", "stdin_preview", "actual", "expected", "verified_solutions"))
+            if isinstance(value.get("stdin"), str) and len(value["stdin"]) > 350:
+                value.setdefault("input_preview", short(value.pop("stdin"), 350))
+            for k in ("input_preview", "stdin_preview", "actual", "expected", "reason"):
                 if k in value:
                     value[k] = short(value[k], 120)
             _append(out, "samples", [value], cap)
@@ -174,3 +177,136 @@ def compact_args(tool, args):
 def compact_attempt(row):
     return {"tool": row["tool"], "args": compact_args(row["tool"], row.get("args")),
             "result": compact_result(row["tool"], row["result"])}
+
+
+# A request is a projection of the persistent trace, not another history log.
+# Keep history/get_artifact lossless relative to their existing bounded contract.
+CHECK_TOOLS = {"try_test", "try_tests", "generate_and_test", "stress_test",
+               "neighbor_search", "rag_replay", "run_solution"}
+
+
+def is_check_attempt(attempt):
+    tool = attempt["tool"]
+    result = attempt["result"]
+    return tool in CHECK_TOOLS or (tool == "code_mode" and result.get("last_tool") in CHECK_TOOLS)
+
+
+def prompt_rows(rows, limit, pending=None):
+    """Recent calls plus one latest check and the exact outstanding preparation."""
+    from .search_state import observation
+    recent, older = rows[-limit:], rows[:-limit]
+    def matches(row):
+        return (pending and pending.get("evidence_id") and row["tool"] == pending.get("tool") and
+                observation(row["tool"], row["result"]).get("evidence_id") == pending["evidence_id"])
+    indices = set()
+    for needed, predicate in ((True, is_check_attempt), (pending, matches)):
+        if needed and not any(predicate(r) for r in recent):
+            i = next((i for i in range(len(older)-1, -1, -1) if predicate(older[i])), None)
+            if i is not None:
+                indices.add(i)
+    return [older[i] for i in sorted(indices)] + recent
+
+
+EXAMPLE_RANK = {"invalid": 4, "verified": 3, "candidate": 3, "tool_error": 2,
+                "duplicate": 1, "passed": 0}
+
+
+def _example(result):
+    candidates = []
+    if isinstance(result.get("invalid_example"), dict):
+        candidates.append(dict(status="invalid", **{k:v for k,v in result["invalid_example"].items() if k != "status"}))
+    candidates.extend(result.get("samples", []))
+    if result.get("input_id"):
+        candidates.append(result)
+    # Prefer an actionable rejection over matching outputs or duplicates.
+    candidates = [c for c in candidates if c.get("status") in EXAMPLE_RANK]
+    return max(candidates, key=lambda c: (_example_rank(c), bool(c.get("reason"))), default=None)
+
+
+def _example_rank(example):
+    return EXAMPLE_RANK.get(example.get("status"), -1) if example else -1
+
+
+def compact_prompt_feedback(content, *, artifact_for=None):
+    """Deduplicate already structured feedback in-place; never touch problem/tools.
+
+    Also accepts archived request payloads for a reproducible offline byte audit.
+    The trace/history retains other samples; artifact IDs remain usable.
+    """
+    key = "recent_attempts" if "recent_attempts" in content else "recent"
+    attempts = content.get(key, [])
+    examples = [(i, _example(a["result"])) for i,a in enumerate(attempts) if is_check_attempt(a)]
+    chosen, example = max(examples, key=lambda item: (_example_rank(item[1]), bool(item[1] and item[1].get("reason")), item[0]), default=(-1,None))
+    projected = []
+    for i, attempt in enumerate(attempts):
+        a = dict(attempt)
+        r = a["result"]
+        if is_check_attempt(a):
+            # Keep counts and provenance, not repeated input/output examples.
+            keep = ("status", "advisory", "verdict", "reason", "artifact", "truncated",
+                    "legacy_preview", "checked", "requested", "produced", "unique", "counts",
+                    "valid", "invalid", "duplicate", "verified", "hit_count", "candidate_count",
+                    "all_verified_solutions", "verified_solutions", "hits", "evidence", "cpu_s",
+                    "exit_code", "timeout_kind", "previous_status", "input_id", "steps", "last_tool",
+                    "stderr", "stdout", "context", "feedback")
+            r = fields(r, keep)
+            if r.get("reason") is None:
+                r.pop("reason", None)
+            generation = a["result"].get("generation")
+            if isinstance(generation, dict):
+                g = fields(generation, ("status", "requested", "produced", "unique", "returned",
+                                        "truncated", "normalization", "reason", "error", "stderr"))
+                r["generation"] = {k:v for k,v in g.items() if v is not None and not (k == "truncated" and v is False)}
+            if i == chosen and example is not None:
+                ex = fields(example, ("status", "verdict", "input_id", "input_preview", "stdin", "stdin_preview",
+                                      "reason", "actual", "expected", "evidence"))
+                ex = {k:v for k,v in ex.items() if v is not None}
+                if ex.get("status") == "invalid" and not ex.get("reason"):
+                    ex["reason"] = "Validator rejected input; exact violation unknown."
+                if ex.get("status") == "passed":
+                    ex.pop("actual", None)
+                    ex.pop("expected", None)
+                r["samples"] = [ex]
+                # Single-test status and ID already appear in the example.
+                if r.get("input_id") == ex.get("input_id"):
+                    r.pop("input_id", None)
+                if r.get("reason") == ex.get("reason"):
+                    r.pop("reason", None)
+            if "args" in a:
+                a["args"] = {k:v for k,v in a["args"].items() if k != "stdin_preview"}
+            # A small tool result may not have required an artifact at dispatch
+            # time. If this projection omits its details, retain a retrievable copy.
+            if artifact_for and r != a["result"] and not r.get("artifact"):
+                try:
+                    artifact = artifact_for(i, a["tool"])
+                except (OSError, ValueError):
+                    artifact = None
+                if artifact:
+                    r["artifact"] = artifact
+            a["result"] = r
+        projected.append(a)
+    if key in content:
+        content[key] = projected
+    failed = []
+    for row in reversed(content.get("failed_hypotheses", [])):
+        h = row.get("hypothesis")
+        if h and not any(x["hypothesis"] == h for x in failed):
+            failed.append({"hypothesis": h, "status": row.get("status", "attempted")})
+    content["failed_hypotheses"] = list(reversed(failed))
+    if not content.get("last_hypothesis") or any(x["hypothesis"] == content["last_hypothesis"] for x in failed):
+        content.pop("last_hypothesis", None)
+    if "task_progress" in content:
+        progress = dict(content["task_progress"])
+        checks = progress.pop("checks_by_strategy", {})
+        if checks:
+            prepass = {k:v for k,v in checks.items() if not k.startswith("model:")}
+            if prepass:
+                progress["prepass_checks_by_strategy"] = prepass
+        old_inputs = progress.pop("recent_target_inputs", [])
+        old_prior = next((r for r in old_inputs if not r.get("strategy", "").startswith("model:")), None)
+        if not any(is_check_attempt(a) for a in attempts) and old_prior:
+            progress["prior_target_input"] = fields(old_prior, ("input_id", "status", "strategy"))
+        elif any(is_check_attempt(a) for a in attempts):
+            progress.pop("prior_target_input", None)
+        content["task_progress"] = {k:v for k,v in progress.items() if v is not None and v != [] and v != {}}
+    return content

@@ -521,32 +521,19 @@ def setup(root,task,cfg,state,quota,request,deadline,notify=print):
 
 def task_context(root,task,cfg,state,sid):
     store=RunStore(root)
-    stats=Counter(r["strategy"] for r in store.records if r["problem_id"]==task.id)
-    # Share a compact, factual summary of the target's already tested inputs.
-    # No source code or outcomes from other tasks are included.
-    tested=[]
-    seen=set()
+    stats=Counter(r["strategy"] for r in store.records if r["problem_id"]==task.id
+                  and not r["strategy"].startswith("model:"))
+    # The model's checks are summarized in recent_attempts/history, not here.
     target=next(s for s in task.solutions if s["id"]==sid)
-    for row in reversed(store.records):
-        if row["solution_id"]!=sid or row["fingerprint"]!=task.fingerprint(target):
-            continue
-        key=row["input_hash"]
-        if key in seen:
-            continue
-        seen.add(key)
-        try:
-            inp=store.read_input(task.id,key)
-        except (OSError,ValueError):
-            continue
-        tested.append({"input_id":key,"input_preview":inp[:120],
-                       "status":row["status"],"verdict":row.get("verdict"),
-                       "strategy":row["strategy"],"actual":str(row.get("actual",""))[:100],
-                       "expected":str(row.get("expected",""))[:100]})
-        if len(tested)>=2:
-            break
+    fingerprint=task.fingerprint(target)
+    prior=next((r for r in reversed(store.records) if r["solution_id"]==sid
+                and r["fingerprint"]==fingerprint
+                and not r["strategy"].startswith("model:")),None)
     return {"stage":"targeted_search","verified_solutions":[s["id"] for s in task.solutions
                 if store.verified(task,s)],"remaining_count":len(remaining(root,task,cfg)),
-            "checks_by_strategy":dict(stats),"recent_target_inputs":tested,
+            "prepass_checks_by_strategy":dict(stats),
+            "prior_target_input":({"input_id":prior["input_hash"],"status":prior["status"],
+                                   "strategy":prior["strategy"]} if prior else None),
             "shared_generator_installed":(folder(root,task.id)/"generator.py").exists(),
             "setup_status":state.get("setup_result"),"auto_stages_completed":state.get("auto_completed",[])}
 

@@ -23,7 +23,8 @@ with the ordinary judge. A clean diagnostic proves nothing. Pending prepared
 evidence needs testing; its preparation is not a failed hypothesis.
 
 Return ONLY complete JSON obeying output_contract: hypothesis plus 1-3 calls, each
-with exactly tool (string) and args (object). Generator code goes inside args.code,
+with exactly tool (string) and args (object). Hypothesis: max 40 words; short code, no long comments. See history/get_artifact.
+Generator code goes inside args.code,
 never at the root. No string calls, markdown, prose outside JSON or unfinished code.
 To give up return {"finish":true,"hypothesis":"reason"}.
 

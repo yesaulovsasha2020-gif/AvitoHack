@@ -135,6 +135,8 @@ xdg-open results/benchmark-final/timeline.md
 
 `recent_attempts` и `history` содержат структурированные summaries вместо повторного среза JSON. Полные крупные разрешённые результаты хранятся в feedback-artifacts соответствующей сессии и читаются ограниченными страницами по SHA-256. Сохраняются параметры хешей, findings, input_id и целые пары, когда они помещаются в summary. Бюджеты вызовов, judge и экспорт не изменены.
 
+В targeted-запросе `task_progress` отделяет prepass от модельных проверок; `recent_attempts` — счётчики и максимум один пример входа, приоритет INVALID. Не повторяем одну гипотезу в `last_hypothesis`/`failed_hypotheses` и не копируем результаты в failed hypotheses. Незакрытое `pending_evidence` и последняя проверка остаются доступными даже после дополнительных чтений истории. Полное `problem` и фильтрация tools не меняются. Запрашиваем до 40 слов в гипотезе и короткий код, без нового ограничения JSON parser. `python -m agent.prompt_audit` сравнивает сохранённые состояния без API; см. [замер](reports/qwen-tool-review-2026-11-28/prompt-context-audit.md).
+
 Пустые choices, отсутствующий content и finish_reason=length логируются вместе с usage. Полученный неполный ответ занимает предусмотренный setup round, возвращает feedback и позволяет продолжить в рамках прежнего плана; сетевые ошибки сохраняют старую семантику resume без скрытых retries.
 
 ## Новый набор задач

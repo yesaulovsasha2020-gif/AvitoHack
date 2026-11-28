@@ -7,7 +7,7 @@ from .quota import Quota, QuotaExceeded
 from . import model
 from .protocol import parse_action, contract, completion_content
 from .api_errors import error_info
-from .feedback import compact_attempt, compact_result
+from .feedback import compact_attempt, compact_result, compact_prompt_feedback, prompt_rows
 from .search_state import observation,record_round,procedures
 
 SYSTEM = Path(__file__).with_name("QWEN_PROMPT.txt").read_text(encoding="utf-8")
@@ -35,20 +35,21 @@ def messages(session,feedback=None,*,allow_rag=True,allow_coverage=True,allow_di
         tools.pop("run_solution",None)
     # Keep full problem/source but short recent feedback. No ever-growing
     # chat transcript; history is accessible via the history tool.
-    recent=[]
-    for r in context["recent"][-3:]:
-        recent.append({"tool":r["tool"],"result":compact_result(r["tool"],r["result"])})
+    benchmark=hasattr(session,"benchmark_context")
+    key="recent_attempts" if benchmark else "recent"
+    # Do not let history reads or failed tool calls evict untested evidence.
+    rows=prompt_rows(session.trace(1000),2 if benchmark else 3,pending)
+    recent=[compact_attempt(row) if benchmark else {"tool":row["tool"],
+            "result":compact_result(row["tool"],row["result"])} for row in rows]
     content=dict(problem=context["problem"],tools=tools,budget=context["budget"],
-                 recent=recent,output_contract=contract(tools),last_hypothesis=session.state.get("last_hypothesis",""))
+                 output_contract=contract(tools),last_hypothesis=session.state.get("last_hypothesis",""))
+    content[key]=recent
     if "judge" in context:
         content["judge"]=context["judge"]
     if context.get("math_hints"):
         content["math_hints"]=context["math_hints"]
-    if hasattr(session,"benchmark_context"):
+    if benchmark:
         content["task_progress"]=session.benchmark_context
-        content["recent_attempts"]=[compact_attempt(r) for r in session.trace(2)]
-        # Avoid repeating complete tool results in the request.
-        content.pop("recent",None)
     content["failed_hypotheses"]=session.state.get("failed_hypotheses",[])[-2:]
     selected=procedures(context["problem"],tools)
     if selected:
@@ -80,7 +81,11 @@ def messages(session,feedback=None,*,allow_rag=True,allow_coverage=True,allow_di
                 "that do not copy the target code. When you have a reproducible candidate with "
                 "strong evidence, you may finish even if verified is impossible. Do not claim "
                 "a candidate is verified. For multiple valid outputs use semantic checker.")
-    return [{"role":"system","content":system},{"role":"user","content":dump(content)}]
+    def artifact_for(i, tool):
+        # Persist the actual trace output, not a second, incomplete projection.
+        return session._artifact(tool,rows[i]["result"])
+    payload=compact_prompt_feedback(content,artifact_for=artifact_for if hasattr(session,"_artifact") else None)
+    return [{"role":"system","content":system},{"role":"user","content":dump(payload)}]
 
 
 
