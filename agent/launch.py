@@ -206,9 +206,11 @@ def export_run(root,tasks,kind,include_candidates=False):
     with run_lock(root):
         store=RunStore(root)
         plan_path=root/"benchmark-plan.json"
-        if not include_candidates and plan_path.exists() and json.loads(plan_path.read_text()).get("parallel_search"):
+        plan=json.loads(plan_path.read_text()) if plan_path.exists() else {}
+        if not include_candidates and plan.get("parallel_search"):
             from .parallel import export_collected
-            result=export_collected(root,tasks,store,root/"submission.zip")
+            selected={pid:tasks[pid] for pid in plan['targets']}
+            result=export_collected(root,selected,store,root/"submission.zip")
             write_json(root/"submission.report.json",result)
             return result
         if kind=="external":

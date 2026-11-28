@@ -10,11 +10,12 @@ Use only offered tools; 1-3 calls with exactly tool and args. No markdown or par
 JSON. To stop: {"finish":true,"hypothesis":"reason"}.
 
 Use one input for a concrete predicted failure; otherwise use generate_and_test
-with a bounded family. generate(seed,count,size=None) returns a LIST of complete
+with a bounded family. generate(seed,count,size=None,mode="random") returns a LIST of complete
 stdin strings: each includes every header/count/body/tail line. Do not return
 records as separate tests, read stdin, or write a CLI. stress is preloaded by default;
 ask stress_help for exact signatures. For N-followed-by-N-lines formats ONLY,
 return [stress.counted_lines(records)]. Helpers do not validate task constraints.
+Apply each declared mode/size; changing seed alone does not increase size.
 
 Choose legal sizes that reach the trigger; assert the chosen boundary inside the
 Docker generator before returning each targeted case. For a membership/predicate

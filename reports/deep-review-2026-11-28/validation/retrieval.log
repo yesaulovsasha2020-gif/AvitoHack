@@ -1,0 +1,15 @@
+test_build_lexical_dedup_and_provenance (test_extra_sources.ExtraSourcesTests) ... ok
+test_fetch_pins_observed_revision_and_preserves_no_code (test_extra_sources.ExtraSourcesTests) ... ok
+test_only_complete_public_generated_input (test_extra_sources.ExtraSourcesTests) ... ok
+test_vector_merge_reorders_newly_linked_existing_tasks (test_extra_sources.ExtraSourcesTests) ... ok
+test_real_sqlite_without_embedding_files (test_retrieval.LexicalFallbackTest) ... ok
+test_vector_settings_keep_legacy_queries_compatible (test_retrieval.LexicalFallbackTest) ... ok
+test_compact_examples (test_retrieval.RetrievalTest) ... ok
+test_exact_provenance (test_retrieval.RetrievalTest) ... ok
+test_missing_database_fallback (test_retrieval.RetrievalTest) ... ok
+test_unknown_task_never_returns_foreign_input (test_retrieval.RetrievalTest) ... ok
+
+----------------------------------------------------------------------
+Ran 10 tests in 0.034s
+
+OK

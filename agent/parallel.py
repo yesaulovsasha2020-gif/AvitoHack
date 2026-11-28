@@ -95,10 +95,19 @@ class ParallelTask:
 
     def summary(self):
         return {'attempted':self.state['attempted'],'counts':self.state['counts'],
+                'last_issue':self.state.get('last_issue'),
                 'generators':len(self.state['sources']),
                 'profiles':[{'id':k[:12],'requested':p['params'],'steps':p['steps'],
                              'counts':p['counts'],'stopped':p['stopped']}
                             for k,p in self.state['profiles'].items()]}
+
+    def note_issue(self,label,kind,info):
+        issue={'profile':label,'kind':kind}
+        for key in ('reason','error_type','line','input_id'):
+            if info.get(key) is not None:issue[key]=str(info[key])[:240]
+        text=info.get('stdin',info.get('input_preview'))
+        if isinstance(text,str):issue['input_preview']=text[:180]
+        self.state['last_issue']=issue
 
     def step(self):
         from .bench import task_samples
@@ -122,13 +131,16 @@ class ParallelTask:
             key,p=min(active,key=lambda kv:(kv[1]['steps'],kv[0]))
             source=(self.folder/'generators'/(p['source']+'.py')).read_text()
             if digest(source)!=p['source']:
-                p['stopped']='source_corrupted';self.save();return True
+                p['stopped']='source_corrupted'
+                self.note_issue(key[:12],p['stopped'],{'reason':'Saved generator source checksum mismatch'})
+                self.save();return True
             count=1 if p['smoke']<2 or p['params'].get('mode')=='stress' else self.cfg['background_batch']
             count=min(count,self.cfg['background_tests']-self.state['attempted'],runner.budget()['tests_left'])
             cases,info=generate(source,p['seed'],count,templates=p['templates'],**p['params'])
             p['seed']+=1;p['steps']+=1;family=p
             if cases is None:
                 p['stopped']='generator_error';p['error']={k:info[k] for k in ('reason','line','error_type') if k in info}
+                self.note_issue(key[:12],p['stopped'],info)
                 self.save();return True
             label=key[:12]
             pending={'label':label,'profile':key}
@@ -157,12 +169,15 @@ class ParallelTask:
         total=Counter(self.state['counts']);total.update(counts);self.state['counts']=dict(total)
         if family:
             c=Counter(family['counts']);c.update(counts);family['counts']=dict(c)
-            if (result['status'] in ('tool_error','invalid_tool_call','budget_exceeded') or
+            if result['status']=='budget_exceeded':
+                pass  # Keep the unchecked suffix; a spent budget is not a bad generator.
+            elif (result['status'] in ('tool_error','invalid_tool_call') or
                 counts.get('invalid') or counts.get('unknown') or result.get('invalid_example')):
                 family['stopped']='invalid_or_error'
-            elif family['smoke']<2:
+                self.note_issue(label,family['stopped'],result.get('invalid_example') or result)
+            elif checked and family['smoke']<2:
                 family['smoke']+=1
-            elif not counts.get('valid'):
+            elif checked and not counts.get('valid'):
                 family['stopped']='duplicate_only'
         pending['inputs']=pending['inputs'][checked:]
         if not pending['inputs'] or (family and family['stopped']):
@@ -188,11 +203,12 @@ class ParallelTask:
         from .bench import ScopedQuota,quota_for,scope_for,task_context,read_state
         from .loop import run_loop
         if self.cfg['parallel_llms']<2 or self.api_error or self.deadline-time.monotonic()<30:return
-        for sid in self.remaining():
+        for sid in sorted(self.remaining(),key=lambda sid:sid==primary.id):
             s=self.session(sid,'qwen','quick')
             if s.state['finished'] or s.state['rounds']>=2 or not s.available():continue
             s.benchmark_context=task_context(self.root,self.task,self.cfg,read_state(self.root,self.task.id),sid,self.store)
-            s.benchmark_context['parallel']=self.summary();s.min_request_seconds=15
+            s.benchmark_context['parallel']=dict(self.summary(),primary_solution_id=primary.id)
+            s.min_request_seconds=15
             base=quota_for(self.root,self.task.id,self.cfg,self.quota,sid+':quick')
             limits=dict(base.scopes)
             limits[scope_for(self.root,self.task.id)+':quick']={
@@ -222,6 +238,9 @@ class ParallelTask:
                 while not future.done() and self.safe_step():pass
                 response=future.result()
             self.observe(session)
+            from .bench import task_context,read_state
+            session.benchmark_context.update(task_context(self.root,self.task,self.cfg,
+                read_state(self.root,self.task.id),session.id,self.store))
             session.benchmark_context['parallel']=self.summary()
             return response
         return chat

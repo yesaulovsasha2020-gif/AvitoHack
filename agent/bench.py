@@ -108,7 +108,8 @@ class ScopedQuota:
         for scope,limits in self.scopes.items():
             if limits:
                 usage=self.quota.scoped_summary(scope)
-                result[scope.rsplit(":",1)[-1]]={k:max(0,v-(usage["input"]+usage["output"] if k=="total" else usage[k])) for k,v in limits.items()}
+                label=scope.split(":task:",1)[-1]
+                result[label]={k:max(0,v-(usage["input"]+usage["output"] if k=="total" else usage[k])) for k,v in limits.items()}
         return result
 
 
@@ -225,19 +226,21 @@ def auto_remaining_seconds(root,task,cfg):
     return max(0,cfg["auto_seconds"]-used)
 
 
-def auto_session(root,task,cfg,deadline):
+def auto_session(root,task,cfg,deadline,*,parallel=None):
     left=auto_remaining_seconds(root,task,cfg)
     if left<=0:
         return None
-    for sid in remaining(root,task,cfg):
-        s=session_for(root,task,sid,cfg,"manual",min(deadline,time.monotonic()+left))
+    for sid in remaining(root,task,cfg,parallel.store if parallel else None):
+        s=parallel.session(sid) if parallel else session_for(root,task,sid,cfg,"manual",deadline)
+        s.hard_deadline=min(deadline,time.monotonic()+left)
+        s.benchmark_stage=read_state(root,task.id)["stage"]
         if s.available():
             return s
     return None
 
 
-def auto_call(root,task,cfg,deadline,name,args,notify=print):
-    s=auto_session(root,task,cfg,deadline)
+def auto_call(root,task,cfg,deadline,name,args,notify=print,*,parallel=None):
+    s=auto_session(root,task,cfg,deadline,parallel=parallel)
     if s is None:
         return {"status":"auto_budget_or_done"}
     s.live_log=notify
@@ -590,7 +593,7 @@ def _process_task(root,task,cfg,quota,request,deadline,notify,*,round_ceiling=No
             for i in range(0,len(cases),64):
                 if time.monotonic()>=deadline:
                     return "deadline"
-                auto_call(root,task,cfg,deadline,"try_tests",{"inputs":[{"stdin":x} for x in cases[i:i+64]],"stop_on_hit":False},notify)
+                auto_call(root,task,cfg,deadline,"try_tests",{"inputs":[{"stdin":x} for x in cases[i:i+64]],"stop_on_hit":False},notify,parallel=parallel)
         elif stage=="setup":
             status=setup(root,task,cfg,state,quota,request,deadline,notify,parallel=parallel)
             if parallel:
@@ -604,15 +607,15 @@ def _process_task(root,task,cfg,quota,request,deadline,notify,*,round_ceiling=No
         elif stage=="bootstrap":
             if cfg["bootstrap_tests"]:
                 if isinstance(task,ExternalTask):
-                    auto_call(root,task,cfg,deadline,"neighbor_search",{"limit":cfg["bootstrap_tests"]},notify)
+                    auto_call(root,task,cfg,deadline,"neighbor_search",{"limit":cfg["bootstrap_tests"]},notify,parallel=parallel)
                 else:
                     cases=sample_candidates(task,"mixed",cfg["bootstrap_tests"])
                     if cases:
-                        auto_call(root,task,cfg,deadline,"try_tests",{"inputs":[{"stdin":x} for x in cases],"stop_on_hit":False},notify)
+                        auto_call(root,task,cfg,deadline,"try_tests",{"inputs":[{"stdin":x} for x in cases],"stop_on_hit":False},notify,parallel=parallel)
         elif stage=="rag":
             if cfg["rag"] and cfg["rag_tests"]:
                 result=auto_call(root,task,cfg,deadline,"rag_replay",
-                          {"limit":cfg["rag_tests"],"method":"adapted","stop_on_hit":False},notify)
+                          {"limit":cfg["rag_tests"],"method":"adapted","stop_on_hit":False},notify,parallel=parallel)
                 if result.get("retrieval_error"):
                     raise RuntimeError("enabled RAG replay failed: "+str(result.get("reason")))
         elif stage=="random" and parallel:
@@ -623,7 +626,7 @@ def _process_task(root,task,cfg,quota,request,deadline,notify,*,round_ceiling=No
                     return "deadline"
                 n=min(cfg["batch"],cfg["random_tests"]-state["generated_requested"])
                 result=auto_call(root,task,cfg,deadline,"stress_test",
-                                 {"seed":state["seed"],"count":n,"stop_on_hit":False},notify)
+                                 {"seed":state["seed"],"count":n,"stop_on_hit":False},notify,parallel=parallel)
                 if time.monotonic()>=deadline:
                     return "deadline"
                 if result["status"] in ("auto_budget_or_done","generator_error","tool_error","invalid_tool_call","budget_exceeded"):
@@ -677,7 +680,7 @@ def _process_task(root,task,cfg,quota,request,deadline,notify,*,round_ceiling=No
                         for _ in range(2):
                             if not s.state.get("generator_replay",{}).get("sizes"):
                                 break
-                            runner=auto_session(root,task,cfg,deadline)
+                            runner=auto_session(root,task,cfg,deadline,parallel=parallel)
                             if runner is None:
                                 break
                             replay=s.replay_generator(runner)

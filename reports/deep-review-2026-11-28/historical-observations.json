@@ -1,0 +1,22 @@
+{
+  "scope": "historical saved rows, not a new benchmark",
+  "archives": [
+    "reports/workflow-verified-2026-11-28/raw-logs.zip",
+    "reports/qwen-tool-review-2026-11-28/raw-logs.zip"
+  ],
+  "unique_response_records": 17,
+  "length_finished_records": 1,
+  "model_tools": {
+    "try_test": 8,
+    "generate_and_test": 8,
+    "stress_help": 1,
+    "try_tests": 3
+  },
+  "model_tool_results": {
+    "try_test:passed": 8,
+    "generate_and_test:checked": 7,
+    "stress_help:ok": 1,
+    "try_tests:checked": 3,
+    "generate_and_test:verified": 1
+  }
+}

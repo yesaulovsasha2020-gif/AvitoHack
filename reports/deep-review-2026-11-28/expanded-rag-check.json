@@ -1,0 +1,17 @@
+{
+  "rag_available": true,
+  "mode": "embedding",
+  "embedding_available": true,
+  "database": {
+    "ok": true,
+    "tasks": 4384,
+    "countertests": 290743
+  },
+  "matches_published_vectors": true,
+  "matches_published_task_text": true,
+  "published_tasks": 4384,
+  "cache": "/Users/Shared/GPT-Projects/countertest_rag_expanded",
+  "matches_published_model": true,
+  "matches_published_tokenizer": true,
+  "embedding_max_tokens": 192
+}

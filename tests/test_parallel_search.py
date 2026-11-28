@@ -76,7 +76,7 @@ class ParallelSearch(unittest.TestCase):
             self.assertEqual(len(calls),2);self.assertEqual({x[1] for x in calls},{True,False})
             self.assertTrue(all(x[0]!=controller for x in calls))
             self.assertEqual(q.summary()['requests'],2);self.assertEqual(q.summary()['uncertain'],0)
-            self.assertTrue((ctx.root/'sessions/qwen/979-1/roles/quick/rounds.jsonl').exists())
+            self.assertTrue((ctx.root/'sessions/qwen/979-2/roles/quick/rounds.jsonl').exists())
 
     def test_primary_preserves_math_then_ordinary_judge_loop(self):
         with TemporaryDirectory() as d:

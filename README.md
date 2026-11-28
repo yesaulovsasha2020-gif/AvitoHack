@@ -200,3 +200,5 @@ theory), `hashmap_attack` (synthetic fixed-bucket key progression) and
 advisory fragments, not confirmed countertests. See [anti_hash/README.md](anti_hash/README.md).
 
 Совместимость математических инструментов с обеими ролями параллельного поиска и compact-tools проверена; [отчёт объединённой версии](reports/math-extensions-2026-11-28/README.md).
+
+[Повторный аудит контроллера и помощи Qwen](reports/deep-review-2026-11-28/README.md): устранены потери счётчиков/feedback, повторная работа ролей, неполная история CRT и отображение quick-квот. Проверен готовый расширенный RAG-кэш; его нужно явно выбрать через AVITOHACK_RETRIEVAL_HOME.

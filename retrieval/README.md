@@ -25,6 +25,15 @@ Setup скачивает обе базы и модель (~440 МБ), прове
 export AVITOHACK_RETRIEVAL_HOME=/Users/Shared/GPT-Projects/countertest_rag
 ```
 
+На этом Mac также подготовлен и проверен расширенный кэш:
+
+```bash
+export AVITOHACK_RETRIEVAL_HOME=/Users/Shared/GPT-Projects/countertest_rag_expanded
+./run-night preflight
+```
+
+Он содержит 4 384 задачи и 290 743 исторических входа; текст задач и векторы совпадают с manifest в retrieval/precomputed. Query остаётся 192-токенным, как опубликованная матрица. Наличие vectors.npz в Git само по себе не подключает этот кэш и не заменяет SQLite. Изменение кэша требует нового каталога benchmark, прежний resume snapshot менять нельзя. На другом компьютере кэш нужно подготовить по инструкции расширенного архива ниже.
+
 ## Интеграция
 
 ```python

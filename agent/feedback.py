@@ -186,6 +186,14 @@ def compact_args(tool, args):
         out["stdin_preview"] = short(args["stdin"], 120)
     if isinstance(args.get("inputs"), list):
         out["inputs_count"] = len(args["inputs"])
+    rows=args.get("congruences")
+    if (tool=="math_operation" and args.get("op")=="crt" and isinstance(rows,list)
+            and 1<=len(rows)<=64 and all(isinstance(r,list) and len(r)==2 and
+                all(type(v) is int and abs(v).bit_length()<=4096 for v in r) for r in rows)):
+        if size(dict(out,congruences=rows))<=600:
+            out["congruences"]=rows
+        else:
+            out.update(congruences_count=len(rows),congruences_omitted=True)
     return out
 
 
