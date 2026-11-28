@@ -49,10 +49,11 @@ def summarize(tasks,store):
                 unvalidated_only=unvalidated,solutions=rows)
 
 
-def export(tasks,store,output,include_candidates=False):
+def export(tasks,store,output,include_candidates=False,*,deadline=None):
     data=io.BytesIO()
     entries={}
     failed_rechecks=[]
+    skipped=[]
     with zipfile.ZipFile(data,"w",compression=zipfile.ZIP_DEFLATED) as z:
         for task in tasks.values():
             for s in task.solutions:
@@ -60,6 +61,10 @@ def export(tasks,store,output,include_candidates=False):
                 if include_candidates:
                     rows+=candidate_rows(store,task,s)
                 for row in rows:
+                    limit=task.judge["time_limit_s"]
+                    if deadline is not None and deadline-time.monotonic()<26+max(8,limit)+2*limit:
+                        skipped.append(s["id"])
+                        break
                     try:
                         stdin=store.read_input(task.id,row["input_hash"])
                     except (OSError,ValueError) as exc:
@@ -107,6 +112,7 @@ def export(tasks,store,output,include_candidates=False):
               "verified":sum(r["status"]=="verified" for r in entries.values()),
               "candidates":sum(r["status"]=="candidate" for r in entries.values()),
               "failed_rechecks":failed_rechecks}
+    if deadline is not None:metadata["budget_skipped"]=skipped
     atomic_bytes(output.with_suffix(output.suffix+".report.json"),
                  json.dumps(metadata,ensure_ascii=False,indent=2).encode("utf-8"))
     return metadata

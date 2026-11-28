@@ -57,6 +57,7 @@ class RunStore:
         self.journal = self.root/"checks.jsonl"
         self.records = []
         self.cache = {}
+        self.hits = {}
         if self.journal.exists():
             with self.journal.open(encoding="utf-8") as file:
                 for line in file:
@@ -66,6 +67,11 @@ class RunStore:
     def _index(self,record):
         self.records.append(record)
         self.cache[(record["solution_id"],record["fingerprint"],record["input_hash"])] = record
+        group=self.hits.setdefault((record["solution_id"],record["fingerprint"]),{})
+        if record["status"]=="verified" and record.get("verdict") in SCORING:
+            group[record["input_hash"]]=record
+        else:
+            group.pop(record["input_hash"],None)
 
     def input_path(self,problem_id,input_hash):
         pid = str(problem_id)
@@ -123,9 +129,7 @@ class RunStore:
     def verified(self,task,solution):
         fingerprint = task.fingerprint(solution)
         # Last result for an input governs eligibility; earlier results are retained.
-        rows = [r for (sid,fp,_),r in self.cache.items()
-                if sid==solution["id"] and fp==fingerprint and
-                r["status"]=="verified" and r.get("verdict") in SCORING]
+        rows = list(self.hits.get((solution["id"],fingerprint),{}).values())
         def priority(record):
             verdict = record["verdict"]
             stderr = record.get("execution",{}).get("stderr","") or ""

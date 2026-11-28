@@ -29,12 +29,12 @@ MAX_AUTO_REPLAY_CASES = 8
 REUSE_TOOL = ('Run the installed shared generator, or the last accepted saved generator by generator_id, '
               'in Docker: {"seed":1,"count":8,"size":16,"generator_id":"sha256","stop_on_hit":false}. '
               'size is optional and requires an explicit generate(seed,count,size=None) parameter. '
-              'Choose only legal task sizes. All new inputs go through validator/judge.')
+              'Optional mode selects a declared generator profile; choose legal task sizes. All new inputs go through validator/judge.')
 
 TOOLS = {
     "try_test": 'Check one input, {"stdin":"..."} or {"input_id":"sha256"}.',
     "try_tests": 'Check a batch, {"inputs":[{"stdin":"..."},{"input_id":"..."}], "stop_on_hit":true}. Max 64.',
-    "generate_and_test": 'Run isolated Python generate(seed,count) returning 1..count complete stdin strings, one entire input per element (not separate header/lines). Legacy stdout JSON supported. {"code":"...","seed":0,"count":32,"stop_on_hit":true,"templates":true}. Max 64. Optional size for generate(seed,count,size=None); replay_sizes (at most two legal sizes, null for seed-only replay) requests bounded free reuse after a fully accepted batch. stress is preloaded by default (templates=false disables it); use stress_help for exact signatures. Serialize task constraints; no files/network.',
+    "generate_and_test": 'Run isolated Python generate(seed,count) returning 1..count complete stdin strings, one entire input per element (not separate header/lines). Legacy stdout JSON supported. {"code":"...","seed":0,"count":32,"stop_on_hit":true,"templates":true}. Max 64. Optional size/mode for generate(seed,count,size=None,mode="random"); profiles is a list of at most 8 objects with mode (exhaustive/random/boundary/structured/stress) and/or legal integer size for background search. replay_sizes (at most two legal sizes, null for seed-only replay) requests bounded free reuse after a fully accepted batch. stress is preloaded by default (templates=false disables it); use stress_help for exact signatures. Serialize task constraints; no files/network.',
     "stress_help": 'Compact stress library reference: {"category":"arrays"}; categories arrays, graphs, strings, grids, numbers, queries, geometry, exhaustive, all. No execution or judge tests.',
     "run_solution": 'Run target without comparison, {"stdin":"..."} or {"input_id":"..."}.',
     "get_coverage": 'Collect target coverage on up to 8 valid inputs, {"inputs":[{"input_id":"..."}]}. Advisory, not judge.',
@@ -73,7 +73,7 @@ def bounded(value,limit=MAX_FEEDBACK):
 
 class Session:
     def __init__(self,run_dir,solution_id,*,mode="manual",max_tests=96,max_calls=32,
-                 max_time=240,share=True,task=None):
+                 max_time=240,share=True,task=None,store=None,role=None):
         if not re.fullmatch(r"[1-9][0-9]{0,5}-[1-9][0-9]{0,5}",solution_id):
             raise ValueError("invalid solution ID")
         if mode not in ("manual","qwen"):
@@ -96,13 +96,22 @@ class Session:
         self.solution = next(s for s in self.task.solutions if s["id"]==solution_id)
         self.id = solution_id
         self.mode = mode
-        self.store = RunStore(run_dir)
+        if role not in (None,"quick"):
+            raise ValueError("invalid session role")
+        self.role=role
+        self.store = store if store is not None else RunStore(run_dir)
+        if self.store.root.resolve()!=Path(run_dir).resolve():
+            raise ValueError("shared store directory mismatch")
         folder = self.store.root/"sessions"/mode/solution_id
+        if role:
+            folder=folder/"roles"/role
         folder.mkdir(parents=True,exist_ok=True)
         self.state_path = folder/"state.json"
         self.trace_path = folder/"trace.jsonl"
         config = dict(fingerprint=self.task.fingerprint(self.solution),mode=mode,
                       share=share,max_tests=max_tests,max_calls=max_calls,max_time=max_time)
+        if role:
+            config["role"]=role
         if self.state_path.exists():
             self.state = json.loads(self.state_path.read_text(encoding="utf-8"))
             if self.state["config"] != config:
@@ -137,7 +146,7 @@ class Session:
         except (OSError,ValueError,TypeError,KeyError):
             return None
 
-    def _remember_generator(self,code,info,result,templates,seed,size,replay_sizes):
+    def _remember_generator(self,code,info,result,templates,seed,size,replay_sizes,profiles=None,mode=None):
         counts=result["counts"]
         # Retain only a fully processed unique batch with established validity.
         # Duplicates in emitted output are harmless, cached checks aren't fresh
@@ -152,6 +161,10 @@ class Session:
               "templates":templates,"seed":seed,"size":size,
               "judge_revision":self.state.get("judge_revision"),
               "checked_valid":counts["valid"]}
+        if profiles:
+            meta["profiles"]=profiles
+        if mode is not None:
+            meta["mode"]=mode
         slot=self._generator_slot()
         atomic_bytes(slot.with_suffix(".py"),source.encode("utf-8"))
         atomic_bytes(slot.with_suffix(".json"),dump(meta).encode("utf-8"))
@@ -518,7 +531,7 @@ class Session:
             return inspect_python(self.problem["code"])
         if name=="stress_test" and ("stress_test" in self.tools or hasattr(self,"benchmark_generator")):
             from .generator import generate
-            if set(args)-{"seed","count","stop_on_hit","size","generator_id"}:
+            if set(args)-{"seed","count","stop_on_hit","size","mode","generator_id"}:
                 raise ToolInputError("invalid stress_test arguments")
             count=args.get("count",32)
             if type(count) is not int or not 1<=count<=64:
@@ -539,6 +552,9 @@ class Session:
                 return {"status":"budget_exceeded","reason":"deadline reached before generation"}
             requested_size=args.get("size",saved[0]["size"] if saved and key==saved[0]["sha256"] else None)
             options={"size":requested_size} if requested_size is not None else {}
+            requested_mode=args.get("mode",saved[0].get("mode") if saved and key==saved[0]["sha256"] else None)
+            if requested_mode is not None:
+                options["mode"]=requested_mode
             cases,info=generate(source,args.get("seed",0),count,templates=templates,**options)
             if cases is None:
                 return info
@@ -562,12 +578,17 @@ class Session:
             return self._batch(args.get("inputs"),args.get("stop_on_hit",True),name,start)
         if name=="generate_and_test":
             from .generator import generate
-            if set(args)-{"code","stop_on_hit","templates","seed","count","size","replay_sizes"}:
+            if set(args)-{"code","stop_on_hit","templates","seed","count","size","mode","profiles","replay_sizes"}:
                 raise ToolInputError("unknown arguments")
             code=args.get("code")
             if not isinstance(code,str) or not 1<=len(code)<=MAX_GENERATOR:
                 raise ToolInputError("invalid generator source length")
             templates=args.get("templates",True)
+            from .generator import profiles
+            try:
+                schedule=profiles(args.get("profiles"))
+            except ValueError as exc:
+                raise ToolInputError(str(exc)) from exc
             if type(templates) is not bool:
                 raise ToolInputError("templates must be boolean")
             replay_sizes=args.get("replay_sizes",[])
@@ -577,13 +598,15 @@ class Session:
             if time.monotonic()>=getattr(self,"hard_deadline",float("inf")):
                 return {"status":"budget_exceeded","reason":"deadline reached before generation"}
             options={"size":args["size"]} if "size" in args else {}
+            if "mode" in args:
+                options["mode"]=args["mode"]
             generated,info=generate(code,args.get("seed",0),args.get("count",64),templates=templates,**options)
             if generated is None:
                 return info
             info=dict(info,requested=args.get("count",64))
             result=self._batch([{"stdin":s} for s in generated],args.get("stop_on_hit",True),name,start,generation=info)
             result["generation"]={k:v for k,v in info.items() if k!="normalized_source"}
-            self._remember_generator(code,info,result,templates,args.get("seed",0),args.get("size"),replay_sizes)
+            self._remember_generator(code,info,result,templates,args.get("seed",0),args.get("size"),replay_sizes,schedule,args.get("mode"))
             return result
         if name=="run_solution":
             return self._run_solution(self._input(args))

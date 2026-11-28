@@ -2,6 +2,12 @@
 
 Scope: весь репозиторий. Цель: максимизировать число **валидных, воспроизводимых** контртестов на неизвестных задачах, не оптимизировать результат под тренировочные ID.
 
+## Opt-in parallel search
+
+`--parallel-search` сохраняет обычный путь при выключенном флаге. Новые модули: agent/parallel.py (контроллер), agent/exhaustive.py (ограниченные sample-shaped семейства). Только HTTP выполняется в потоках; Session, Docker judge и RunStore изменяются контроллером. Обе роли Qwen используют прежний run_loop и вложенные scopes прежней Quota. Quick имеет отдельное состояние roles/quick и треть общего task-бюджета, не новую квоту. Не восстанавливать удалённые Code Mode/Codeflaws.
+
+360 секунд задачи включают API/локальные стадии и резерв 30 секунд на обычный export recheck; уже начатые операции bounded, дедлайн мягкий. Resume сохраняет elapsed, finite cursor и непроверенный suffix; immutable source registry до 3×8 профилей. Генераторы исполняются только Docker-адаптером, mode/size передаются явно. Итоговый export собирает ранее перепроверенные task ZIP, сверяя latest export_recheck, fingerprint и corpus. Не заменять отсутствующую перепроверку историческим verified; учитывать budget_skipped. Provisional trust неизменен. Проверки: PYTHONPATH=tests:. python -m unittest test_parallel_search -v; AVITOHACK_TEST_PARALLEL_DOCKER=1 включает реальный Docker. Качество Qwen оценивается отдельно от mock.
+
 ## Интегрированный харнесс
 
 - Рабочий промпт находится в agent/QWEN_PROMPT.txt и загружается agent.loop.

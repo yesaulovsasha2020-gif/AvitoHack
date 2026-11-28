@@ -77,6 +77,8 @@ def messages(session,feedback=None,*,allow_rag=True,allow_coverage=True,allow_di
     if feedback:
         content["protocol_feedback"]=str(feedback)[:500]
     system=SYSTEM
+    if getattr(session,"role",None)=="quick":
+        system += "\nQuick-search role: propose a distinct boundary/structured family or a short parameterized generator. Use current results; avoid repeating tested families. All offered tools remain available."
     if context["problem"].get("judge_mode")=="external":
         if hasattr(session,"benchmark_context") and "oracle" in context.get("judge",{}).get("supplied_components",[]):
             system += (
@@ -153,7 +155,10 @@ def run_loop(session,*,quota=None,chat=None,max_rounds=10,max_tokens=1200,
         return session.solved or (stop_on_candidate and getattr(session,"has_candidate",False))
     while (not done() and session.available() and not session.state["finished"]
            and session.state["rounds"]<max_rounds):
-        if deadline is not None and time.monotonic()>=deadline:
+        if getattr(session,"stop_paid",lambda:False)():
+            status="api_error"
+            break
+        if deadline is not None and time.monotonic()+getattr(session,"min_request_seconds",0)>=deadline:
             status="deadline"
             break
         if allow_diagnostics:
@@ -210,6 +215,11 @@ def run_loop(session,*,quota=None,chat=None,max_rounds=10,max_tokens=1200,
             "finish_reason":finish_reason})
         if hasattr(session,"live_log"):
             session.live_log(f"[{session.id}] Qwen tokens {getattr(usage,'prompt_tokens',None)}/{getattr(usage,'completion_tokens',None)}")
+        if done():
+            break
+        if deadline is not None and time.monotonic()>=deadline:
+            status="deadline"
+            break
         try:
             if finish_reason=="length":
                 raise ValueError("output token limit reached; return a shorter complete JSON action")
@@ -325,7 +335,7 @@ def run_loop(session,*,quota=None,chat=None,max_rounds=10,max_tokens=1200,
                 if candidates:
                     session.call("get_coverage",{"inputs":[{"input_id":candidates[0]["input_hash"]}]},origin="auto")
             session.save()
-    if session.solved:
+    if session.solved and status not in ("api_error","deadline"):
         status="verified"
     elif status=="not_found" and getattr(session,"has_candidate",False):
         status="candidate"

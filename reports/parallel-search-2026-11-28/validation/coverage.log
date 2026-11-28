@@ -1,0 +1,12 @@
+test_bad_report_is_discarded (test_coverage.CoverageTests) ... ok
+test_cpp_fixture_on_gnu_gcc (test_coverage.CoverageTests) ... skipped 'GNU gcov JSON not available'
+test_gcov_parser_filters_headers_and_exception_edges (test_coverage.CoverageTests) ... ok
+test_invalid_input_limits (test_coverage.CoverageTests) ... ok
+test_python_branches_and_accumulation (test_coverage.CoverageTests) ... ok
+test_unavailable_never_invents_coverage (test_coverage.CoverageTests) ... ok
+test_real_sandbox (test_coverage.SandboxIntegrationTest) ... ok
+
+----------------------------------------------------------------------
+Ran 7 tests in 1.383s
+
+OK (skipped=1)

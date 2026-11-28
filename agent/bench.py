@@ -35,7 +35,7 @@ DEFAULTS=dict(task_output=TASK_OUTPUT_DEFAULT,task_input=TASK_INPUT_DEFAULT,task
               solution_output=6000,setup_rounds=2,first_rounds=2,max_rounds=6,
               max_tokens=1600,random_tests=128,batch=32,bootstrap_tests=24,
               rag_tests=24,auto_seconds=180,max_tests=192,max_calls=40,
-              max_time=240,rag=True,coverage=True,diagnostics=True,json_mode=True,compact_tools=False,stop_on_candidate=True)
+              max_time=240,parallel_search=False,parallel_llms=2,task_seconds=360,finalize_seconds=30,background_tests=5000,background_batch=4,rag=True,coverage=True,diagnostics=True,json_mode=True,compact_tools=False,stop_on_candidate=True)
 
 STRESS_TOOL=REUSE_TOOL
 
@@ -51,7 +51,7 @@ def config_for(tasks,targets,manifest,trust,**opts):
                 raise ValueError(f"{pid}: benchmark requires an organizer-supplied reference (oracle)")
     for k in ("task_output","task_input","task_total","setup_output","solution_output","setup_rounds",
               "first_rounds","max_rounds","max_tokens","batch","max_tests",
-              "max_calls","auto_seconds","max_time"):
+              "max_calls","auto_seconds","max_time","parallel_llms","task_seconds","finalize_seconds","background_tests","background_batch"):
         if type(cfg[k]) is not int or cfg[k]<1:
             raise ValueError("invalid "+k)
     for k in ("random_tests","bootstrap_tests","rag_tests"):
@@ -65,6 +65,8 @@ def config_for(tasks,targets,manifest,trust,**opts):
             and cfg["random_tests"]<=5000 and cfg["max_tests"]<=10000
             and cfg["max_calls"]<=1000 and cfg["max_time"]<=3600 and cfg["auto_seconds"]<=3600):
         raise ValueError("inconsistent benchmark limits")
+    if type(cfg["parallel_search"]) is not bool or not 1<=cfg["parallel_llms"]<=2 or not 30<=cfg["task_seconds"]<=3600 or not 1<=cfg["finalize_seconds"]<cfg["task_seconds"] or not 1<=cfg["background_tests"]<=10000 or not 1<=cfg["background_batch"]<=16:
+        raise ValueError("invalid parallel search limits")
     retrieval_snapshot=None
     if cfg["rag"]:
         from retrieval.rag import runtime_snapshot
@@ -165,24 +167,26 @@ def solved_or_candidate(store,task,sol,cfg):
                 (cfg["stop_on_candidate"] and eligible_candidates(store,task,sol)))
 
 
-def remaining(root,task,cfg):
-    store=RunStore(root)
+def remaining(root,task,cfg,store=None):
+    store=store if store is not None else RunStore(root)
     return [s["id"] for s in task.solutions if not solved_or_candidate(store,task,s,cfg)]
 
 
-def session_for(root,task,sid,cfg,mode,deadline):
+def session_for(root,task,sid,cfg,mode,deadline,*,store=None,role=None):
     cls=ExternalSession if isinstance(task,ExternalTask) else Session
     # Automatic work gets its own session budget, separate from targeted LLM.
     auto=mode=="manual"
+    background=cfg["background_tests"] if cfg.get("parallel_search") else 0
     s=cls(root,sid,task=task,mode=mode,share=True,
-          max_tests=max(256,cfg["random_tests"]+cfg["bootstrap_tests"]+cfg["rag_tests"]+64) if auto else cfg["max_tests"],
-          max_calls=min(1000,max(40,cfg["random_tests"]+16)) if auto else cfg["max_calls"],
-          max_time=cfg["auto_seconds"] if auto else cfg["max_time"])
+          max_tests=min(10000,max(256,cfg["random_tests"]+cfg["bootstrap_tests"]+cfg["rag_tests"]+background+64)) if auto else cfg["max_tests"],
+          max_calls=min(1000,max(40,cfg["random_tests"]+background+16)) if auto else cfg["max_calls"],
+          max_time=max(cfg["auto_seconds"],cfg["task_seconds"]) if auto and background else cfg["auto_seconds"] if auto else cfg["max_time"],store=store,role=role)
     s.skip_solved=True
+    s.parallel_enabled=cfg.get("parallel_search",False)
     s.compact_tools=cfg.get("compact_tools",False)
     s.skip_candidates=cfg["stop_on_candidate"]
     s.hard_deadline=deadline
-    s.benchmark_stage="targeted" if mode=="qwen" else read_state(root,task.id)["stage"]
+    s.benchmark_stage=("targeted_quick" if role else "targeted") if mode=="qwen" else read_state(root,task.id)["stage"]
     if isinstance(s,ExternalSession) and "oracle" in task.supplied:
         s.tools["install_judge"]=(
             'Install or repair provisional validator/checker only: '
@@ -277,6 +281,8 @@ def setup_prompt(task,s,need_validator,need_generator,need_comparison,feedback):
                             "comparison":need_comparison},
                  samples=[x[:1600] for x in task_samples(task)[:4]],
                  previous_feedback=feedback)
+    if need_generator and getattr(s,"parallel_enabled",False):
+        system += ' Parallel search: optionally define generate(seed,count,size=None,mode="random") and return an optional profiles array alongside generator. Each profile has mode and/or size; size is a legal explicit integer. Modes: exhaustive/random/boundary/structured/stress. Prefer a few diverse profiles including a large case. Old seed/count generators remain supported.'
     if hint:
         payload["stress_hint"]=hint
     return [{"role":"system","content":system},{"role":"user","content":dump(payload)}]
@@ -300,7 +306,7 @@ def _smoke_problem(s, task, text, seed, index, validity):
     return problem
 
 
-def install_generator(root,task,s,code):
+def install_generator(root,task,s,code,profiles=None):
     smoke=[]
     normalized=code
     seen=set()
@@ -317,6 +323,8 @@ def install_generator(root,task,s,code):
         validator_kind="local_validator"
         validate=task.judge["validator"]
     for seed,count in ((0,8),(1,4)):
+        if time.monotonic()>=getattr(s,"hard_deadline",float("inf")):
+            return {"status":"generator_error","reason":"deadline before generator smoke"}
         cases,info=generate(normalized,seed,count)
         if cases is None:
             return dict(info,seed=seed,smoke=smoke,problem_input=problem)
@@ -334,6 +342,8 @@ def install_generator(root,task,s,code):
         cross=sum(text in seen for text in unique_cases)
         counts={"valid":0,"invalid":0,"unknown":0}
         for index,text in enumerate(unique_cases,1):
+            if time.monotonic()>=getattr(s,"hard_deadline",float("inf")):
+                return {"status":"generator_error","reason":"deadline during generator smoke"}
             value=validate(text)
             from evaluation.validation_feedback import ValidationResult
             if isinstance(value,ValidationResult):
@@ -365,7 +375,7 @@ def install_generator(root,task,s,code):
     from evaluation.storage import atomic_bytes
     atomic_bytes(folder(root,task.id)/"generator.py",normalized.encode("utf-8"))
     write_json(folder(root,task.id)/"generator-meta.json",
-               {"sha256":digest(normalized),"smoke":smoke,"stats":stats})
+               {"sha256":digest(normalized),"smoke":smoke,"stats":stats,"profiles":profiles or []})
     return dict(status="generator_installed",valid=stats["valid"],generated=stats["generated"],
                 smoke=smoke,stats=stats,sha256=digest(normalized),
                 warning="smoke checks do not prove generator correctness or validator trust")
@@ -434,7 +444,7 @@ def ready_inputs(root,task,s,inputs):
     return dict(result,component="ready_inputs",warning="fixed tests are not an installed generator")
 
 
-def setup(root,task,cfg,state,quota,request,deadline,notify=print):
+def setup(root,task,cfg,state,quota,request,deadline,notify=print,*,parallel=None):
     """Bounded mandatory shared preparation; never ask for a new reference."""
     pid=task.id
     if not remaining(root,task,cfg):
@@ -447,7 +457,7 @@ def setup(root,task,cfg,state,quota,request,deadline,notify=print):
         if time.monotonic()>=deadline:
             return "deadline"
         sid=remaining(root,task,cfg)[0]
-        s=session_for(root,task,sid,cfg,"manual",deadline)
+        s=parallel.session(sid) if parallel else session_for(root,task,sid,cfg,"manual",deadline)
         external=isinstance(task,ExternalTask)
         need_validator=external and "validator" not in task.supplied and "validator" not in s.generated
         need_comparison=(external and task.judge["comparison"]=="unknown"
@@ -469,7 +479,11 @@ def setup(root,task,cfg,state,quota,request,deadline,notify=print):
             "round":next_round,"request":state["setup_requests"],"reservation_id":key,"max_tokens":cap,"messages":msgs})
         notify(f"[{pid}] Qwen setup {next_round}/{cfg['setup_rounds']} (max {cap} output tokens)")
         try:
-            response=request(msgs,max_tokens=cap,stream=False)
+            if parallel:
+                from .exhaustive import overlap_chat
+                response=overlap_chat(request,msgs,work=parallel.safe_step,max_tokens=cap,stream=False)
+            else:
+                response=request(msgs,max_tokens=cap,stream=False)
         except Exception as exc:
             sq.settle(key)
             state["setup_api_error"]=error_info(exc)
@@ -486,6 +500,10 @@ def setup(root,task,cfg,state,quota,request,deadline,notify=print):
             "round":state["setup_rounds"],"request":state["setup_requests"],"reservation_id":key,"response":content,
             "finish_reason":finish_reason,
             "usage":{"input":getattr(usage,"prompt_tokens",None),"output":getattr(usage,"completion_tokens",None)}})
+        if parallel and not parallel.remaining():
+            return "ok"
+        if parallel and time.monotonic()>=deadline:
+            return "deadline"
         feedback={}
         try:
             if finish_reason=="length":
@@ -506,7 +524,7 @@ def setup(root,task,cfg,state,quota,request,deadline,notify=print):
             if value.get("inputs"):
                 feedback["ready_inputs"]=ready_inputs(root,task,s,value["inputs"])
             if need_generator and "generator" in value:
-                feedback["generator"]=install_generator(root,task,s,value["generator"])
+                feedback["generator"]=install_generator(root,task,s,value["generator"],value.get("profiles"))
                 event(root,pid,"install_generator",origin="model",result=feedback["generator"])
             missing=[name for name,needed in (("generator",need_generator),("validator",need_validator)) if needed and not value.get(name)]
             if missing:
@@ -524,8 +542,8 @@ def setup(root,task,cfg,state,quota,request,deadline,notify=print):
     return "ok"
 
 
-def task_context(root,task,cfg,state,sid):
-    store=RunStore(root)
+def task_context(root,task,cfg,state,sid,store=None):
+    store=store if store is not None else RunStore(root)
     stats=Counter(r["strategy"] for r in store.records if r["problem_id"]==task.id
                   and not r["strategy"].startswith("model:"))
     # The model's checks are summarized in recent_attempts/history, not here.
@@ -535,7 +553,7 @@ def task_context(root,task,cfg,state,sid):
                 and r["fingerprint"]==fingerprint
                 and not r["strategy"].startswith("model:")),None)
     return {"stage":"targeted_search","verified_solutions":[s["id"] for s in task.solutions
-                if store.verified(task,s)],"remaining_count":len(remaining(root,task,cfg)),
+                if store.verified(task,s)],"remaining_count":len(remaining(root,task,cfg,store)),
             "prepass_checks_by_strategy":dict(stats),
             "prior_target_input":({"input_id":prior["input_hash"],"status":prior["status"],
                                    "strategy":prior["strategy"]} if prior else None),
@@ -543,7 +561,7 @@ def task_context(root,task,cfg,state,sid):
             "setup_status":state.get("setup_result"),"auto_stages_completed":state.get("auto_completed",[])}
 
 
-def process_task(root,task,cfg,quota,request,deadline,notify,*,round_ceiling=None,auto_prepass=False):
+def _process_task(root,task,cfg,quota,request,deadline,notify,*,round_ceiling=None,auto_prepass=False,parallel=None):
     pid=task.id
     state=read_state(root,pid)
     if state["finished"]:
@@ -558,7 +576,7 @@ def process_task(root,task,cfg,quota,request,deadline,notify,*,round_ceiling=Non
     while state["stage"]!="done":
         if time.monotonic()>=deadline:
             return "deadline"
-        if not remaining(root,task,cfg):
+        if not remaining(root,task,cfg,parallel.store if parallel else None):
             state.update(stage="done",finished=True,stop_reason="all_targets_have_tests")
             save_state(root,pid,state)
             break
@@ -566,7 +584,7 @@ def process_task(root,task,cfg,quota,request,deadline,notify,*,round_ceiling=Non
         if auto_prepass and stage in ("setup","random","targeted"):
             return "prepass_complete"
         event(root,pid,"stage_start",stage=stage)
-        notify(f"[{pid}] stage: {stage}; remaining {len(remaining(root,task,cfg))}/{len(task.solutions)}")
+        notify(f"[{pid}] stage: {stage}; remaining {len(remaining(root,task,cfg,parallel.store if parallel else None))}/{len(task.solutions)}")
         if stage=="samples":
             cases=task_samples(task)
             for i in range(0,len(cases),64):
@@ -574,7 +592,9 @@ def process_task(root,task,cfg,quota,request,deadline,notify,*,round_ceiling=Non
                     return "deadline"
                 auto_call(root,task,cfg,deadline,"try_tests",{"inputs":[{"stdin":x} for x in cases[i:i+64]],"stop_on_hit":False},notify)
         elif stage=="setup":
-            status=setup(root,task,cfg,state,quota,request,deadline,notify)
+            status=setup(root,task,cfg,state,quota,request,deadline,notify,parallel=parallel)
+            if parallel:
+                parallel.sync()
             state["setup_result"]=status
             save_state(root,pid,state)
             if status in ("quota_exceeded","api_error","deadline"):
@@ -595,6 +615,8 @@ def process_task(root,task,cfg,quota,request,deadline,notify,*,round_ceiling=Non
                           {"limit":cfg["rag_tests"],"method":"adapted","stop_on_hit":False},notify)
                 if result.get("retrieval_error"):
                     raise RuntimeError("enabled RAG replay failed: "+str(result.get("reason")))
+        elif stage=="random" and parallel:
+            parallel.step()
         elif stage=="random":
             while state["generated_requested"]<cfg["random_tests"] and (folder(root,pid)/"generator.py").exists():
                 if time.monotonic()>=deadline:
@@ -616,30 +638,37 @@ def process_task(root,task,cfg,quota,request,deadline,notify,*,round_ceiling=Non
             ceilings=([round_ceiling] if round_ceiling is not None else
                       [cfg["first_rounds"]]+list(range(cfg["first_rounds"]+1,cfg["max_rounds"]+1)))
             for ceiling in ceilings:
-                for sid in remaining(root,task,cfg):
+                for sid in remaining(root,task,cfg,parallel.store if parallel else None):
                     if time.monotonic()>=deadline:
                         return "deadline"
                     if sid in state["blocked_solutions"]:
                         continue
-                    s=session_for(root,task,sid,cfg,"qwen",deadline)
+                    s=session_for(root,task,sid,cfg,"qwen",deadline,store=parallel.store if parallel else None)
                     if s.state["rounds"]>=ceiling or s.state["finished"] or not s.available():
                         continue
                     # Re-evaluate after a sibling was solved by an earlier slice.
                     if solved_or_candidate(s.store,task,s.solution,cfg):
                         continue
-                    s.benchmark_context=task_context(root,task,cfg,state,sid)
+                    s.benchmark_context=task_context(root,task,cfg,state,sid,parallel.store if parallel else None)
+                    if parallel:
+                        s.benchmark_context["parallel"]=parallel.summary()
+                        s.min_request_seconds=15
                     s.live_log=notify
                     if "rag" in state.get("auto_completed",[]):
                         s.state["auto_rag_replay"]=True
                         s.save()
                     sq=quota_for(root,pid,cfg,quota,sid)
                     event(root,pid,"target_slice",solution=sid,ceiling=ceiling,rounds_before=s.state["rounds"])
-                    result=run_loop(s,quota=sq,chat=request,max_rounds=ceiling,max_tokens=cfg["max_tokens"],
+                    result=run_loop(s,quota=sq,chat=parallel.wrap(request,s) if parallel else request,max_rounds=ceiling,max_tokens=cfg["max_tokens"],
                                     deadline=deadline,allow_rag=cfg["rag"],allow_coverage=cfg["coverage"],
                                     stop_on_candidate=cfg["stop_on_candidate"],allow_diagnostics=cfg.get("diagnostics",False))
                     event(root,pid,"target_result",solution=sid,ceiling=ceiling,
                           status=result["status"],rounds=result["budget"]["rounds"],blocked=sq.blocked)
                     notify(f"{pid} / {sid}: {result['status']} (rounds {result['budget']['rounds']})")
+                    if parallel:
+                        parallel.observe(s)
+                        if parallel.api_error:
+                            return "api_error"
                     if result["status"] in ("api_error","deadline"):
                         return result["status"]
                     # If the target was closed, pending opt-in replays can still
@@ -667,12 +696,12 @@ def process_task(root,task,cfg,quota,request,deadline,notify,*,round_ceiling=Non
                             state.update(stage="done",finished=True,stop_reason="task_budget")
                             save_state(root,pid,state)
                             return "complete"
-            if remaining(root,task,cfg) and round_ceiling is not None and round_ceiling<cfg["max_rounds"]:
+            if remaining(root,task,cfg,parallel.store if parallel else None) and round_ceiling is not None and round_ceiling<cfg["max_rounds"]:
                 state["completed_ceiling"]=round_ceiling
                 save_state(root,pid,state)
                 return "slice_complete"
             state.update(stage="done",finished=True,stop_reason=(
-                "all_targets_have_tests" if not remaining(root,task,cfg) else "rounds_or_target_budget"))
+                "all_targets_have_tests" if not remaining(root,task,cfg,parallel.store if parallel else None) else "rounds_or_target_budget"))
             save_state(root,pid,state)
             break
         if time.monotonic()>=deadline:
@@ -683,11 +712,48 @@ def process_task(root,task,cfg,quota,request,deadline,notify,*,round_ceiling=Non
                 state["auto_completed"].append(stage)
         state["stage"]=stages[stages.index(stage)+1]
         save_state(root,pid,state)
-        left=len(remaining(root,task,cfg))
+        if parallel and stage in ("samples","bootstrap","rag"):
+            parallel.sync()
+        left=len(remaining(root,task,cfg,parallel.store if parallel else None))
         event(root,pid,"stage_end",stage=stage,remaining=left)
         notify(f"[{pid}] {stage}: complete; remaining {left}/{len(task.solutions)}")
-    event(root,pid,"task_end",reason=state.get("stop_reason"),remaining=len(remaining(root,task,cfg)))
+    event(root,pid,"task_end",reason=state.get("stop_reason"),remaining=len(remaining(root,task,cfg,parallel.store if parallel else None)))
     return "complete"
+
+
+def process_task(root,task,cfg,quota,request,deadline,notify,*,round_ceiling=None,auto_prepass=False,parallel=None):
+    if not cfg.get("parallel_search"):
+        return _process_task(root,task,cfg,quota,request,deadline,notify,round_ceiling=round_ceiling,auto_prepass=auto_prepass)
+    from .parallel import ParallelTask
+    parallel=parallel or ParallelTask(root,task,cfg,quota,notify)
+    parallel.sync()
+    start=time.monotonic()
+    used=parallel.state.get("elapsed_s",0.0)
+    end=min(deadline,start+max(0,cfg["task_seconds"]-used))
+    parallel.deadline=parallel.search_deadline(start,end)
+    if not auto_prepass and parallel.deadline-start>15 and not read_state(root,task.id)["finished"]:
+        parallel.state["finalized"]=False
+    def bounded(msgs,**kw):
+        kw["_deadline"]=min(kw.get("_deadline",parallel.deadline),parallel.deadline)
+        return request(msgs,**kw)
+    try:
+        result=_process_task(root,task,cfg,quota,bounded,parallel.deadline,notify,
+                             round_ceiling=round_ceiling,auto_prepass=auto_prepass,parallel=parallel)
+        state=read_state(root,task.id)
+        if not auto_prepass and (state["finished"] or result in ("quota_exceeded","api_error","deadline")):
+            parallel.tail()
+            parallel.finalize(end)
+        if result=="deadline" and end<deadline:
+            state=read_state(root,task.id)
+            state.update(stage="done",finished=True,stop_reason="task_deadline")
+            save_state(root,task.id,state)
+            return "complete"
+        return result
+    finally:
+        if auto_prepass:
+            parallel.sync()
+        parallel.state["elapsed_s"]=used+time.monotonic()-start
+        parallel.save()
 
 
 def rows_from(path):
@@ -696,23 +762,32 @@ def rows_from(path):
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
 
 
+def session_folders(root,mode,sid):
+    base=root/"sessions"/mode/sid
+    return [base]+sorted((base/"roles").glob("*"))
+
+
 def write_transcript(root,tasks,cfg):
     """Human-readable chronological excerpts; raw JSONL contains full records."""
     events=[]
     for pid in cfg["targets"]:
+        for row in rows_from(root/"tasks"/pid/"background.jsonl"):
+            events.append((row.get("at",0),f"Task {pid} | background | {row.get('family','error')}",
+                           {k:v for k,v in row.items() if k!="at"}))
         for row in rows_from(root/"tasks"/pid/"setup-responses.jsonl"):
             events.append((row.get("at",0),f"Task {pid} | setup round {row.get('round')}",
                            {"usage":row.get("usage"),"response":row.get("response")}))
         for sol in tasks[pid].solutions:
             sid=sol["id"]
             for mode in ("manual","qwen"):
-                d=root/"sessions"/mode/sid
-                for row in rows_from(d/"rounds.jsonl"):
-                    events.append((row.get("at",0),f"{sid} | model round {row.get('round')}",
-                                   {k:v for k,v in row.items() if k not in ("at","reservation_id","round")}))
-                for row in rows_from(d/"trace.jsonl"):
-                    events.append((row.get("at",0),f"{sid} | {row.get('origin','manual')} | {row['tool']}",
-                                   {k:v for k,v in row.items() if k not in ("at","origin","tool")}))
+                for d in session_folders(root,mode,sid):
+                    role="quick" if d.parent.name=="roles" else mode
+                    for row in rows_from(d/"rounds.jsonl"):
+                        events.append((row.get("at",0),f"{sid} | {role} | model round {row.get('round')}",
+                                       {k:v for k,v in row.items() if k not in ("at","reservation_id","round")}))
+                    for row in rows_from(d/"trace.jsonl"):
+                        events.append((row.get("at",0),f"{sid} | {row.get('origin','manual')} | {row['tool']}",
+                                       {k:v for k,v in row.items() if k not in ("at","origin","tool")}))
     for row in rows_from(root/"events.jsonl"):
         events.append((row.get("at",0),f"Task {row['task']} | controller | {row['event']}",
                        {k:v for k,v in row.items() if k not in ("at","task","event")}))
@@ -889,24 +964,28 @@ def make_report(root,tasks,cfg,quota,stop):
                     **attribution,
                     "first_verified_strategy":attribution["first_historical_hit_strategy"],
                     "usage":quota.scoped_summary(scope_for(root,pid)+":solution:"+sid),
+                    "quick_usage":quota.scoped_summary(scope_for(root,pid)+":solution:"+sid+":quick") if cfg.get("parallel_search") else {},
                     "checks":sum(x["solution_id"]==sid for x in records),"tools":{}}
             st=Counter()
             for mode in ("manual","qwen"):
-                d=root/"sessions"/mode/sid
-                for tr in rows_from(d/"trace.jsonl"):
-                    origin=tr.get("origin","manual")
-                    k=origin+":"+tr["tool"]
-                    st[k]+=1
-                    result=tr.get("result",{})
-                    timeline.append((tr.get("at",0),pid,sid,mode,tr.get("round",0),origin,tr["tool"],
-                                     result.get("status"),result.get("checked"),tr.get("elapsed_s")))
-                if (d/"state.json").exists():
-                    solrow[mode+"_state"]=json.loads((d/"state.json").read_text())
+                for d in session_folders(root,mode,sid):
+                    for tr in rows_from(d/"trace.jsonl"):
+                        origin=tr.get("origin","manual")
+                        k=origin+":"+tr["tool"]
+                        st[k]+=1
+                        result=tr.get("result",{})
+                        timeline.append((tr.get("at",0),pid,sid,mode,tr.get("round",0),origin,tr["tool"],
+                                         result.get("status"),result.get("checked"),tr.get("elapsed_s")))
+                    if (d/"state.json").exists():
+                        solrow[mode+("_"+d.name if d.parent.name=="roles" else "")+"_state"]=json.loads((d/"state.json").read_text())
             solrow["tools"]=dict(st)
             tools.update(st)
             if solrow["active_method_contribution"]:
                 active_method_contributions[solrow["active_method_contribution"]]+=1
             details["solutions"][sid]=solrow
+        parallel_path=folder(root,pid)/"parallel.json"
+        if cfg.get("parallel_search") and parallel_path.exists():
+            details["parallel"]=json.loads(parallel_path.read_text())
         setup_events=[e for e in rows_from(root/"events.jsonl") if e.get("task")==pid and e.get("event")=="install_generator"]
         if setup_events:
             tools["model:install_generator_attempt"]+=len(setup_events)
@@ -1009,17 +1088,27 @@ def execute(root,tasks,cfg,quota,*,wall_seconds=3600,chat=None,notify=print):
             write_json(ledger,ledger_value)
         deadline=time.monotonic()+wall_seconds
         def request(msgs,**kw):
+            request_deadline=min(deadline,kw.pop("_deadline",deadline))
             if cfg.get("json_mode",True):
                 kw["response_format"]={"type":"json_object"}
             if chat is not None:
                 return chat(msgs,**kw)
-            return model.chat(msgs,timeout=max(1,min(90,deadline-time.monotonic())),**kw)
+            return model.chat(msgs,timeout=max(1,min(90,request_deadline-time.monotonic())),**kw)
+        controllers={}
+        if cfg.get("parallel_search"):
+            from .parallel import ParallelTask
+            shared=RunStore(root)
+            controllers={pid:ParallelTask(root,tasks[pid],cfg,quota,notify,store=shared) for pid in cfg["targets"]}
+        def dispatch(pid,**options):
+            if pid in controllers:
+                options["parallel"]=controllers[pid]
+            return process_task(root,tasks[pid],cfg,quota,request,deadline,notify,**options)
         stop="complete"
         try:
             # Cover every task with available free probes before any paid work.
             # Missing external judges stop here and are prepared in the paid pass.
             for pid in cfg["targets"]:
-                result=process_task(root,tasks[pid],cfg,quota,request,deadline,notify,auto_prepass=True)
+                result=dispatch(pid,auto_prepass=True)
                 if result not in ("complete","prepass_complete"):
                     return make_report(root,tasks,cfg,quota,result)
             # A short pass over every task precedes any deeper paid search.
@@ -1032,7 +1121,7 @@ def execute(root,tasks,cfg,quota,*,wall_seconds=3600,chat=None,notify=print):
                         stop="deadline"
                         break
                     notify(f"Task {pid} (round ceiling {ceiling})")
-                    result=process_task(root,tasks[pid],cfg,quota,request,deadline,notify,round_ceiling=ceiling)
+                    result=dispatch(pid,round_ceiling=ceiling)
                     make_report(root,tasks,cfg,quota,result)
                     if result not in ("complete","slice_complete"):
                         stop=result
@@ -1045,6 +1134,20 @@ def execute(root,tasks,cfg,quota,*,wall_seconds=3600,chat=None,notify=print):
             event(root,"-","runner_error",type=type(exc).__name__,reason=str(exc)[:400])
             make_report(root,tasks,cfg,quota,"runner_error")
             raise
+        if controllers:
+            for ctx in controllers.values():
+                if not ctx.state.get("finalized"):
+                    started=time.monotonic()
+                    end=min(deadline,started+max(0,cfg["task_seconds"]-ctx.state["elapsed_s"]))
+                    ctx.deadline=ctx.search_deadline(started,end)
+                    ctx.sync()
+                    if stop!="interrupted":
+                        ctx.tail()
+                    else:
+                        end=started
+                    ctx.finalize(end)
+                    ctx.state["elapsed_s"]+=time.monotonic()-started
+                    ctx.save()
         return make_report(root,tasks,cfg,quota,stop)
 
 
@@ -1071,6 +1174,7 @@ def cli(argv=None):
             a.add_argument("--no-diagnostics",action="store_true",help="disable advisory sanitizer/Python analysis")
             a.add_argument("--text-protocol",action="store_true",help="disable API json_object mode; use a new run directory")
             a.add_argument("--compact-tools",action="store_true",help="experimental smaller model tool catalog; requires a new run")
+            a.add_argument("--parallel-search",action="store_true",help="overlap background stress with Qwen roles; new run required")
             a.add_argument("--strict-only",action="store_true",help="do not stop on provisional candidates")
         if name=="run":
             a.add_argument("--wall-seconds",type=int,default=3600)
@@ -1094,7 +1198,7 @@ def cli(argv=None):
     if a.cmd in ("plan","run"):
         opts={k:getattr(a,k) for k,v in DEFAULTS.items() if type(v) is int}
         opts.update(rag=not a.no_rag,coverage=not a.no_coverage,diagnostics=not a.no_diagnostics,
-                    json_mode=not a.text_protocol,compact_tools=a.compact_tools,stop_on_candidate=not a.strict_only)
+                    json_mode=not a.text_protocol,compact_tools=a.compact_tools,parallel_search=a.parallel_search,stop_on_candidate=not a.strict_only)
         cfg=config_for(tasks,a.tasks,a.manifest,a.trust_manifest_judge,**opts)
         if a.cmd=="plan":
             print(json.dumps(cfg,ensure_ascii=False,indent=2))

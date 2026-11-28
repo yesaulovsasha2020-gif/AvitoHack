@@ -81,7 +81,12 @@ def parse_setup(content,*,generator_only=False):
             if not isinstance(item,str):
                 raise ValueError(key+" must be a source string")
             value[key]=item
-    if set(value)-{"generator","inputs","validator","checker","comparison"}:
+    if "profiles" in value:
+        from .generator import profiles
+        value["profiles"]=profiles(value["profiles"])
+        if "generator" not in value:
+            raise ValueError("profiles require generator source")
+    if set(value)-{"generator","profiles","inputs","validator","checker","comparison"}:
         raise ValueError("unexpected setup fields; use generator for code or inputs for ready tests")
     if "inputs" in value:
         value["inputs"]=input_list(value["inputs"])

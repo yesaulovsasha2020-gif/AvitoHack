@@ -67,13 +67,20 @@ def main(request):
         function = scope[name]
         signature = inspect.signature(function)
         kwargs = {}
+        if "profile_mode" in request:
+            if "mode" not in signature.parameters:
+                raise ValueError("explicit mode requires generate(seed,count,size=None,mode='random')")
+            kwargs["mode"]=request["profile_mode"]
         if "size" in request:
             # Explicit size is opt-in. Never silently drop it on a legacy function.
             if "size" not in signature.parameters:
                 raise ValueError("explicit size requires generate(seed,count,size=None)")
             args = (seed, count)
-            kwargs = {"size": request["size"]}
+            kwargs["size"] = request["size"]
             signature.bind(*args, **kwargs)
+        elif kwargs:
+            args=(seed,count)
+            signature.bind(*args,**kwargs)
         else:
             try:
                 signature.bind(seed, count)
@@ -90,6 +97,8 @@ def main(request):
             mode = "function_stdout"
         function_info = {"function": name, "seed_parameters": bool(args)}
     else:
+        if "profile_mode" in request:
+            raise ValueError("explicit mode requires a generate function with mode parameter")
         if "size" in request:
             raise ValueError("explicit size requires generate(seed,count,size=None)")
         try:
@@ -112,6 +121,8 @@ def main(request):
             "truncated": len(unique) > count, "normalization": normalization, **function_info}
     if "size" in request:
         info["size"] = request["size"]
+    if "profile_mode" in request:
+        info["requested_mode"] = request["profile_mode"]
     if normalization:
         info["normalized_source"] = code
     return {"cases": kept, "info": info}

@@ -6,6 +6,7 @@ from pathlib import Path
 import zipfile
 import io
 import sys
+import time
 
 from sandbox import check_all
 from .dataset import load_task, examples
@@ -68,14 +69,18 @@ def summary(tasks,store):
             "countertest_solution_pairs":count,"unique_countertests":len(hashes),"tasks":rows}
 
 
-def export(tasks,store,output):
+def export(tasks,store,output,*,deadline=None):
     """Always recheck chosen tests with current judge before writing flat ZIP."""
     entries = {}
     rejected = []
     details = {}
+    skipped=[]
     for task in tasks:
         for s in task.solutions:
             for record in store.verified(task,s):
+                if deadline is not None and deadline-time.monotonic()<max(8,task.judge["time_limit_s"])+2*task.judge["time_limit_s"]+2:
+                    skipped.append(s["id"])
+                    break
                 try:
                     stdin = store.read_input(task.id,record["input_hash"])
                 except (OSError,ValueError) as exc:
@@ -103,8 +108,10 @@ def export(tasks,store,output):
             info.compress_type=zipfile.ZIP_DEFLATED
             zipf.writestr(info,stdin)
     atomic_bytes(output,data.getvalue())
-    return {"zip":str(output),"entries":sorted(entries),"count":len(entries),
+    result={"zip":str(output),"entries":sorted(entries),"count":len(entries),
             "failed_rechecks":rejected,"details":details}
+    if deadline is not None:result["budget_skipped"]=skipped
+    return result
 
 
 def show_result(rows):

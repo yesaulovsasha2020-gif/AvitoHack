@@ -205,6 +205,12 @@ def execute(root,tasks,config,quota,*,wall_seconds=1800,chat=None,report=print):
 def export_run(root,tasks,kind,include_candidates=False):
     with run_lock(root):
         store=RunStore(root)
+        plan_path=root/"benchmark-plan.json"
+        if not include_candidates and plan_path.exists() and json.loads(plan_path.read_text()).get("parallel_search"):
+            from .parallel import export_collected
+            result=export_collected(root,tasks,store,root/"submission.zip")
+            write_json(root/"submission.report.json",result)
+            return result
         if kind=="external":
             return contest.export(tasks,store,root/("candidates.zip" if include_candidates else "submission.zip"),include_candidates)
         if include_candidates:
