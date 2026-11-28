@@ -77,6 +77,13 @@ python -m retrieval.setup --lexical-only --skip-codeflaws
 
 Основная реализация — agent.bench, не ранние stub main.py, benchmark.py или agent.search. Сохраняй совместимость старых публичных API, если не согласовано иначе.
 
+## Universal stress toolkit
+
+- Используй существующий Docker generator и preloaded stress (templates=true). Дополнительные шаблоны: array, permutation, edges, weighted_edges, ranges, sizes, pairs, partition, exhaustive, matrix, points, brackets. Старые arrays/graphs/strings/matrices/numbers/intervals сохранены.
+- stress_help(category) — компактный справочник по одному семейству, обычный call budget, без judge tests. Не запрашивай повторно известные сигнатуры. Setup может использовать те же helpers без отдельного tool call.
+- Шаблоны возвращают фрагменты, не универсальный stdin. Собирай полный формат текущей задачи, соблюдай её ограничения. Генератор не делает validator доверенным; только ordinary judge подтверждает verified. Не дублируй C++ analyzer.
+- [Контракт, примеры и публичные источники](agent/STRESS_TOOLKIT.md). Тесты: PYTHONPATH=tests:. python -m unittest test_stress_toolkit -v; для реального Docker добавь AVITOHACK_TEST_STRESS_DOCKER=1. Изменение библиотеки требует нового независимого benchmark, не старого resume.
+
 ## Anti-hash: контракт для агента
 
 - Модуль `anti_hash/`: `detect(code, statement)`, `TOOLS`, `tool_call(name, args)`; см. [anti_hash/README.md](anti_hash/README.md). Не исполняет целевой код и не расходует API.
@@ -159,7 +166,7 @@ git diff --check
 
 Используй git checkout (не switch). Не меняй чужие компоненты без необходимости, не перезаписывай чужие коммиты. Публикация в main только по указанию пользователя, без force push. Не коммить .env, ключи, quota, cache, .venv, сгенерированные логи/архивы и приватный новый набор. Обновляй README.md, BENCHMARK.md и AGENTS.md при изменении контрактов.
 
-Исторический результат 7f45685 — 31/50 в двух публичных автономных прогонах, см. reports/2026-11-28/ANALYSIS.md. Это не результат новой ветки. Ручные результаты, диагностические/управляемые эксперименты и изменение CPU-лимита не объединяй с чистым benchmark. Новую интеграцию проверяй mock API и реальным Docker; прирост реального Qwen без нового замера не заявляй.
+Исторический результат 7f45685 — 31/50 в двух публичных автономных прогонах, см. reports/ANALYSIS.md. Это не результат новой ветки. Ручные результаты, диагностические/управляемые эксперименты и изменение CPU-лимита не объединяй с чистым benchmark. Новую интеграцию проверяй mock API и реальным Docker; прирост реального Qwen без нового замера не заявляй.
 
 ### Общий бюджет benchmark
 

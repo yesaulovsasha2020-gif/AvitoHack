@@ -99,3 +99,7 @@ python -m unittest discover -s tests -p 'test_generator_protocol.py' -v
 ```
 
 Тест использует synthetic-ответы той же формы, что реальные проблемные ответы, и настоящий Docker. Проверяет функции, aliases, stdout, escaped source, лимиты, готовые inputs и цепочку repair → generator → diagnostics → обычный judge → export на новой задаче. Это не измерение качества Qwen.
+
+## Universal stress toolkit
+
+See [STRESS_TOOLKIT.md](STRESS_TOOLKIT.md) for all reusable helpers, exact signatures via stress_help, example JSON calls and constraints. The same library is used in setup and generate_and_test; no separate judge or generator framework.

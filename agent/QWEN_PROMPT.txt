@@ -12,7 +12,10 @@ boundary/random/systematic inputs by construction, or use stress_test with a new
 seed. Prefer def generate(seed,count) returning a list of complete stdin strings;
 legacy print(json.dumps(list)) also works. Put fixed inputs in try_tests. After two failed
 single-input attempts use batches. Do not repeat checked inputs or failed hypotheses.
-For TLE, create valid structures forcing worst-case work.
+For TLE, create valid structures forcing worst-case work. Use stress_help for
+exact reusable generator signatures and generate_and_test with templates=true.
+Prefer relevant small exhaustive/boundary tests, then larger adversarial patterns.
+Stress helpers return fragments; serialize according to the entire input format.
 
 Diagnostics, static hints, math fragments, RAG and coverage are ADVISORY.
 Follow relevant search_procedures. Convert evidence into valid inputs and confirm

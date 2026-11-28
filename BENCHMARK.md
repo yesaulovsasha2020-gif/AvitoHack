@@ -192,3 +192,6 @@ task_total — дополнительный per-task cap, а не командн
 Перед платной подготовкой выполняется доступный бесплатный prepass по всем задачам. Недостающий внешний judge подготавливается позже. Затем идут обычные setup/random/целевые проходы. Prepared evidence (коллизия или диагностическая находка) сохраняется отдельно от tested_no_hit; максимум два последовательных подготовительных раунда получают credit, остальные round/call/token limits неизменны.
 
 Code Mode включается явно `AVITOHACK_CODE_MODE=1`; параметры фиксируются в plan/state. Это локальный ограниченный JSON-план на 1–4 шага, без облачного Cloudflare и без произвольного исполнения на хосте. Вложенные calls учитывают budgets и доступные в текущей фазе инструменты. Диагностика/математический поиск не присваивают verified. См. [code_mode/README.md](code_mode/README.md).
+### Universal stress toolkit
+
+Дополнительные generic stress templates и stress_help описаны в [agent/STRESS_TOOLKIT.md](agent/STRESS_TOOLKIT.md). Они не привязаны к тренировочным задачам, не меняют лимиты генерации, judge или quota. Используй новый независимый run; качество Qwen и score измеряются отдельно.

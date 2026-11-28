@@ -123,3 +123,350 @@ def intervals(n,lo=0,hi=100,seed=0):
     yield [(lo,lo)]*n
     yield [(lo+i%(hi-lo+1),lo+i%(hi-lo+1)) for i in range(n)]
     yield [(lo+min(i,(hi-lo)//2),hi-min(i,(hi-lo)//2)) for i in range(n)]
+
+
+# Extended generators return data fragments, never assume a task's stdin format.
+# Existing public helpers above retain their signatures and behavior.
+
+
+def _integer(value, name):
+    if type(value) is not int or not -(1<<63)<=value<=(1<<63)-1:
+        raise ValueError(name+" must be a signed 64-bit integer")
+
+
+def _bounds(lo, hi):
+    _integer(lo,"lo")
+    _integer(hi,"hi")
+    if lo>hi:
+        raise ValueError("lo > hi")
+
+
+def sizes(lo, hi):
+    """Useful sizes: ends, near ends, small sizes and power-of-two neighbors."""
+    _bounds(lo,hi)
+    if lo<0 or hi>1000000:
+        raise ValueError("sizes must be in 0..1000000")
+    values=set(numbers(lo,hi))
+    k=1
+    while k<=hi:
+        values.update(x for x in (k-1,k,k+1) if lo<=x<=hi)
+        k*=10
+    return sorted(values)
+
+
+def array(n, lo=0, hi=100, kind="random", seed=0):
+    """One integer array; choose a pattern instead of materializing a whole suite."""
+    _bounds(lo,hi)
+    _check(n,lo,hi)
+    r=random.Random(seed)
+    if kind=="random":
+        return [r.randint(lo,hi) for _ in range(n)]
+    if kind=="equal":
+        return [r.randint(lo,hi)]*n
+    if kind=="few":
+        pool=[r.randint(lo,hi) for _ in range(min(n,3))]
+        return [r.choice(pool) for _ in range(n)]
+    if kind=="alternating":
+        return [(lo,hi)[i%2] for i in range(n)]
+    if kind=="saw":
+        return [lo+i%min(hi-lo+1,7) for i in range(n)]
+    if kind=="mountain":
+        return [lo+min(i,n-1-i,hi-lo) for i in range(n)]
+    if kind=="outlier":
+        a=[lo]*n
+        a[r.randrange(n)]=hi
+        return a
+    if kind in ("ascending","descending","almost_sorted"):
+        a=sorted(r.randint(lo,hi) for _ in range(n))
+        if kind=="descending":
+            a.reverse()
+        elif kind=="almost_sorted" and n>1:
+            i,j=r.sample(range(n),2)
+            a[i],a[j]=a[j],a[i]
+        return a
+    if kind=="distinct":
+        if n>hi-lo+1:
+            raise ValueError("not enough distinct values")
+        # Floyd sampling does not depend on len(range()) fitting Py_ssize_t.
+        chosen=set()
+        a=[]
+        for j in range(hi-lo+1-n,hi-lo+1):
+            t=r.randrange(j+1)
+            v=j if t in chosen else t
+            chosen.add(v)
+            a.append(lo+v)
+        r.shuffle(a)
+        return a
+    raise ValueError("unknown array kind")
+
+
+def permutation(n, kind="random", seed=0):
+    """One 1-based permutation; includes low-disorder and high-disorder patterns."""
+    _check(n,1,1)
+    a=list(range(1,n+1))
+    r=random.Random(seed)
+    if kind=="identity":
+        return a
+    if kind=="reverse":
+        return a[::-1]
+    if kind=="random":
+        r.shuffle(a)
+        return a
+    if kind=="rotate":
+        k=r.randrange(n)
+        return a[k:]+a[:k]
+    if kind=="adjacent":
+        if n>1:
+            k=r.randrange(n-1)
+            a[k],a[k+1]=a[k+1],a[k]
+        return a
+    if kind=="zigzag":
+        return [i//2+1 if i%2==0 else n-i//2 for i in range(n)]
+    raise ValueError("unknown permutation kind")
+
+
+def _edge_rank(n,a,b):
+    # Rank of 1 <= a < b <= n in lexicographic upper triangle.
+    return (a-1)*(2*n-a)//2+b-a-1
+
+
+def _edge_at(n,k):
+    lo,hi=1,n-1
+    while lo<hi:
+        mid=(lo+hi+1)//2
+        if (mid-1)*(2*n-mid)//2<=k:
+            lo=mid
+        else:
+            hi=mid-1
+    return lo,lo+1+k-(lo-1)*(2*n-lo)//2
+
+
+def edges(n, m, kind="undirected", seed=0):
+    """Exactly m unique 1-based edges. No self-loops.
+    kinds: undirected, connected, disconnected, dag, directed, bipartite.
+    """
+    _check(n,1,1,100000)
+    if type(m) is not int or not 0<=m<=1000000:
+        raise ValueError("invalid edge count")
+    r=random.Random(seed)
+    total=n*(n-1)//2
+    if kind=="directed":
+        total*=2
+    elif kind=="bipartite":
+        total=(n//2)*(n-n//2)
+    elif kind=="disconnected":
+        if n<2:
+            raise ValueError("disconnected graph requires at least two vertices")
+        left=n//2
+        left_total=left*(left-1)//2
+        total=left_total+(n-left)*(n-left-1)//2
+    elif kind not in ("undirected","connected","dag"):
+        raise ValueError("unknown edge kind")
+    if m>total or (kind=="connected" and m<n-1):
+        raise ValueError("impossible edge count")
+    # Sample ranks, never enumerate the entire O(n^2) edge space.
+    if kind=="connected":
+        out=graphs(n,"tree",seed=seed)
+        blocked=sorted(_edge_rank(n,a,b) for a,b in out)
+        # Map a rank in the complement to the original rank by binary search.
+        import bisect
+        for k in r.sample(range(total-len(blocked)),m-len(out)):
+            left,right=k,k+len(blocked)
+            while left<right:
+                mid=(left+right)//2
+                if mid-bisect.bisect_right(blocked,mid)>=k:
+                    right=mid
+                else:
+                    left=mid+1
+            out.append(_edge_at(n,left))
+        r.shuffle(out)
+        return out
+    out=[]
+    for k in r.sample(range(total),m):
+        if kind=="directed":
+            a,b=divmod(k,n-1)
+            out.append((a+1,b+1+(b>=a)))
+        elif kind=="bipartite":
+            a,b=divmod(k,n-n//2)
+            out.append((a+1,b+n//2+1))
+        elif kind=="disconnected":
+            if k<left_total:
+                out.append(_edge_at(left,k))
+            else:
+                a,b=_edge_at(n-left,k-left_total)
+                out.append((a+left,b+left))
+        else:
+            out.append(_edge_at(n,k))
+    if kind=="dag":
+        order=permutation(n,seed=seed)
+        out=[(order[a-1],order[b-1]) for a,b in out]
+    return out
+
+
+def weighted_edges(edge_list, lo=0, hi=100, kind="random", seed=0):
+    """Add integer weights to existing edges; preserve orientation and endpoints."""
+    _bounds(lo,hi)
+    if not isinstance(edge_list,(list,tuple)) or len(edge_list)>1000000:
+        raise ValueError("invalid edges")
+    if not edge_list:
+        return []
+    weights=array(len(edge_list),lo,hi,kind,seed)
+    return [(u,v,w) for (u,v),w in zip(edge_list,weights)]
+
+
+def ranges(n, q, kind="random", seed=0):
+    """q inclusive 1-based ranges in [1,n], useful for query workloads."""
+    _check(n,1,1)
+    _check(q,1,1)
+    r=random.Random(seed)
+    if kind=="random":
+        return [tuple(sorted((r.randint(1,n),r.randint(1,n)))) for _ in range(q)]
+    if kind=="full":
+        return [(1,n)]*q
+    if kind=="point":
+        return [(i%n+1,i%n+1) for i in range(q)]
+    if kind=="nested":
+        return [(1+i%((n+1)//2),n-i%((n+1)//2)) for i in range(q)]
+    if kind=="alternating":
+        return [(1,n) if i%2==0 else (i%n+1,i%n+1) for i in range(q)]
+    if kind=="prefix":
+        return [(1,i%n+1) for i in range(q)]
+    if kind=="suffix":
+        return [(i%n+1,n) for i in range(q)]
+    raise ValueError("unknown range kind")
+
+
+def pairs(n, lo=1, hi=100, kind="random", seed=0):
+    """Integer pairs: equal, consecutive, shared factors, extremes, random."""
+    _bounds(lo,hi)
+    _check(n,lo,hi)
+    r=random.Random(seed)
+    if kind=="equal":
+        return [(v,v) for v in array(n,lo,hi,seed=seed)]
+    if kind=="consecutive":
+        if lo==hi:
+            raise ValueError("consecutive pairs require two values")
+        return [(v,v+1) for v in array(n,lo,hi-1,seed=seed)]
+    if kind=="extremes":
+        return [(lo,hi) if i%2==0 else (hi,lo) for i in range(n)]
+    if kind=="common_factor":
+        # Explicit common factor 2; no promise of exact gcd.
+        a,b=-((-lo)//2),hi//2
+        if a>b:
+            raise ValueError("no multiple of two in bounds")
+        return [(2*r.randint(a,b),2*r.randint(a,b)) for _ in range(n)]
+    if kind=="random":
+        return [(r.randint(lo,hi),r.randint(lo,hi)) for _ in range(n)]
+    raise ValueError("unknown pair kind")
+
+
+def exhaustive(n, values, limit=64):
+    """Bounded lexicographic prefix of Cartesian product, as lists."""
+    if type(n) is not int or not 0<=n<=64 or type(limit) is not int or not 1<=limit<=64:
+        raise ValueError("invalid exhaustive size/limit")
+    if not isinstance(values,(list,tuple,str)) or not 1<=len(values)<=64:
+        raise ValueError("values must contain 1..64 symbols")
+    if any(type(x) not in (int,str) or isinstance(x,str) and len(x)>16 for x in values):
+        raise ValueError("invalid exhaustive symbol")
+    return [list(row) for row in itertools.islice(itertools.product(values,repeat=n),limit)]
+
+
+def partition(total, n, minimum=0, seed=0):
+    """n nonnegative parts summing to total, each >= minimum."""
+    _integer(total,"total")
+    _integer(minimum,"minimum")
+    _check(n,0,0)
+    if minimum<0 or total<n*minimum:
+        raise ValueError("impossible partition")
+    rest=total-n*minimum
+    # Stars and bars, no large population allocation.
+    r=random.Random(seed)
+    if rest+n-1>(1<<63)-1:
+        raise ValueError("partition range too large")
+    cuts=sorted(r.sample(range(rest+n-1),n-1))
+    return [b-a-1+minimum for a,b in zip([-1]+cuts,cuts+[rest+n-1])]
+
+
+def matrix(rows, cols, lo=0, hi=1, kind="random", seed=0):
+    """One bounded grid, with patterns for connectivity and DP workloads."""
+    _bounds(lo,hi)
+    _check(rows,lo,hi)
+    _check(cols,lo,hi)
+    if rows*cols>1000000:
+        raise ValueError("matrix too large")
+    r=random.Random(seed)
+    if kind=="random":
+        return [[r.randint(lo,hi) for _ in range(cols)] for _ in range(rows)]
+    if kind=="equal":
+        value=r.randint(lo,hi)
+        return [[value]*cols for _ in range(rows)]
+    if kind=="checkerboard":
+        return [[(lo,hi)[(i+j)%2] for j in range(cols)] for i in range(rows)]
+    if kind=="border":
+        return [[hi if i in (0,rows-1) or j in (0,cols-1) else lo
+                 for j in range(cols)] for i in range(rows)]
+    if kind=="stripes":
+        return [[(lo,hi)[i%2]]*cols for i in range(rows)]
+    if kind=="diagonal":
+        return [[hi if i==j else lo for j in range(cols)] for i in range(rows)]
+    if kind in ("sparse","dense"):
+        a,b=(lo,hi) if kind=="sparse" else (hi,lo)
+        return [[b if r.randrange(10)==0 else a for _ in range(cols)] for _ in range(rows)]
+    raise ValueError("unknown matrix kind")
+
+
+def points(n,lo=-100,hi=100,kind="random",seed=0):
+    """2D integer points; repeats allowed except in distinct mode."""
+    _bounds(lo,hi)
+    _check(n,lo,hi)
+    r=random.Random(seed)
+    if kind=="random":
+        return [(r.randint(lo,hi),r.randint(lo,hi)) for _ in range(n)]
+    if kind=="collinear":
+        y=r.randint(lo,hi)
+        return [(r.randint(lo,hi),y) for _ in range(n)]
+    if kind=="diagonal":
+        return [(x,x) for x in array(n,lo,hi,seed=seed)]
+    if kind=="corners":
+        pool=[(lo,lo),(lo,hi),(hi,hi),(hi,lo)]
+        return [pool[i%4] for i in range(n)]
+    if kind=="equal":
+        return [(r.randint(lo,hi),r.randint(lo,hi))]*n
+    if kind=="distinct":
+        width=hi-lo+1
+        total=width*width
+        if n>total:
+            raise ValueError("not enough distinct points")
+        chosen=set()
+        out=[]
+        for j in range(total-n,total):
+            t=r.randrange(j+1)
+            k=j if t in chosen else t
+            chosen.add(k)
+            x,y=divmod(k,width)
+            out.append((lo+x,lo+y))
+        r.shuffle(out)
+        return out
+    raise ValueError("unknown point kind")
+
+
+def brackets(pairs,kind="random",seed=0):
+    """Balanced parentheses with exactly pairs opening and closing characters."""
+    _check(pairs,1,1,500000)
+    if kind=="nested":
+        return "("*pairs+")"*pairs
+    if kind=="flat":
+        return "()"*pairs
+    if kind!="random":
+        raise ValueError("unknown bracket kind")
+    r=random.Random(seed)
+    opens=closes=pairs
+    out=[]
+    while opens or closes:
+        if opens and (opens==closes or r.randrange(2)==0):
+            out.append("(")
+            opens-=1
+        else:
+            out.append(")")
+            closes-=1
+    return "".join(out)
