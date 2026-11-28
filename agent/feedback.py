@@ -50,6 +50,8 @@ def compact_result(tool, result, cap=RECENT_MAX):
     """Preserve actionable values, including BOTH complete strings when they fit."""
     if not isinstance(result, dict):
         return {"status": "unavailable"}
+    if tool == "stress_help":
+        return fields(result, ("status","reason","category","categories","catalog","example","usage"))
     if tool == "get_artifact":
         # The page itself is already bounded, and must survive the next prompt.
         return fields(result, ("status", "reason", "artifact_id", "offset", "next_offset",
@@ -144,7 +146,7 @@ def compact_args(tool, args):
                 "alphabet", "suffix")
     else:
         keys = ("profile", "seed", "count", "limit", "method", "input_id",
-                "artifact_id", "offset")
+                "artifact_id", "offset", "category")
     for k in keys:
         value = args.get(k)
         if k not in args or type(value) not in (str, int, float, bool, type(None)):

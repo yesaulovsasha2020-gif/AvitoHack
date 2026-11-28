@@ -26,7 +26,8 @@ MAX_FEEDBACK = 9000
 TOOLS = {
     "try_test": 'Check one input, {"stdin":"..."} or {"input_id":"sha256"}.',
     "try_tests": 'Check a batch, {"inputs":[{"stdin":"..."},{"input_id":"..."}], "stop_on_hit":true}. Max 64.',
-    "generate_and_test": 'Run isolated Python: define generate(seed,count) returning a list of complete stdin strings (legacy print(json.dumps(list)) works). {"code":"...","seed":0,"count":32,"stop_on_hit":true,"templates":true}. Max 64 tests. Optional stress library: arrays(n,lo,hi,seed), graphs(n,kind,extra,seed), strings(n,alphabet,seed), matrices(rows,cols,lo,hi,seed), numbers(lo,hi), intervals(n,lo,hi,seed). All except graphs/numbers yield collections. Graph kinds path/star/tree/cycle/complete/connected. Serialize under the task constraints. No files/network.',
+    "generate_and_test": 'Run isolated Python generate(seed,count) returning 1..count complete stdin strings (legacy stdout JSON supported). {"code":"...","seed":0,"count":32,"stop_on_hit":true,"templates":true}. Max 64. Preloaded stress: arrays/array, graphs/edges/weighted_edges, strings/brackets, matrices/matrix, points, numbers/sizes/pairs/partition, permutation, intervals/ranges, exhaustive. Use stress_help for exact signatures. Serialize task constraints; no files/network.',
+    "stress_help": 'Compact stress library reference: {"category":"arrays"}; categories arrays, graphs, strings, grids, numbers, queries, geometry, exhaustive, all. No execution or judge tests.',
     "run_solution": 'Run target without comparison, {"stdin":"..."} or {"input_id":"..."}.',
     "get_coverage": 'Collect target coverage on up to 8 valid inputs, {"inputs":[{"input_id":"..."}]}. Advisory, not judge.',
     "rag_replay": 'Replay genuine retrieved historical countertests with the current judge. {"limit":12,"method":"adapted"}; methods direct/adapted/mutated. External tasks need an installed/supplied validator and examples. No model calls.',
@@ -369,6 +370,14 @@ class Session:
         return {"status":"ok","advisory":True,"reports":reports}
 
     def _dispatch(self,name,args,start):
+        if name=="stress_help":
+            from .stress_catalog import help_for
+            if set(args)-{"category"}:
+                raise ToolInputError("unknown stress_help arguments")
+            try:
+                return help_for(args.get("category","all"))
+            except ValueError as exc:
+                raise ToolInputError(str(exc)) from exc
         if name in anti_hash.TOOLS:
             if name not in self.tools:
                 raise ToolInputError("math tool unavailable without a relevant source hint")
