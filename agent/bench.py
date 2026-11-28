@@ -232,8 +232,8 @@ def setup_prompt(task,s,need_validator,need_generator,need_comparison,feedback):
             "Read all bounds and structural constraints. The organizer reference is already installed; "
             "do not solve the problem or generate another reference. Return ONLY one complete JSON object. "
             "For generator return {\"generator\":\"Python source\"}. Define def generate(seed, count): "
-            "return a list of 1..count complete valid stdin strings. Use random.Random(seed); "
-            "vary boundaries, small exhaustive cases and adversarial structures. "
+            "return a list of 1..count complete valid stdin strings. Every smoke input must pass validation. For random cases use random.Random(seed); "
+            "vary boundaries, small exhaustive cases and adversarial structures; deterministic boundary suites are allowed. "
             "Do not print JSON: the controller serializes the return value. No CLI, files or network. "
             "Example of the FUNCTION SHAPE only: def generate(seed, count): return [str(seed)+'\\n'][:count]. "
             "Adapt values/format to this statement; do not copy the example literally. "
@@ -253,30 +253,127 @@ def setup_prompt(task,s,need_validator,need_generator,need_comparison,feedback):
     return [{"role":"system","content":system},{"role":"user","content":dump(payload)}]
 
 
+def _smoke_problem(s, task, text, seed, index, validity):
+    # Store only an input, not a judge record. Large cases remain inspectable
+    # without pushing megabytes of escaped text into the next setup request.
+    problem = dict(seed=seed,index=index,validity=validity,
+                   input_id=s.store.save_input(task.id,text),
+                   input_bytes=len(text.encode("utf-8")))
+    if len(dump(text))<=400:
+        problem["stdin"]=text
+    else:
+        preview=text[:160]
+        while len(dump(preview))>400:
+            preview=preview[:len(preview)//2]
+        problem.update(input_preview=preview,truncated=True)
+    problem["reason"]=("validator rejected this input" if validity=="invalid"
+                       else "validator did not establish validity (unknown output or execution failure)")
+    return problem
+
+
 def install_generator(root,task,s,code):
     smoke=[]
     normalized=code
+    seen=set()
+    accepted=set()
+    problem=None
+    if isinstance(task,ExternalTask):
+        validator=task.supplied.get("validator") or s.generated.get("validator")
+        if not validator:
+            return {"status":"generator_error","reason":"validator unavailable"}
+        validator_kind=("trusted_validator" if task.trusted and "validator" in task.supplied
+                        else "provisional_validator")
+        validate=lambda text:validator_result(validator,text)
+    else:
+        validator_kind="local_validator"
+        validate=task.judge["validator"]
     for seed,count in ((0,8),(1,4)):
         cases,info=generate(normalized,seed,count)
         if cases is None:
-            return dict(info,seed=seed)
+            return dict(info,seed=seed,smoke=smoke,problem_input=problem)
+        info=dict(info)
         normalized=info.pop("normalized_source",normalized)
-        if isinstance(task,ExternalTask):
-            validator=task.supplied.get("validator") or s.generated.get("validator")
-            if not validator:
-                return {"status":"generator_error","reason":"validator unavailable"}
-            valid=sum(validator_result(validator,x) is True for x in cases)
-        else:
-            valid=sum(task.judge["validator"](x) for x in cases)
-        smoke.append(dict(seed=seed,valid=valid,generated=len(cases),generation=info))
-        if not valid:
-            return {"status":"generator_error","reason":"no valid smoke inputs", "smoke":smoke}
+        # Adapter deduplicates before returning at most count cases. Raw
+        # production stats cover the entire emitted list; validity stats
+        # cover only the bounded returned unique prefix, not unseen cases.
+        unique_cases=list(dict.fromkeys(cases))
+        def count_field(key,default):
+            value=info.get(key)
+            return value if type(value) is int and 0<=value<=64 else default
+        unique=max(len(unique_cases),count_field("unique",len(unique_cases)))
+        produced=max(unique,count_field("produced",len(cases)))
+        cross=sum(text in seen for text in unique_cases)
+        counts={"valid":0,"invalid":0,"unknown":0}
+        for index,text in enumerate(unique_cases,1):
+            value=validate(text)
+            kind="valid" if value is True else "invalid" if value is False else "unknown"
+            counts[kind]+=1
+            if kind=="valid":
+                accepted.add(text)
+            elif problem is None or (problem["validity"]=="unknown" and kind=="invalid"):
+                # Prioritize a definite rejection over an unknown validator result.
+                problem=_smoke_problem(s,task,text,seed,index,kind)
+        seen.update(unique_cases)
+        smoke.append(dict(seed=seed,requested=count,generated=len(cases),**counts,
+                          produced=produced,unique=unique,duplicates=produced-unique,
+                          checked_unique=len(unique_cases),unchecked_unique=unique-len(unique_cases),
+                          cross_seed_repeats=cross,new_unique=len(unique_cases)-cross,
+                          generation=info))
+    stats={key:sum(row[key] for row in smoke) for key in
+           ("valid","invalid","unknown","generated","produced","duplicates",
+            "checked_unique","unchecked_unique","cross_seed_repeats")}
+    stats.update(unique_across_seeds=len(seen),valid_unique_across_seeds=len(accepted),
+                 validator_kind=validator_kind)
+    # Validity is mandatory; diversity is advisory. A small, deterministic
+    # boundary suite is legitimate, including identical output on both seeds.
+    if problem is not None or not all(row["valid"] for row in smoke):
+        return dict(status="generator_error",reason="smoke requires every checked input to be accepted",
+                    problem_input=problem,stats=stats,smoke=smoke,
+                    next_action="Repair generator constraints; if validity is unknown, diagnose validator failure. Do not weaken the validator.")
     from evaluation.storage import atomic_bytes
     atomic_bytes(folder(root,task.id)/"generator.py",normalized.encode("utf-8"))
-    write_json(folder(root,task.id)/"generator-meta.json",{"sha256":digest(normalized),"smoke":smoke})
-    return {"status":"generator_installed","valid":sum(r["valid"] for r in smoke),
-            "generated":sum(r["generated"] for r in smoke),"smoke":smoke,"sha256":digest(normalized),
-            "warning":"smoke checks do not prove generator correctness"}
+    write_json(folder(root,task.id)/"generator-meta.json",
+               {"sha256":digest(normalized),"smoke":smoke,"stats":stats})
+    return dict(status="generator_installed",valid=stats["valid"],generated=stats["generated"],
+                smoke=smoke,stats=stats,sha256=digest(normalized),
+                warning="smoke checks do not prove generator correctness or validator trust")
+
+
+def setup_feedback(feedback):
+    """Keep repair evidence intact even when other setup tool results are large."""
+    if len(dump(feedback))<=2400:
+        return feedback
+    generator=feedback.get("generator")
+    if not isinstance(generator,dict) or generator.get("status")!="generator_error":
+        return bounded(feedback,2400)
+    # Full result is logged by install_generator event. Keep only the fields
+    # relevant for repairing the generator; never replace the input with a
+    # slice of the serialized response.
+    repair={k:generator[k] for k in ("status","reason","error_type","line","seed",
+                                    "problem_input","stats","next_action") if k in generator}
+    for key in ("reason","error_type","next_action","stderr"):
+        if isinstance(generator.get(key),str):
+            repair[key]=generator[key][:300]
+    out={"generator":repair}
+    for row in generator.get("smoke",[]):
+        summary={k:row[k] for k in ("seed","requested","generated","valid","invalid","unknown",
+                 "produced","unique","duplicates","checked_unique","unchecked_unique",
+                 "cross_seed_repeats","new_unique") if k in row}
+        candidate=repair.get("smoke",[])+[summary]
+        if len(dump({"generator":dict(repair,smoke=candidate)}))<=2100:
+            repair["smoke"]=candidate
+    for key in ("judge","ready_inputs","missing_required_fields","next_action"):
+        if key in feedback:
+            value=feedback[key]
+            if len(dump(dict(out,**{key:value})))<=2350:
+                out[key]=value
+                continue
+            if isinstance(value,dict):
+                value={k:value[k] for k in ("status","reason","checked","counts","candidate_count",
+                                           "sample_check") if k in value}
+            if len(dump(dict(out,**{key:value})))<=2350:
+                out[key]=value
+    return out
 
 
 def ready_inputs(root,task,s,inputs):
@@ -388,7 +485,7 @@ def setup(root,task,cfg,state,quota,request,deadline,notify=print):
                 feedback={"error":"no requested components supplied"}
         except (ValueError,TypeError,SyntaxError) as exc:
             feedback={"error":str(exc)[:300]}
-        state["setup_feedback"]=bounded(feedback,2400)
+        state["setup_feedback"]=setup_feedback(feedback)
         save_state(root,pid,state)
         event(root,pid,"setup_attempt",round=state["setup_rounds"],feedback=state["setup_feedback"])
         notify(f"[{pid}] setup result: {dump(state['setup_feedback'])[:1200]} | tokens {getattr(usage,'prompt_tokens',None)}/{getattr(usage,'completion_tokens',None)}")
