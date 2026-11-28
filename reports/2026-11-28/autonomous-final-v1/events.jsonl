@@ -1,0 +1,258 @@
+{"at":1795855606.7322478,"task":"1","event":"stage_start","stage":"samples"}
+{"at":1795855609.0210118,"task":"1","event":"auto_tool","solution":"1-1","tool":"try_tests","status":"checked","checked":3,"verified":[]}
+{"at":1795855609.0884113,"task":"1","event":"stage_end","stage":"samples","remaining":5}
+{"at":1795855609.1410768,"task":"1","event":"stage_start","stage":"setup"}
+{"at":1795855611.30732,"task":"1","event":"setup_attempt","round":1,"feedback":{"error":"unexpected setup fields"}}
+{"at":1795855614.485447,"task":"1","event":"setup_attempt","round":2,"feedback":{"error":"unexpected setup fields"}}
+{"at":1795855614.5864768,"task":"1","event":"stage_end","stage":"setup","remaining":5}
+{"at":1795855614.636499,"task":"1","event":"stage_start","stage":"bootstrap"}
+{"at":1795855627.621289,"task":"1","event":"auto_tool","solution":"1-1","tool":"try_tests","status":"verified","checked":24,"verified":["1-1","1-3","1-4"]}
+{"at":1795855627.705963,"task":"1","event":"stage_end","stage":"bootstrap","remaining":2}
+{"at":1795855627.7642777,"task":"1","event":"stage_start","stage":"rag"}
+{"at":1795855638.3685615,"task":"1","event":"auto_tool","solution":"1-2","tool":"rag_replay","status":"checked","checked":21,"verified":[]}
+{"at":1795855638.495377,"task":"1","event":"stage_end","stage":"rag","remaining":2}
+{"at":1795855638.5283918,"task":"1","event":"stage_start","stage":"random"}
+{"at":1795855638.5955284,"task":"1","event":"stage_end","stage":"random","remaining":2}
+{"at":1795855638.6290128,"task":"1","event":"stage_start","stage":"targeted"}
+{"at":1795855638.7620528,"task":"1","event":"target_slice","solution":"1-2","ceiling":2,"rounds_before":0}
+{"at":1795855654.037168,"task":"1","event":"target_result","solution":"1-2","ceiling":2,"status":"round_slice_complete","rounds":2,"blocked":null}
+{"at":1795855654.1543586,"task":"1","event":"target_slice","solution":"1-5","ceiling":2,"rounds_before":0}
+{"at":1795855666.2362888,"task":"1","event":"target_result","solution":"1-5","ceiling":2,"status":"verified","rounds":2,"blocked":null}
+{"at":1795855666.3201435,"task":"1","event":"target_slice","solution":"1-2","ceiling":3,"rounds_before":2}
+{"at":1795855676.0364473,"task":"1","event":"target_result","solution":"1-2","ceiling":3,"status":"round_slice_complete","rounds":3,"blocked":null}
+{"at":1795855676.120377,"task":"1","event":"target_slice","solution":"1-2","ceiling":4,"rounds_before":3}
+{"at":1795855681.1965218,"task":"1","event":"target_result","solution":"1-2","ceiling":4,"status":"round_slice_complete","rounds":4,"blocked":null}
+{"at":1795855681.2636409,"task":"1","event":"target_slice","solution":"1-2","ceiling":5,"rounds_before":4}
+{"at":1795855683.836311,"task":"1","event":"target_result","solution":"1-2","ceiling":5,"status":"round_slice_complete","rounds":5,"blocked":null}
+{"at":1795855683.9451225,"task":"1","event":"target_slice","solution":"1-2","ceiling":6,"rounds_before":5}
+{"at":1795855688.250498,"task":"1","event":"target_result","solution":"1-2","ceiling":6,"status":"round_slice_complete","rounds":6,"blocked":null}
+{"at":1795855688.3023925,"task":"1","event":"task_end","reason":"rounds_or_target_budget","remaining":1}
+{"at":1795855690.7960665,"task":"2","event":"stage_start","stage":"samples"}
+{"at":1795855694.4151611,"task":"2","event":"auto_tool","solution":"2-1","tool":"try_tests","status":"checked","checked":1,"verified":[]}
+{"at":1795855694.4832983,"task":"2","event":"stage_end","stage":"samples","remaining":5}
+{"at":1795855694.5167112,"task":"2","event":"stage_start","stage":"setup"}
+{"at":1795855696.4929693,"task":"2","event":"setup_attempt","round":1,"feedback":{"error":"unexpected setup fields"}}
+{"at":1795855697.8818223,"task":"2","event":"setup_attempt","round":2,"feedback":{"error":"unexpected setup fields"}}
+{"at":1795855698.0009236,"task":"2","event":"stage_end","stage":"setup","remaining":5}
+{"at":1795855698.034243,"task":"2","event":"stage_start","stage":"bootstrap"}
+{"at":1795855701.7227225,"task":"2","event":"auto_tool","solution":"2-1","tool":"try_tests","status":"verified","checked":21,"verified":["2-1","2-2","2-3","2-4"]}
+{"at":1795855701.8836977,"task":"2","event":"stage_end","stage":"bootstrap","remaining":1}
+{"at":1795855701.9586937,"task":"2","event":"stage_start","stage":"rag"}
+{"at":1795855704.7117937,"task":"2","event":"auto_tool","solution":"2-5","tool":"rag_replay","status":"checked","checked":11,"verified":[]}
+{"at":1795855704.772535,"task":"2","event":"stage_end","stage":"rag","remaining":1}
+{"at":1795855704.831467,"task":"2","event":"stage_start","stage":"random"}
+{"at":1795855704.91498,"task":"2","event":"stage_end","stage":"random","remaining":1}
+{"at":1795855704.9734287,"task":"2","event":"stage_start","stage":"targeted"}
+{"at":1795855705.0721073,"task":"2","event":"target_slice","solution":"2-5","ceiling":2,"rounds_before":0}
+{"at":1795855725.9723837,"task":"2","event":"target_result","solution":"2-5","ceiling":2,"status":"round_slice_complete","rounds":2,"blocked":null}
+{"at":1795855726.0816104,"task":"2","event":"target_slice","solution":"2-5","ceiling":3,"rounds_before":2}
+{"at":1795855732.3040538,"task":"2","event":"target_result","solution":"2-5","ceiling":3,"status":"round_slice_complete","rounds":3,"blocked":null}
+{"at":1795855732.4128573,"task":"2","event":"target_slice","solution":"2-5","ceiling":4,"rounds_before":3}
+{"at":1795855738.4721208,"task":"2","event":"target_result","solution":"2-5","ceiling":4,"status":"round_slice_complete","rounds":4,"blocked":null}
+{"at":1795855738.5474837,"task":"2","event":"target_slice","solution":"2-5","ceiling":5,"rounds_before":4}
+{"at":1795855740.7373967,"task":"2","event":"target_result","solution":"2-5","ceiling":5,"status":"round_slice_complete","rounds":5,"blocked":null}
+{"at":1795855740.81244,"task":"2","event":"target_slice","solution":"2-5","ceiling":6,"rounds_before":5}
+{"at":1795855758.682803,"task":"2","event":"target_result","solution":"2-5","ceiling":6,"status":"verified","rounds":6,"blocked":null}
+{"at":1795855759.1241183,"task":"2","event":"task_end","reason":"rounds_or_target_budget","remaining":0}
+{"at":1795855761.6254942,"task":"3","event":"stage_start","stage":"samples"}
+{"at":1795855766.2763135,"task":"3","event":"auto_tool","solution":"3-1","tool":"try_tests","status":"checked","checked":1,"verified":[]}
+{"at":1795855766.3466847,"task":"3","event":"stage_end","stage":"samples","remaining":5}
+{"at":1795855766.3708923,"task":"3","event":"stage_start","stage":"setup"}
+{"at":1795855769.472021,"task":"3","event":"setup_attempt","round":1,"feedback":{"error":"unexpected setup fields"}}
+{"at":1795855772.151857,"task":"3","event":"install_generator","origin":"model","result":{"status":"generator_error","reason":"stdout must be JSON array of 1..count valid UTF-8 input strings"}}
+{"at":1795855772.2339664,"task":"3","event":"setup_attempt","round":2,"feedback":{"generator":{"status":"generator_error","reason":"stdout must be JSON array of 1..count valid UTF-8 input strings"}}}
+{"at":1795855772.3535876,"task":"3","event":"stage_end","stage":"setup","remaining":5}
+{"at":1795855772.412043,"task":"3","event":"stage_start","stage":"bootstrap"}
+{"at":1795855780.2438316,"task":"3","event":"auto_tool","solution":"3-1","tool":"try_tests","status":"checked","checked":24,"verified":[]}
+{"at":1795855780.3142965,"task":"3","event":"stage_end","stage":"bootstrap","remaining":5}
+{"at":1795855780.381105,"task":"3","event":"stage_start","stage":"rag"}
+{"at":1795855780.6462095,"task":"3","event":"auto_tool","solution":"3-1","tool":"rag_replay","status":"unavailable","checked":0,"verified":[]}
+{"at":1795855780.7335844,"task":"3","event":"stage_end","stage":"rag","remaining":5}
+{"at":1795855780.7668653,"task":"3","event":"stage_start","stage":"random"}
+{"at":1795855780.8588974,"task":"3","event":"stage_end","stage":"random","remaining":5}
+{"at":1795855780.9091842,"task":"3","event":"stage_start","stage":"targeted"}
+{"at":1795855781.0566456,"task":"3","event":"target_slice","solution":"3-1","ceiling":2,"rounds_before":0}
+{"at":1795855784.105529,"task":"3","event":"target_result","solution":"3-1","ceiling":2,"status":"verified","rounds":1,"blocked":null}
+{"at":1795855784.2735827,"task":"3","event":"target_slice","solution":"3-2","ceiling":2,"rounds_before":0}
+{"at":1795855808.8272166,"task":"3","event":"target_result","solution":"3-2","ceiling":2,"status":"round_slice_complete","rounds":2,"blocked":null}
+{"at":1795855808.9367218,"task":"3","event":"target_slice","solution":"3-3","ceiling":2,"rounds_before":0}
+{"at":1795855820.6371543,"task":"3","event":"target_result","solution":"3-3","ceiling":2,"status":"round_slice_complete","rounds":2,"blocked":null}
+{"at":1795855820.746051,"task":"3","event":"target_slice","solution":"3-4","ceiling":2,"rounds_before":0}
+{"at":1795855820.9222224,"task":"3","event":"target_result","solution":"3-4","ceiling":2,"status":"quota_exceeded","rounds":0,"blocked":"scope total: benchmark:ece4db19799e320612c6f5e4:task:3"}
+{"at":1795855823.7448895,"task":"4","event":"stage_start","stage":"samples"}
+{"at":1795855825.1513896,"task":"4","event":"auto_tool","solution":"4-1","tool":"try_tests","status":"checked","checked":2,"verified":[]}
+{"at":1795855825.2314165,"task":"4","event":"stage_end","stage":"samples","remaining":5}
+{"at":1795855825.2648647,"task":"4","event":"stage_start","stage":"setup"}
+{"at":1795855828.2589765,"task":"4","event":"install_generator","origin":"model","result":{"status":"generator_error","reason":"stdout must be JSON array of 1..count valid UTF-8 input strings"}}
+{"at":1795855828.3214517,"task":"4","event":"setup_attempt","round":1,"feedback":{"generator":{"status":"generator_error","reason":"stdout must be JSON array of 1..count valid UTF-8 input strings"}}}
+{"at":1795855830.7300446,"task":"4","event":"install_generator","origin":"model","result":{"status":"generator_error","reason":"stdout must be JSON array of 1..count valid UTF-8 input strings"}}
+{"at":1795855830.7932973,"task":"4","event":"setup_attempt","round":2,"feedback":{"generator":{"status":"generator_error","reason":"stdout must be JSON array of 1..count valid UTF-8 input strings"}}}
+{"at":1795855830.9048204,"task":"4","event":"stage_end","stage":"setup","remaining":5}
+{"at":1795855830.954615,"task":"4","event":"stage_start","stage":"bootstrap"}
+{"at":1795855838.1991937,"task":"4","event":"auto_tool","solution":"4-1","tool":"try_tests","status":"checked","checked":24,"verified":["4-2","4-4","4-5"]}
+{"at":1795855838.2880197,"task":"4","event":"stage_end","stage":"bootstrap","remaining":2}
+{"at":1795855838.3380072,"task":"4","event":"stage_start","stage":"rag"}
+{"at":1795855840.5836635,"task":"4","event":"auto_tool","solution":"4-1","tool":"rag_replay","status":"checked","checked":9,"verified":["4-3"]}
+{"at":1795855840.6722114,"task":"4","event":"stage_end","stage":"rag","remaining":1}
+{"at":1795855840.7057314,"task":"4","event":"stage_start","stage":"random"}
+{"at":1795855840.7643301,"task":"4","event":"stage_end","stage":"random","remaining":1}
+{"at":1795855840.8149204,"task":"4","event":"stage_start","stage":"targeted"}
+{"at":1795855840.951852,"task":"4","event":"target_slice","solution":"4-1","ceiling":2,"rounds_before":0}
+{"at":1795855844.8710737,"task":"4","event":"target_result","solution":"4-1","ceiling":2,"status":"verified","rounds":2,"blocked":null}
+{"at":1795855844.9972012,"task":"4","event":"task_end","reason":"rounds_or_target_budget","remaining":0}
+{"at":1795855847.5499756,"task":"5","event":"stage_start","stage":"samples"}
+{"at":1795855848.9228199,"task":"5","event":"auto_tool","solution":"5-1","tool":"try_tests","status":"checked","checked":3,"verified":[]}
+{"at":1795855848.9865136,"task":"5","event":"stage_end","stage":"samples","remaining":5}
+{"at":1795855849.0535493,"task":"5","event":"stage_start","stage":"setup"}
+{"at":1795855851.8017218,"task":"5","event":"setup_attempt","round":1,"feedback":{"error":"unexpected setup fields"}}
+{"at":1795855856.1101775,"task":"5","event":"install_generator","origin":"model","result":{"status":"generator_error","reason":"stdout must be JSON array of 1..count valid UTF-8 input strings"}}
+{"at":1795855856.1893637,"task":"5","event":"setup_attempt","round":2,"feedback":{"generator":{"status":"generator_error","reason":"stdout must be JSON array of 1..count valid UTF-8 input strings"}}}
+{"at":1795855856.311762,"task":"5","event":"stage_end","stage":"setup","remaining":5}
+{"at":1795855856.3700783,"task":"5","event":"stage_start","stage":"bootstrap"}
+{"at":1795855863.870966,"task":"5","event":"auto_tool","solution":"5-1","tool":"try_tests","status":"checked","checked":24,"verified":["5-4","5-5"]}
+{"at":1795855863.960338,"task":"5","event":"stage_end","stage":"bootstrap","remaining":3}
+{"at":1795855864.0020318,"task":"5","event":"stage_start","stage":"rag"}
+{"at":1795855869.5278926,"task":"5","event":"auto_tool","solution":"5-1","tool":"rag_replay","status":"verified","checked":18,"verified":["5-1","5-2"]}
+{"at":1795855869.617411,"task":"5","event":"stage_end","stage":"rag","remaining":1}
+{"at":1795855869.6596487,"task":"5","event":"stage_start","stage":"random"}
+{"at":1795855869.7513528,"task":"5","event":"stage_end","stage":"random","remaining":1}
+{"at":1795855869.7929788,"task":"5","event":"stage_start","stage":"targeted"}
+{"at":1795855869.9302032,"task":"5","event":"target_slice","solution":"5-3","ceiling":2,"rounds_before":0}
+{"at":1795855878.4140217,"task":"5","event":"target_result","solution":"5-3","ceiling":2,"status":"round_slice_complete","rounds":2,"blocked":null}
+{"at":1795855878.5145173,"task":"5","event":"target_slice","solution":"5-3","ceiling":3,"rounds_before":2}
+{"at":1795855887.5223882,"task":"5","event":"target_result","solution":"5-3","ceiling":3,"status":"round_slice_complete","rounds":3,"blocked":null}
+{"at":1795855887.6144755,"task":"5","event":"target_slice","solution":"5-3","ceiling":4,"rounds_before":3}
+{"at":1795855897.0760098,"task":"5","event":"target_result","solution":"5-3","ceiling":4,"status":"round_slice_complete","rounds":4,"blocked":null}
+{"at":1795855897.1681979,"task":"5","event":"target_slice","solution":"5-3","ceiling":5,"rounds_before":4}
+{"at":1795855900.0983398,"task":"5","event":"target_result","solution":"5-3","ceiling":5,"status":"round_slice_complete","rounds":5,"blocked":null}
+{"at":1795855900.1825178,"task":"5","event":"target_slice","solution":"5-3","ceiling":6,"rounds_before":5}
+{"at":1795855907.0135584,"task":"5","event":"target_result","solution":"5-3","ceiling":6,"status":"round_slice_complete","rounds":6,"blocked":null}
+{"at":1795855907.1373682,"task":"5","event":"task_end","reason":"rounds_or_target_budget","remaining":1}
+{"at":1795855909.7955105,"task":"6","event":"stage_start","stage":"samples"}
+{"at":1795855910.3494298,"task":"6","event":"auto_tool","solution":"6-1","tool":"try_tests","status":"checked","checked":1,"verified":[]}
+{"at":1795855910.422486,"task":"6","event":"stage_end","stage":"samples","remaining":5}
+{"at":1795855910.464081,"task":"6","event":"stage_start","stage":"setup"}
+{"at":1795855913.11102,"task":"6","event":"setup_attempt","round":1,"feedback":{"error":"unexpected setup fields"}}
+{"at":1795855916.1806898,"task":"6","event":"setup_attempt","round":2,"feedback":{"error":"unexpected setup fields"}}
+{"at":1795855916.2790065,"task":"6","event":"stage_end","stage":"setup","remaining":5}
+{"at":1795855916.3129017,"task":"6","event":"stage_start","stage":"bootstrap"}
+{"at":1795855925.9008195,"task":"6","event":"auto_tool","solution":"6-1","tool":"try_tests","status":"checked","checked":24,"verified":["6-3"]}
+{"at":1795855925.9996784,"task":"6","event":"stage_end","stage":"bootstrap","remaining":4}
+{"at":1795855926.0331235,"task":"6","event":"stage_start","stage":"rag"}
+{"at":1795855926.2020583,"task":"6","event":"auto_tool","solution":"6-1","tool":"rag_replay","status":"unavailable","checked":0,"verified":[]}
+{"at":1795855926.2592084,"task":"6","event":"stage_end","stage":"rag","remaining":4}
+{"at":1795855926.2943747,"task":"6","event":"stage_start","stage":"random"}
+{"at":1795855926.4181623,"task":"6","event":"stage_end","stage":"random","remaining":4}
+{"at":1795855926.4522734,"task":"6","event":"stage_start","stage":"targeted"}
+{"at":1795855926.6205444,"task":"6","event":"target_slice","solution":"6-1","ceiling":2,"rounds_before":0}
+{"at":1795855940.4969184,"task":"6","event":"target_result","solution":"6-1","ceiling":2,"status":"round_slice_complete","rounds":2,"blocked":null}
+{"at":1795855940.714949,"task":"6","event":"target_slice","solution":"6-4","ceiling":2,"rounds_before":0}
+{"at":1795855952.8393354,"task":"6","event":"target_result","solution":"6-4","ceiling":2,"status":"round_slice_complete","rounds":2,"blocked":null}
+{"at":1795855952.9815884,"task":"6","event":"target_slice","solution":"6-5","ceiling":2,"rounds_before":0}
+{"at":1795855964.6183414,"task":"6","event":"target_result","solution":"6-5","ceiling":2,"status":"round_slice_complete","rounds":2,"blocked":null}
+{"at":1795855964.7608216,"task":"6","event":"target_slice","solution":"6-1","ceiling":3,"rounds_before":2}
+{"at":1795855980.3333874,"task":"6","event":"target_result","solution":"6-1","ceiling":3,"status":"round_slice_complete","rounds":3,"blocked":null}
+{"at":1795855980.5069447,"task":"6","event":"target_slice","solution":"6-4","ceiling":3,"rounds_before":2}
+{"at":1795855996.753303,"task":"6","event":"target_result","solution":"6-4","ceiling":3,"status":"round_slice_complete","rounds":3,"blocked":null}
+{"at":1795855996.845397,"task":"6","event":"target_slice","solution":"6-5","ceiling":3,"rounds_before":2}
+{"at":1795856000.2833946,"task":"6","event":"target_result","solution":"6-5","ceiling":3,"status":"round_slice_complete","rounds":3,"blocked":null}
+{"at":1795856000.4005003,"task":"6","event":"target_slice","solution":"6-1","ceiling":4,"rounds_before":3}
+{"at":1795856005.881545,"task":"6","event":"target_result","solution":"6-1","ceiling":4,"status":"round_slice_complete","rounds":4,"blocked":null}
+{"at":1795856005.9987288,"task":"6","event":"target_slice","solution":"6-4","ceiling":4,"rounds_before":3}
+{"at":1795856006.1666746,"task":"6","event":"target_result","solution":"6-4","ceiling":4,"status":"quota_exceeded","rounds":3,"blocked":"scope total: benchmark:ece4db19799e320612c6f5e4:task:6"}
+{"at":1795856008.7461784,"task":"7","event":"stage_start","stage":"samples"}
+{"at":1795856013.404528,"task":"7","event":"auto_tool","solution":"7-1","tool":"try_tests","status":"checked","checked":2,"verified":[]}
+{"at":1795856013.4885557,"task":"7","event":"stage_end","stage":"samples","remaining":5}
+{"at":1795856013.5398388,"task":"7","event":"stage_start","stage":"setup"}
+{"at":1795856019.7447097,"task":"7","event":"setup_attempt","round":1,"feedback":{"error":"unterminated string literal (detected at line 2); perhaps you escaped the end quote? (<unknown>, line 2)"}}
+{"at":1795856021.8896525,"task":"7","event":"setup_attempt","round":2,"feedback":{"error":"unexpected setup fields"}}
+{"at":1795856021.9826913,"task":"7","event":"stage_end","stage":"setup","remaining":5}
+{"at":1795856022.0239842,"task":"7","event":"stage_start","stage":"bootstrap"}
+{"at":1795856024.2829454,"task":"7","event":"auto_tool","solution":"7-1","tool":"try_tests","status":"verified","checked":11,"verified":["7-1","7-2","7-3"]}
+{"at":1795856024.3837454,"task":"7","event":"stage_end","stage":"bootstrap","remaining":2}
+{"at":1795856024.4258866,"task":"7","event":"stage_start","stage":"rag"}
+{"at":1795856024.7516615,"task":"7","event":"auto_tool","solution":"7-4","tool":"rag_replay","status":"unavailable","checked":0,"verified":[]}
+{"at":1795856024.8276808,"task":"7","event":"stage_end","stage":"rag","remaining":2}
+{"at":1795856024.8949819,"task":"7","event":"stage_start","stage":"random"}
+{"at":1795856025.0036325,"task":"7","event":"stage_end","stage":"random","remaining":2}
+{"at":1795856025.053951,"task":"7","event":"stage_start","stage":"targeted"}
+{"at":1795856025.2454474,"task":"7","event":"target_slice","solution":"7-4","ceiling":2,"rounds_before":0}
+{"at":1795856029.9325402,"task":"7","event":"target_result","solution":"7-4","ceiling":2,"status":"round_slice_complete","rounds":2,"blocked":null}
+{"at":1795856030.05903,"task":"7","event":"target_slice","solution":"7-5","ceiling":2,"rounds_before":0}
+{"at":1795856033.9680054,"task":"7","event":"target_result","solution":"7-5","ceiling":2,"status":"round_slice_complete","rounds":2,"blocked":null}
+{"at":1795856034.1263583,"task":"7","event":"target_slice","solution":"7-4","ceiling":3,"rounds_before":2}
+{"at":1795856040.1914392,"task":"7","event":"target_result","solution":"7-4","ceiling":3,"status":"round_slice_complete","rounds":3,"blocked":null}
+{"at":1795856040.3254123,"task":"7","event":"target_slice","solution":"7-5","ceiling":3,"rounds_before":2}
+{"at":1795856046.9508836,"task":"7","event":"target_result","solution":"7-5","ceiling":3,"status":"round_slice_complete","rounds":3,"blocked":null}
+{"at":1795856047.109869,"task":"7","event":"target_slice","solution":"7-4","ceiling":4,"rounds_before":3}
+{"at":1795856057.3303387,"task":"7","event":"target_result","solution":"7-4","ceiling":4,"status":"round_slice_complete","rounds":4,"blocked":null}
+{"at":1795856057.4225066,"task":"7","event":"target_slice","solution":"7-5","ceiling":4,"rounds_before":3}
+{"at":1795856060.4212072,"task":"7","event":"target_result","solution":"7-5","ceiling":4,"status":"round_slice_complete","rounds":4,"blocked":null}
+{"at":1795856060.5465426,"task":"7","event":"target_slice","solution":"7-4","ceiling":5,"rounds_before":4}
+{"at":1795856062.7274165,"task":"7","event":"target_result","solution":"7-4","ceiling":5,"status":"round_slice_complete","rounds":5,"blocked":null}
+{"at":1795856062.8613665,"task":"7","event":"target_slice","solution":"7-5","ceiling":5,"rounds_before":4}
+{"at":1795856063.0463903,"task":"7","event":"target_result","solution":"7-5","ceiling":5,"status":"quota_exceeded","rounds":4,"blocked":"scope total: benchmark:ece4db19799e320612c6f5e4:task:7"}
+{"at":1795856065.8055263,"task":"8","event":"stage_start","stage":"samples"}
+{"at":1795856070.0102224,"task":"8","event":"auto_tool","solution":"8-1","tool":"try_tests","status":"checked","checked":2,"verified":[]}
+{"at":1795856070.1224449,"task":"8","event":"stage_end","stage":"samples","remaining":5}
+{"at":1795856070.1803958,"task":"8","event":"stage_start","stage":"setup"}
+{"at":1795856076.5651038,"task":"8","event":"setup_attempt","round":1,"feedback":{"error":"unterminated string literal (detected at line 2); perhaps you escaped the end quote? (<unknown>, line 2)"}}
+{"at":1795856078.7379994,"task":"8","event":"setup_attempt","round":2,"feedback":{"error":"unexpected setup fields"}}
+{"at":1795856078.8487687,"task":"8","event":"stage_end","stage":"setup","remaining":5}
+{"at":1795856078.8982458,"task":"8","event":"stage_start","stage":"bootstrap"}
+{"at":1795856087.2917979,"task":"8","event":"auto_tool","solution":"8-1","tool":"try_tests","status":"checked","checked":24,"verified":[]}
+{"at":1795856087.3882885,"task":"8","event":"stage_end","stage":"bootstrap","remaining":5}
+{"at":1795856087.4285111,"task":"8","event":"stage_start","stage":"rag"}
+{"at":1795856087.6765287,"task":"8","event":"auto_tool","solution":"8-1","tool":"rag_replay","status":"unavailable","checked":0,"verified":[]}
+{"at":1795856087.779854,"task":"8","event":"stage_end","stage":"rag","remaining":5}
+{"at":1795856087.8218079,"task":"8","event":"stage_start","stage":"random"}
+{"at":1795856087.966875,"task":"8","event":"stage_end","stage":"random","remaining":5}
+{"at":1795856088.0133183,"task":"8","event":"stage_start","stage":"targeted"}
+{"at":1795856088.1534302,"task":"8","event":"target_slice","solution":"8-1","ceiling":2,"rounds_before":0}
+{"at":1795856101.775646,"task":"8","event":"target_result","solution":"8-1","ceiling":2,"status":"round_slice_complete","rounds":2,"blocked":null}
+{"at":1795856101.93486,"task":"8","event":"target_slice","solution":"8-2","ceiling":2,"rounds_before":0}
+{"at":1795856113.4021082,"task":"8","event":"target_result","solution":"8-2","ceiling":2,"status":"round_slice_complete","rounds":2,"blocked":null}
+{"at":1795856113.544848,"task":"8","event":"target_slice","solution":"8-3","ceiling":2,"rounds_before":0}
+{"at":1795856139.294316,"task":"8","event":"target_result","solution":"8-3","ceiling":2,"status":"round_slice_complete","rounds":2,"blocked":null}
+{"at":1795856139.4284139,"task":"8","event":"target_slice","solution":"8-4","ceiling":2,"rounds_before":0}
+{"at":1795856143.6784635,"task":"8","event":"target_result","solution":"8-4","ceiling":2,"status":"round_slice_complete","rounds":2,"blocked":null}
+{"at":1795856143.820963,"task":"8","event":"target_slice","solution":"8-5","ceiling":2,"rounds_before":0}
+{"at":1795856168.0210185,"task":"8","event":"target_result","solution":"8-5","ceiling":2,"status":"round_slice_complete","rounds":2,"blocked":null}
+{"at":1795856168.1296732,"task":"8","event":"target_slice","solution":"8-2","ceiling":3,"rounds_before":2}
+{"at":1795856168.2725194,"task":"8","event":"target_result","solution":"8-2","ceiling":3,"status":"quota_exceeded","rounds":2,"blocked":"scope total: benchmark:ece4db19799e320612c6f5e4:task:8"}
+{"at":1795856171.27925,"task":"9","event":"stage_start","stage":"samples"}
+{"at":1795856172.942862,"task":"9","event":"auto_tool","solution":"9-1","tool":"try_tests","status":"checked","checked":1,"verified":[]}
+{"at":1795856173.0231004,"task":"9","event":"stage_end","stage":"samples","remaining":5}
+{"at":1795856173.0896716,"task":"9","event":"stage_start","stage":"setup"}
+{"at":1795856175.214278,"task":"9","event":"setup_attempt","round":1,"feedback":{"error":"unexpected setup fields"}}
+{"at":1795856180.4843748,"task":"9","event":"setup_attempt","round":2,"feedback":{"error":"unexpected setup fields"}}
+{"at":1795856180.5987296,"task":"9","event":"stage_end","stage":"setup","remaining":5}
+{"at":1795856180.6485727,"task":"9","event":"stage_start","stage":"bootstrap"}
+{"at":1795856217.8621995,"task":"9","event":"auto_tool","solution":"9-1","tool":"try_tests","status":"checked","checked":24,"verified":[]}
+{"at":1795856217.9597747,"task":"9","event":"stage_end","stage":"bootstrap","remaining":5}
+{"at":1795856218.0102787,"task":"9","event":"stage_start","stage":"rag"}
+{"at":1795856256.7388203,"task":"9","event":"auto_tool","solution":"9-1","tool":"rag_replay","status":"checked","checked":24,"verified":["9-2","9-4","9-5"]}
+{"at":1795856256.8215992,"task":"9","event":"stage_end","stage":"rag","remaining":2}
+{"at":1795856256.8719,"task":"9","event":"stage_start","stage":"random"}
+{"at":1795856257.0127761,"task":"9","event":"stage_end","stage":"random","remaining":2}
+{"at":1795856257.0628686,"task":"9","event":"stage_start","stage":"targeted"}
+{"at":1795856257.248864,"task":"9","event":"target_slice","solution":"9-1","ceiling":2,"rounds_before":0}
+{"at":1795856290.2970743,"task":"9","event":"target_result","solution":"9-1","ceiling":2,"status":"round_slice_complete","rounds":2,"blocked":null}
+{"at":1795856290.4807844,"task":"9","event":"target_slice","solution":"9-3","ceiling":2,"rounds_before":0}
+{"at":1795856329.127293,"task":"9","event":"target_result","solution":"9-3","ceiling":2,"status":"round_slice_complete","rounds":2,"blocked":null}
+{"at":1795856329.2611337,"task":"9","event":"target_slice","solution":"9-1","ceiling":3,"rounds_before":2}
+{"at":1795856335.4584079,"task":"9","event":"target_result","solution":"9-1","ceiling":3,"status":"round_slice_complete","rounds":3,"blocked":null}
+{"at":1795856335.575587,"task":"9","event":"target_slice","solution":"9-3","ceiling":3,"rounds_before":2}
+{"at":1795856340.2825663,"task":"9","event":"target_result","solution":"9-3","ceiling":3,"status":"round_slice_complete","rounds":3,"blocked":null}
+{"at":1795856340.4914038,"task":"9","event":"target_slice","solution":"9-1","ceiling":4,"rounds_before":3}
+{"at":1795856345.6704748,"task":"9","event":"target_result","solution":"9-1","ceiling":4,"status":"round_slice_complete","rounds":4,"blocked":null}
+{"at":1795856345.7877257,"task":"9","event":"target_slice","solution":"9-3","ceiling":4,"rounds_before":3}
+{"at":1795856350.5592883,"task":"9","event":"target_result","solution":"9-3","ceiling":4,"status":"round_slice_complete","rounds":4,"blocked":null}
+{"at":1795856350.6932786,"task":"9","event":"target_slice","solution":"9-1","ceiling":5,"rounds_before":4}
+{"at":1795856355.2494128,"task":"9","event":"target_result","solution":"9-1","ceiling":5,"status":"round_slice_complete","rounds":5,"blocked":null}
+{"at":1795856355.4319546,"task":"9","event":"target_slice","solution":"9-3","ceiling":5,"rounds_before":4}
+{"at":1795856361.5422695,"task":"9","event":"target_result","solution":"9-3","ceiling":5,"status":"round_slice_complete","rounds":5,"blocked":null}
+{"at":1795856361.6761625,"task":"9","event":"target_slice","solution":"9-1","ceiling":6,"rounds_before":5}
+{"at":1795856398.7283556,"task":"9","event":"target_result","solution":"9-1","ceiling":6,"status":"round_slice_complete","rounds":6,"blocked":null}
+{"at":1795856398.8622344,"task":"9","event":"target_slice","solution":"9-3","ceiling":6,"rounds_before":5}
+{"at":1795856399.6489081,"task":"9","event":"target_result","solution":"9-3","ceiling":6,"status":"api_error","rounds":6,"blocked":null}

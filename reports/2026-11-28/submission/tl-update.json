@@ -1,0 +1,23 @@
+{
+  "source": "results/manual-reduced/submission.zip",
+  "additional_input": "2-5.in",
+  "time_limit_s": 1.5,
+  "runs": [
+    {
+      "status": "TLE",
+      "timeout_kind": "cpu",
+      "cpu_s": 1.993417
+    },
+    {
+      "status": "TLE",
+      "timeout_kind": "cpu",
+      "cpu_s": 1.992912
+    },
+    {
+      "status": "TLE",
+      "timeout_kind": "cpu",
+      "cpu_s": 1.994383
+    }
+  ],
+  "note": "Local verification of added entry under new announced limit. Remaining 49 entries copied unchanged from previously verified archive; official results not yet known."
+}

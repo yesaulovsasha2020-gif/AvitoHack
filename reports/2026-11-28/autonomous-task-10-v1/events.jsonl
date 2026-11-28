@@ -1,0 +1,27 @@
+{"at":1795856814.719743,"task":"10","event":"stage_start","stage":"samples"}
+{"at":1795856818.1730819,"task":"10","event":"auto_tool","solution":"10-1","tool":"try_tests","status":"checked","checked":1,"verified":[]}
+{"at":1795856818.2403972,"task":"10","event":"stage_end","stage":"samples","remaining":5}
+{"at":1795856818.2735577,"task":"10","event":"stage_start","stage":"setup"}
+{"at":1795856820.5937934,"task":"10","event":"setup_attempt","round":1,"feedback":{"error":"unexpected setup fields"}}
+{"at":1795856823.138616,"task":"10","event":"setup_attempt","round":2,"feedback":{"error":"unexpected setup fields"}}
+{"at":1795856823.2645853,"task":"10","event":"stage_end","stage":"setup","remaining":5}
+{"at":1795856823.2980275,"task":"10","event":"stage_start","stage":"bootstrap"}
+{"at":1795856828.8260322,"task":"10","event":"auto_tool","solution":"10-1","tool":"try_tests","status":"checked","checked":24,"verified":["10-2","10-3","10-4"]}
+{"at":1795856828.9106984,"task":"10","event":"stage_end","stage":"bootstrap","remaining":2}
+{"at":1795856828.9439583,"task":"10","event":"stage_start","stage":"rag"}
+{"at":1795856832.2973208,"task":"10","event":"auto_tool","solution":"10-1","tool":"rag_replay","status":"verified","checked":14,"verified":["10-1"]}
+{"at":1795856832.390511,"task":"10","event":"stage_end","stage":"rag","remaining":1}
+{"at":1795856832.4243107,"task":"10","event":"stage_start","stage":"random"}
+{"at":1795856832.4914038,"task":"10","event":"stage_end","stage":"random","remaining":1}
+{"at":1795856832.5249882,"task":"10","event":"stage_start","stage":"targeted"}
+{"at":1795856832.6913981,"task":"10","event":"target_slice","solution":"10-5","ceiling":2,"rounds_before":0}
+{"at":1795856840.1420214,"task":"10","event":"target_result","solution":"10-5","ceiling":2,"status":"round_slice_complete","rounds":2,"blocked":null}
+{"at":1795856840.2340086,"task":"10","event":"target_slice","solution":"10-5","ceiling":3,"rounds_before":2}
+{"at":1795856853.0776858,"task":"10","event":"target_result","solution":"10-5","ceiling":3,"status":"round_slice_complete","rounds":3,"blocked":null}
+{"at":1795856853.1448567,"task":"10","event":"target_slice","solution":"10-5","ceiling":4,"rounds_before":3}
+{"at":1795856858.2005827,"task":"10","event":"target_result","solution":"10-5","ceiling":4,"status":"round_slice_complete","rounds":4,"blocked":null}
+{"at":1795856858.2680073,"task":"10","event":"target_slice","solution":"10-5","ceiling":5,"rounds_before":4}
+{"at":1795856864.0318103,"task":"10","event":"target_result","solution":"10-5","ceiling":5,"status":"round_slice_complete","rounds":5,"blocked":null}
+{"at":1795856864.0989048,"task":"10","event":"target_slice","solution":"10-5","ceiling":6,"rounds_before":5}
+{"at":1795856869.5043423,"task":"10","event":"target_result","solution":"10-5","ceiling":6,"status":"round_slice_complete","rounds":6,"blocked":null}
+{"at":1795856869.572258,"task":"10","event":"task_end","reason":"rounds_or_target_budget","remaining":1}
