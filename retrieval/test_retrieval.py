@@ -46,6 +46,16 @@ class RetrievalTest(unittest.TestCase):
             self.assertEqual(len(result[0]["source_statement_excerpt"]), 350)
 
 class LexicalFallbackTest(unittest.TestCase):
+    def test_vector_settings_keep_legacy_queries_compatible(self):
+        import numpy as np
+        from retrieval.rag import vector_length, EMBED_VERSION
+        self.assertEqual(vector_length({}),192)
+        self.assertEqual(vector_length({"max_length":np.asarray(512),"embedding_version":np.asarray(EMBED_VERSION)}),512)
+        with self.assertRaises(ValueError):
+            vector_length({"max_length":np.asarray(900)})
+        with self.assertRaises(ValueError):
+            vector_length({"embedding_version":np.asarray("other model")})
+
     def test_real_sqlite_without_embedding_files(self):
         from retrieval import rag
         with tempfile.TemporaryDirectory() as tmp:

@@ -19,6 +19,8 @@ from .external import ExternalSession, ACCEPTED_VALIDITY, candidate_rows
 from .generator import generate
 from .launch import task_map, fingerprint, write_json, export_run
 from .loop import run_loop
+from .protocol import decode_object
+from .api_errors import error_info
 from .night import run_lock
 from .offline import sample_candidates
 from .quota import Quota, QuotaExceeded
@@ -29,7 +31,7 @@ DEFAULTS=dict(task_output=20000,task_input=60000,task_total=35000,setup_output=5
               solution_output=6000,setup_rounds=2,first_rounds=2,max_rounds=6,
               max_tokens=1600,random_tests=128,batch=32,bootstrap_tests=24,
               rag_tests=24,auto_seconds=180,max_tests=192,max_calls=40,
-              max_time=240,rag=True,coverage=True,stop_on_candidate=True)
+              max_time=240,rag=True,coverage=True,diagnostics=True,stop_on_candidate=True)
 
 STRESS_TOOL=('Run the task-shared installed generator in Docker with '
              '{"seed":1,"count":32,"stop_on_hit":true}. Max 64; change seed '
@@ -254,15 +256,7 @@ def setup_prompt(task,s,need_validator,need_generator,need_comparison,feedback):
 
 
 def parse_setup(content):
-    if not isinstance(content,str) or len(content)>80000:
-        raise ValueError("invalid setup response")
-    content=content.strip()
-    if content.startswith(chr(96)*3):
-        lines=content.splitlines()
-        if len(lines)<3 or lines[-1].strip()!=chr(96)*3:
-            raise ValueError("incomplete fence")
-        content="\n".join(lines[1:-1])
-    value=json.loads(content)
+    value,_=decode_object(content,limit=80000)
     if not isinstance(value,dict) or set(value)-{"validator","generator","comparison","checker"}:
         raise ValueError("unexpected setup fields")
     for key in ("generator","validator","checker"):
@@ -298,6 +292,8 @@ def setup(root,task,cfg,state,quota,request,deadline,notify=print):
     if not remaining(root,task,cfg):
         return "ok"
     while state["setup_rounds"]<cfg["setup_rounds"]:
+        if state.get("setup_api_error",{}).get("retry_at",0)>time.time():
+            return "api_error"
         if time.monotonic()>=deadline:
             return "deadline"
         sid=remaining(root,task,cfg)[0]
@@ -316,19 +312,25 @@ def setup(root,task,cfg,state,quota,request,deadline,notify=print):
             key,cap=sq.reserve(msgs,min(4096,cfg["setup_output"]))
         except QuotaExceeded:
             return "setup_budget" if sq.blocked.startswith("scope ") else "quota_exceeded"
-        state["setup_rounds"]+=1
+        state["setup_requests"]=state.get("setup_requests",0)+1
+        next_round=state["setup_rounds"]+1
         save_state(root,pid,state)
         trace_append(folder(root,pid)/"setup-requests.jsonl",{
-            "round":state["setup_rounds"],"reservation_id":key,"max_tokens":cap,"messages":msgs})
-        notify(f"[{pid}] Qwen setup {state['setup_rounds']}/{cfg['setup_rounds']} (max {cap} output tokens)")
+            "round":next_round,"request":state["setup_requests"],"reservation_id":key,"max_tokens":cap,"messages":msgs})
+        notify(f"[{pid}] Qwen setup {next_round}/{cfg['setup_rounds']} (max {cap} output tokens)")
         try:
             response=request(msgs,max_tokens=cap,stream=False)
         except Exception as exc:
             sq.settle(key)
-            event(root,pid,"setup_api_error",type=type(exc).__name__,status_code=getattr(exc,"status_code",None))
+            state["setup_api_error"]=error_info(exc)
+            save_state(root,pid,state)
+            event(root,pid,"setup_api_error",**state["setup_api_error"])
             return "api_error"
         usage=getattr(response,"usage",None)
         sq.settle(key,usage)
+        state["setup_rounds"]=next_round
+        state.pop("setup_api_error",None)
+        save_state(root,pid,state)
         try:
             content=response.choices[0].message.content
         except (AttributeError,IndexError):
@@ -338,6 +340,8 @@ def setup(root,task,cfg,state,quota,request,deadline,notify=print):
             "usage":{"input":getattr(usage,"prompt_tokens",None),"output":getattr(usage,"completion_tokens",None)}})
         feedback={}
         try:
+            if getattr(response.choices[0],"finish_reason",None)=="length":
+                raise ValueError("output token limit reached; return shorter complete setup JSON")
             value=parse_setup(content)
             judge_args={}
             if need_validator and "validator" in value:
@@ -479,7 +483,7 @@ def process_task(root,task,cfg,quota,request,deadline,notify):
                     event(root,pid,"target_slice",solution=sid,ceiling=ceiling,rounds_before=s.state["rounds"])
                     result=run_loop(s,quota=sq,chat=request,max_rounds=ceiling,max_tokens=cfg["max_tokens"],
                                     deadline=deadline,allow_rag=cfg["rag"],allow_coverage=cfg["coverage"],
-                                    stop_on_candidate=cfg["stop_on_candidate"])
+                                    stop_on_candidate=cfg["stop_on_candidate"],allow_diagnostics=cfg.get("diagnostics",False))
                     event(root,pid,"target_result",solution=sid,ceiling=ceiling,
                           status=result["status"],rounds=result["budget"]["rounds"],blocked=sq.blocked)
                     notify(f"{pid} / {sid}: {result['status']} (rounds {result['budget']['rounds']})")
@@ -709,6 +713,7 @@ def cli(argv=None):
                     a.add_argument("--"+key.replace("_","-"),type=int,default=default)
             a.add_argument("--no-rag",action="store_true")
             a.add_argument("--no-coverage",action="store_true")
+            a.add_argument("--no-diagnostics",action="store_true",help="disable advisory sanitizer/Python analysis")
             a.add_argument("--strict-only",action="store_true",help="do not stop on provisional candidates")
         if name=="run":
             a.add_argument("--wall-seconds",type=int,default=3600)
@@ -722,7 +727,7 @@ def cli(argv=None):
     quota=Quota(output_limit=a.output_budget)
     if a.cmd in ("plan","run"):
         opts={k:getattr(a,k) for k,v in DEFAULTS.items() if type(v) is int}
-        opts.update(rag=not a.no_rag,coverage=not a.no_coverage,stop_on_candidate=not a.strict_only)
+        opts.update(rag=not a.no_rag,coverage=not a.no_coverage,diagnostics=not a.no_diagnostics,stop_on_candidate=not a.strict_only)
         cfg=config_for(tasks,a.tasks,a.manifest,a.trust_manifest_judge,**opts)
         if a.cmd=="plan":
             print(json.dumps(cfg,ensure_ascii=False,indent=2))

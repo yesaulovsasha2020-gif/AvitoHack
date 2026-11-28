@@ -1,3 +1,6 @@
+from dataclasses import replace
+from evaluation.dataset import load_task
+
 import json
 from pathlib import Path
 import tempfile
@@ -8,6 +11,13 @@ from unittest.mock import patch
 from agent.session import Session
 from agent.loop import messages,parse_action,run_loop
 from agent.quota import Quota,QuotaExceeded
+
+
+def portable_runtime_task():
+    task=load_task("2")
+    solutions=[dict(s,language="python",code="raise ZeroDivisionError('fixture')") if s["id"]=="2-1" else s
+               for s in task.solutions]
+    return replace(task,solutions=solutions)
 
 
 class SessionTests(unittest.TestCase):
@@ -119,7 +129,7 @@ class RealLoopTests(unittest.TestCase):
     def test_injected_model_real_sandbox(self):
         with tempfile.TemporaryDirectory() as name:
             path=Path(name)
-            s=Session(path/"run","2-1",mode="qwen",share=False)
+            s=Session(path/"run","2-1",mode="qwen",share=False,task=portable_runtime_task())
             quota=Quota(path/"quota.json",output_limit=100)
             def chat(req,**kw):
                 content=json.dumps({"calls":[{"tool":"generate_and_test","args":{

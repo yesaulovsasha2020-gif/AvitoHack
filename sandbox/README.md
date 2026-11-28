@@ -1,5 +1,18 @@
 # Sandbox
 
+## Диагностический режим
+
+`from sandbox.diagnostics import diagnose, inspect_python` предоставляет отдельные
+advisory проверки: `diagnose(code, "cpp", stdin, "ubsan")`, профиль `asan`
+(ASan+UBSan), `diagnose(code, "python", stdin)` с dev-mode/faulthandler,
+`inspect_python(code)` с изолированным AST-анализом без исполнения исходника.
+Диагностика не меняет публичный контракт run/check_test/check_all и не возвращает
+официальный verdict. Компиляционный кэш разделён по профилю.
+
+ASan работает с отдельным режимом виртуальной памяти; Docker по-прежнему
+ограничивает физическую память/CPU/число процессов и отключает сеть. Обычный judge
+сохраняет прежние лимиты. Подробности: [agent/DIAGNOSTICS.md](../agent/DIAGNOSTICS.md).
+
 Docker должен быть установлен и доступен пользователю. Ручная сборка не нужна:
 образ создаётся при первом запуске и обновляется при изменении Dockerfile/worker.py
 (хеш содержимого в теге). Новый процесс Python подхватывает новый образ.
