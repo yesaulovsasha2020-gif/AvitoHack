@@ -1,0 +1,249 @@
+[
+  {
+    "suite": "anti_hash.log",
+    "base": {
+      "summary": [
+        "Ran 17 tests in 0.494s",
+        "OK"
+      ],
+      "failures": []
+    },
+    "final": {
+      "summary": [
+        "Ran 17 tests in 0.949s",
+        "OK"
+      ],
+      "failures": []
+    },
+    "new_failures": [],
+    "removed_failures": []
+  },
+  {
+    "suite": "code_mode.log",
+    "base": {
+      "summary": [
+        "Ran 15 tests in 0.289s",
+        "FAILED (failures=1)"
+      ],
+      "failures": [
+        "test_synthetic_hash_wa (test_code_mode.DockerIntegration)"
+      ]
+    },
+    "final": {
+      "summary": [
+        "Ran 15 tests in 0.907s",
+        "FAILED (failures=1)"
+      ],
+      "failures": [
+        "test_synthetic_hash_wa (test_code_mode.DockerIntegration)"
+      ]
+    },
+    "new_failures": [],
+    "removed_failures": []
+  },
+  {
+    "suite": "coverage_engine.log",
+    "base": {
+      "summary": [
+        "Ran 7 tests in 0.447s",
+        "FAILED (failures=2, skipped=1)"
+      ],
+      "failures": [
+        "test_real_sandbox (test_coverage.SandboxIntegrationTest) (language='cpp')",
+        "test_real_sandbox (test_coverage.SandboxIntegrationTest) (language='python')"
+      ]
+    },
+    "final": {
+      "summary": [
+        "Ran 7 tests in 0.438s",
+        "FAILED (failures=2, skipped=1)"
+      ],
+      "failures": [
+        "test_real_sandbox (test_coverage.SandboxIntegrationTest) (language='cpp')",
+        "test_real_sandbox (test_coverage.SandboxIntegrationTest) (language='python')"
+      ]
+    },
+    "new_failures": [],
+    "removed_failures": []
+  },
+  {
+    "suite": "retrieval.log",
+    "base": {
+      "summary": [
+        "Ran 10 tests in 0.015s",
+        "OK"
+      ],
+      "failures": []
+    },
+    "final": {
+      "summary": [
+        "Ran 10 tests in 0.014s",
+        "OK"
+      ],
+      "failures": []
+    },
+    "new_failures": [],
+    "removed_failures": []
+  },
+  {
+    "suite": "sandbox-tests.log",
+    "base": {
+      "summary": [
+        "Ran 17 tests in 1.062s",
+        "FAILED (failures=14, errors=3)"
+      ],
+      "failures": [
+        "test_asan_works_with_separate_virtual_memory_policy (test_diagnostics.DiagnosticsTests)",
+        "test_checker (test_sandbox.SandboxTests)",
+        "test_compile_cache_separates_sanitized_and_normal_binaries (test_diagnostics.DiagnosticsTests)",
+        "test_cpp_and_cache (test_sandbox.SandboxTests)",
+        "test_generator (test_sandbox.SandboxTests)",
+        "test_isolation (test_sandbox.SandboxTests)",
+        "test_parallel_checker_and_stress (test_sandbox.SandboxTests)",
+        "test_python (test_sandbox.SandboxTests)",
+        "test_python_ast_does_not_execute_source_and_runtime_has_target_line (test_diagnostics.DiagnosticsTests)",
+        "test_python_development_mode_retains_isolation (test_diagnostics.DiagnosticsTests)",
+        "test_raw (test_manual.ManualTests)",
+        "test_re_ce (test_sandbox.SandboxTests)",
+        "test_real_task (test_manual.ManualTests)",
+        "test_reuse_and_cleanup (test_sandbox.SandboxTests)",
+        "test_tle (test_sandbox.SandboxTests)",
+        "test_ubsan_reports_zero_division_without_changing_ordinary_execution (test_diagnostics.DiagnosticsTests)",
+        "test_workspace (test_sandbox.SandboxTests)"
+      ]
+    },
+    "final": {
+      "summary": [
+        "Ran 17 tests in 1.108s",
+        "FAILED (failures=14, errors=3)"
+      ],
+      "failures": [
+        "test_asan_works_with_separate_virtual_memory_policy (test_diagnostics.DiagnosticsTests)",
+        "test_checker (test_sandbox.SandboxTests)",
+        "test_compile_cache_separates_sanitized_and_normal_binaries (test_diagnostics.DiagnosticsTests)",
+        "test_cpp_and_cache (test_sandbox.SandboxTests)",
+        "test_generator (test_sandbox.SandboxTests)",
+        "test_isolation (test_sandbox.SandboxTests)",
+        "test_parallel_checker_and_stress (test_sandbox.SandboxTests)",
+        "test_python (test_sandbox.SandboxTests)",
+        "test_python_ast_does_not_execute_source_and_runtime_has_target_line (test_diagnostics.DiagnosticsTests)",
+        "test_python_development_mode_retains_isolation (test_diagnostics.DiagnosticsTests)",
+        "test_raw (test_manual.ManualTests)",
+        "test_re_ce (test_sandbox.SandboxTests)",
+        "test_real_task (test_manual.ManualTests)",
+        "test_reuse_and_cleanup (test_sandbox.SandboxTests)",
+        "test_tle (test_sandbox.SandboxTests)",
+        "test_ubsan_reports_zero_division_without_changing_ordinary_execution (test_diagnostics.DiagnosticsTests)",
+        "test_workspace (test_sandbox.SandboxTests)"
+      ]
+    },
+    "new_failures": [],
+    "removed_failures": []
+  },
+  {
+    "suite": "tests.log",
+    "base": {
+      "summary": [
+        "Ran 151 tests in 10.636s",
+        "FAILED (failures=36, errors=3, skipped=1)"
+      ],
+      "failures": [
+        "test_bootstrap_solves_before_api_and_resumes (test_launch.LaunchTests)",
+        "test_coverage_real_docker (test_night_agent.SessionTests)",
+        "test_deduplication_bounds_and_concrete_errors (test_generator_protocol.GeneratorProtocolTests)",
+        "test_docker_repair_candidate_legacy (test_generator_smoke.SmokeRepairTests)",
+        "test_docker_repair_verified_function (test_generator_smoke.SmokeRepairTests)",
+        "test_duplicates_and_numeric_neighbors (test_night_agent.SearchProgressTests)",
+        "test_external_neighbors_require_validator_and_keep_provisional (test_external_agent.ExternalTests)",
+        "test_external_replay_is_provisional (test_rag_replay.ReplayTests)",
+        "test_external_supplied_reference_provisional_validator (test_bench.BenchmarkTests)",
+        "test_function_contract_is_seeded_and_reproducible (test_generator_protocol.GeneratorProtocolTests)",
+        "test_generated_checker_cannot_verify_wa (test_external_agent.ExternalTests)",
+        "test_generator_only_accepts_raw_python (test_bench.BenchmarkTests)",
+        "test_independent_audit_rejects_bad_provisional_oracle (test_external_agent.ExternalTests)",
+        "test_injected_model_real_sandbox (test_night_agent.RealLoopTests)",
+        "test_legacy_stdout_and_function_aliases (test_generator_protocol.GeneratorProtocolTests)",
+        "test_mock_model_portable_run (test_external_agent.ExternalTests)",
+        "test_official_samples_and_multiple_outputs (test_external_agent.ExternalTests)",
+        "test_one_complete_source_transport_layer_only (test_generator_protocol.GeneratorProtocolTests)",
+        "test_pause_resume_and_zip_real_sandbox (test_launch.LaunchTests)",
+        "test_real_docker_diagnostic_finding_in_next_request (test_audit_feedback.FeedbackAuditTests)",
+        "test_real_docker_install_and_reuse (test_stress_toolkit.StressAgentTests)",
+        "test_real_docker_model_and_judge (test_stress_toolkit.StressAgentTests)",
+        "test_real_docker_reference_280_mib (test_reference_limits.ReferenceLimitsTests)",
+        "test_real_generated_judge_never_verified_and_replay_zip (test_external_agent.ExternalTests)",
+        "test_real_reduction_and_original_unchanged (test_reduce.ReductionTests)",
+        "test_reject_bad_judge_and_oracle_disagreement (test_external_agent.ExternalTests)",
+        "test_revision_change_rechecks_same_input (test_external_agent.ExternalTests)",
+        "test_setup_api_failure_preserves_the_only_setup_round (test_bench.BenchmarkTests)",
+        "test_shared_generator_and_skip_solved_targets (test_bench.BenchmarkTests)",
+        "test_shared_judge_and_single_reference_run (test_external_agent.ExternalTests)",
+        "test_stress_library_available_only_when_requested (test_generator_protocol.GeneratorProtocolTests)",
+        "test_successful_resume_after_model_error (test_launch.LaunchTests)",
+        "test_templates_in_real_docker (test_rag_replay.StressTests)",
+        "test_trust_is_explicit (test_external_agent.ExternalTests)",
+        "test_unknown_validity_does_not_finish_search (test_external_agent.ExternalTests)",
+        "test_unknown_validity_not_exported (test_external_agent.ExternalTests)",
+        "test_unseen_external_task_gets_diagnostics_without_reference_leak (test_diagnostic_session.DiagnosticSessionTests)",
+        "test_unseen_task_diagnostics_then_ordinary_verification_and_export (test_bench.BenchmarkTests)",
+        "test_unseen_task_setup_repair_then_generator_and_diagnostics (test_generator_protocol.GeneratorProtocolTests)"
+      ]
+    },
+    "final": {
+      "summary": [
+        "Ran 174 tests in 11.179s",
+        "FAILED (failures=39, errors=3, skipped=1)"
+      ],
+      "failures": [
+        "test_bootstrap_solves_before_api_and_resumes (test_launch.LaunchTests)",
+        "test_coverage_real_docker (test_night_agent.SessionTests)",
+        "test_deduplication_bounds_and_concrete_errors (test_generator_protocol.GeneratorProtocolTests)",
+        "test_docker_repair_candidate_legacy (test_generator_smoke.SmokeRepairTests)",
+        "test_docker_repair_verified_function (test_generator_smoke.SmokeRepairTests)",
+        "test_duplicates_and_numeric_neighbors (test_night_agent.SearchProgressTests)",
+        "test_external_neighbors_require_validator_and_keep_provisional (test_external_agent.ExternalTests)",
+        "test_external_replay_is_provisional (test_rag_replay.ReplayTests)",
+        "test_external_supplied_reference_provisional_validator (test_bench.BenchmarkTests)",
+        "test_function_contract_is_seeded_and_reproducible (test_generator_protocol.GeneratorProtocolTests)",
+        "test_generated_checker_cannot_verify_wa (test_external_agent.ExternalTests)",
+        "test_generator_only_accepts_raw_python (test_bench.BenchmarkTests)",
+        "test_independent_audit_rejects_bad_provisional_oracle (test_external_agent.ExternalTests)",
+        "test_injected_model_real_sandbox (test_night_agent.RealLoopTests)",
+        "test_legacy_stdout_and_function_aliases (test_generator_protocol.GeneratorProtocolTests)",
+        "test_mock_model_portable_run (test_external_agent.ExternalTests)",
+        "test_official_samples_and_multiple_outputs (test_external_agent.ExternalTests)",
+        "test_one_complete_source_transport_layer_only (test_generator_protocol.GeneratorProtocolTests)",
+        "test_pause_resume_and_zip_real_sandbox (test_launch.LaunchTests)",
+        "test_real_docker_adapter_and_replay (test_graph_stress_reuse.ReuseTests)",
+        "test_real_docker_diagnostic_finding_in_next_request (test_audit_feedback.FeedbackAuditTests)",
+        "test_real_docker_external_reason (test_check_feedback.ExternalFeedbackTests)",
+        "test_real_docker_install_and_reuse (test_stress_toolkit.StressAgentTests)",
+        "test_real_docker_model_and_judge (test_stress_toolkit.StressAgentTests)",
+        "test_real_docker_reference_280_mib (test_reference_limits.ReferenceLimitsTests)",
+        "test_real_docker_rejects_unreached_asserted_boundary (test_test_plan.AdvisoryPlanTests)",
+        "test_real_generated_judge_never_verified_and_replay_zip (test_external_agent.ExternalTests)",
+        "test_real_reduction_and_original_unchanged (test_reduce.ReductionTests)",
+        "test_reject_bad_judge_and_oracle_disagreement (test_external_agent.ExternalTests)",
+        "test_revision_change_rechecks_same_input (test_external_agent.ExternalTests)",
+        "test_setup_api_failure_preserves_the_only_setup_round (test_bench.BenchmarkTests)",
+        "test_shared_generator_and_skip_solved_targets (test_bench.BenchmarkTests)",
+        "test_shared_judge_and_single_reference_run (test_external_agent.ExternalTests)",
+        "test_stress_library_available_only_when_requested (test_generator_protocol.GeneratorProtocolTests)",
+        "test_successful_resume_after_model_error (test_launch.LaunchTests)",
+        "test_templates_in_real_docker (test_rag_replay.StressTests)",
+        "test_trust_is_explicit (test_external_agent.ExternalTests)",
+        "test_unknown_validity_does_not_finish_search (test_external_agent.ExternalTests)",
+        "test_unknown_validity_not_exported (test_external_agent.ExternalTests)",
+        "test_unseen_external_task_gets_diagnostics_without_reference_leak (test_diagnostic_session.DiagnosticSessionTests)",
+        "test_unseen_task_diagnostics_then_ordinary_verification_and_export (test_bench.BenchmarkTests)",
+        "test_unseen_task_setup_repair_then_generator_and_diagnostics (test_generator_protocol.GeneratorProtocolTests)"
+      ]
+    },
+    "new_failures": [
+      "test_real_docker_adapter_and_replay (test_graph_stress_reuse.ReuseTests)",
+      "test_real_docker_external_reason (test_check_feedback.ExternalFeedbackTests)",
+      "test_real_docker_rejects_unreached_asserted_boundary (test_test_plan.AdvisoryPlanTests)"
+    ],
+    "removed_failures": []
+  }
+]

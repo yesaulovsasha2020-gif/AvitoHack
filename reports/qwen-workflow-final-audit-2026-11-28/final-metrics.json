@@ -1,0 +1,25 @@
+{
+  "completion_truncations": 0,
+  "duplicate_feedback_count": 4,
+  "duplicate_requests": 4,
+  "invalid_unique_inputs": 2,
+  "mock_input": 200,
+  "mock_new_solutions": 2,
+  "mock_output": 120,
+  "mock_uncertain_fixture": 1,
+  "mock_verified_pairs": 2,
+  "mode": "injected mock only; no provider and no real judge execution",
+  "provider_input": 0,
+  "provider_output": 0,
+  "provider_requests": 0,
+  "provider_uncertain_reservations": 0,
+  "revision": "551cf804ae3f9ef22c00f54f7bcf2c6a5fbd847f",
+  "seconds": {
+    "981": 0.013324,
+    "982": 0.010541
+  },
+  "tools": {
+    "try_tests": 4
+  },
+  "valid_unique_inputs": 8
+}
