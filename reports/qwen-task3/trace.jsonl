@@ -1,0 +1,2 @@
+{"tool": "diagnose", "origin": "auto", "round": 0, "elapsed_s": 1.425, "result": {"status": "ok"}}
+{"tool": "try_test", "origin": "model", "round": 1, "elapsed_s": 0.934, "result": {"status": "passed", "verdict": null, "reason": "matching output", "cpu_s": 0.0016439999999999998, "verified_solutions": {}}, "stdin": "2\na\nab\n2\n2 1\n"}
