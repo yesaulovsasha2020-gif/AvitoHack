@@ -1,0 +1,15 @@
+test_mock_model_and_judge (test_stress_toolkit.StressAgentTests) ... ok
+test_real_docker_install_and_reuse (test_stress_toolkit.StressAgentTests) ... ok
+test_real_docker_model_and_judge (test_stress_toolkit.StressAgentTests) ... ok
+test_arrays (test_stress_toolkit.StressTemplatesTests) ... ok
+test_brackets_numbers_partitions_exhaustive (test_stress_toolkit.StressTemplatesTests) ... ok
+test_exact_edges_and_connectivity (test_stress_toolkit.StressTemplatesTests) ... ok
+test_impossible_constraints_rejected (test_stress_toolkit.StressTemplatesTests) ... ok
+test_legacy_and_compact_catalog (test_stress_toolkit.StressTemplatesTests) ... ok
+test_permutation (test_stress_toolkit.StressTemplatesTests) ... ok
+test_ranges_matrices_and_geometry (test_stress_toolkit.StressTemplatesTests) ... ok
+
+----------------------------------------------------------------------
+Ran 10 tests in 1.182s
+
+OK

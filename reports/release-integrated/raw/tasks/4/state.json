@@ -1,0 +1,13 @@
+{
+  "stage": "setup",
+  "setup_rounds": 0,
+  "seed": 0,
+  "generated_requested": 0,
+  "blocked_solutions": [],
+  "finished": false,
+  "auto_completed": [
+    "samples",
+    "bootstrap",
+    "rag"
+  ]
+}

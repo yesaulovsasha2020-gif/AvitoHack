@@ -1,0 +1,162 @@
+{
+  "task_output": 6000,
+  "task_input": 40000,
+  "task_total": 24000,
+  "setup_output": 3000,
+  "solution_output": 2400,
+  "setup_rounds": 2,
+  "first_rounds": 1,
+  "max_rounds": 2,
+  "max_tokens": 1600,
+  "random_tests": 64,
+  "batch": 32,
+  "bootstrap_tests": 24,
+  "rag_tests": 24,
+  "auto_seconds": 75,
+  "max_tests": 160,
+  "max_calls": 24,
+  "max_time": 100,
+  "rag": true,
+  "coverage": true,
+  "diagnostics": true,
+  "json_mode": true,
+  "stop_on_candidate": true,
+  "version": 2,
+  "kind": "local",
+  "dataset_fingerprint": "7627753a608a1db29fff833e677c7cb97b7ad946d64932b1e6c9202810e08c14",
+  "targets": [
+    "1",
+    "2",
+    "3",
+    "4",
+    "5",
+    "6",
+    "7",
+    "8",
+    "9",
+    "10"
+  ],
+  "trust_judge": false,
+  "code_revision": "47b468224096837f17c7ea0261950cdd36b36603",
+  "retrieval_snapshot": {
+    "root": "/Users/dmitrijlapin/Documents/Codex/2026-11-28/new-chat-2/work/evaluation-cache",
+    "environment_home": "/Users/dmitrijlapin/Documents/Codex/2026-11-28/new-chat-2/work/evaluation-cache",
+    "rag_available": true,
+    "lexical_available": true,
+    "lexical_reason": null,
+    "embedding_available": true,
+    "embedding_prerequisites": true,
+    "embedding_reason": null,
+    "mode": "embedding",
+    "configured_mode": "embedding",
+    "database": {
+      "ok": true,
+      "tasks": 4177,
+      "countertests": 288243
+    },
+    "vector_index": {
+      "ok": true,
+      "max_length": 512,
+      "embedding_version": "e5-small:761b726dd34fb83930e26aab4e9ac3899aa1fa78:mean-l2",
+      "ids": 4177,
+      "shape": [
+        4177,
+        384
+      ],
+      "dimension": 384
+    },
+    "embedding": {
+      "version": "e5-small:761b726dd34fb83930e26aab4e9ac3899aa1fa78:mean-l2",
+      "default_max_length": 512,
+      "dimension": 384,
+      "configured_mode": "embedding",
+      "mode": "embedding"
+    },
+    "packages": {
+      "numpy": "2.0.2",
+      "onnxruntime": "1.19.2",
+      "tokenizers": "0.21.4"
+    },
+    "runtime": {
+      "python": "3.9.6",
+      "system": "Darwin",
+      "architecture": "arm64",
+      "sqlite": "3.54.0"
+    },
+    "files": {
+      "database": {
+        "path": "/Users/dmitrijlapin/Documents/Codex/2026-11-28/new-chat-2/work/evaluation-cache/index/codehacks.sqlite",
+        "exists": true,
+        "size_bytes": 51269632,
+        "mtime_ns": 1795856692567439221,
+        "sha256": "e33d5df5b301e2af4cd926662b4212d0f13ffcbbe61516d00973fbd37d623c0f"
+      },
+      "vectors": {
+        "path": "/Users/dmitrijlapin/Documents/Codex/2026-11-28/new-chat-2/work/evaluation-cache/index/vectors.npz",
+        "exists": true,
+        "size_bytes": 6517380,
+        "mtime_ns": 1795857072803406346,
+        "sha256": "48d12fbd48b9cce23345557c3c644602cabe57cdc19040da28323b59ce17a38f"
+      },
+      "model": {
+        "path": "/Users/Shared/GPT-Projects/countertest_rag/model/model.onnx",
+        "exists": true,
+        "size_bytes": 118308185,
+        "mtime_ns": 1795815175730062554,
+        "sha256": "f80102d3f2a1229f387d3c81909990d8945513e347b0eab049f7de3c6f98c193"
+      },
+      "tokenizer": {
+        "path": "/Users/Shared/GPT-Projects/countertest_rag/model/tokenizer.json",
+        "exists": true,
+        "size_bytes": 17082730,
+        "mtime_ns": 1795815152700245846,
+        "sha256": "0b44a9d7b51c3c62626640cda0e2c2f70fdacdc25bbbd68038369d14ebdf4c39"
+      },
+      "codeflaws": {
+        "path": "/Users/Shared/GPT-Projects/countertest_rag/index/codeflaws.sqlite",
+        "exists": true,
+        "size_bytes": 14934016,
+        "mtime_ns": 1795816518468245846,
+        "sha256": "13cc80c65ef05099abeeaf9de225bd3734e23a31a95ec3221110778fe0ecc741"
+      }
+    },
+    "code": {
+      "rag": {
+        "path": "/Users/dmitrijlapin/Documents/Codex/2026-11-28/new-chat-2/work/avitohack-supervisor/retrieval/rag.py",
+        "exists": true,
+        "size_bytes": 22811,
+        "mtime_ns": 1795867499273853262,
+        "sha256": "45a00a86f64165b3d53a805959a99b765ba116f70f143cbd34d9232013d222e8"
+      },
+      "replay": {
+        "path": "/Users/dmitrijlapin/Documents/Codex/2026-11-28/new-chat-2/work/avitohack-supervisor/agent/rag_replay.py",
+        "exists": true,
+        "size_bytes": 13155,
+        "mtime_ns": 1795867499253583221,
+        "sha256": "7e0788eecd919dc7834c78af8dda4a2704b90637f17a078a3a51c64330ab9153"
+      },
+      "retrieval_api": {
+        "path": "/Users/dmitrijlapin/Documents/Codex/2026-11-28/new-chat-2/work/avitohack-supervisor/retrieval/__init__.py",
+        "exists": true,
+        "size_bytes": 3855,
+        "mtime_ns": 1795867499273263054,
+        "sha256": "ec9c10c7b000e4bd197e6a265bdacddbaf8bc3934411076bd877e991bc71d4c3"
+      },
+      "agent_tool": {
+        "path": "/Users/dmitrijlapin/Documents/Codex/2026-11-28/new-chat-2/work/avitohack-supervisor/retrieval/agent_tool.py",
+        "exists": true,
+        "size_bytes": 1726,
+        "mtime_ns": 1795867499273387471,
+        "sha256": "29b86b1d113819e7ad88d558f0eabd4b1282a86b3ec031b8cafce6a89870aec8"
+      },
+      "codeflaws": {
+        "path": "/Users/dmitrijlapin/Documents/Codex/2026-11-28/new-chat-2/work/avitohack-supervisor/retrieval/codeflaws.py",
+        "exists": true,
+        "size_bytes": 8572,
+        "mtime_ns": 1795867499273581512,
+        "sha256": "e024267b409c43346bcfb2dbda2ad9e1490b14e319c6fcbcd04e8f38d3a1f1a3"
+      }
+    },
+    "resume_fingerprint": "e7e214cacee3803a86c8b0cd74f228bc653dc0ddd5c8b0ce93e61604d28ed5ad"
+  }
+}

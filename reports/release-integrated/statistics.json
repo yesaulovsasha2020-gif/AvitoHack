@@ -1,0 +1,33 @@
+{
+  "score": {
+    "verified": 31,
+    "candidate": 0,
+    "unsolved": 19,
+    "total": 50
+  },
+  "export_count": 31,
+  "usage": {
+    "input": 33857,
+    "output": 3465,
+    "requests": 8,
+    "uncertain": 1
+  },
+  "stop_reason": "api_error",
+  "first_active_methods": {
+    "auto:bootstrap:try_tests": 19,
+    "auto:random:stress_test": 5,
+    "auto:rag:rag_replay": 7
+  },
+  "code_mode": false,
+  "benchmark_commit": "47b468224096837f17c7ea0261950cdd36b36603",
+  "known_provider_usage": {
+    "prompt_tokens": 11385,
+    "completion_tokens": 1865
+  },
+  "api_errors": [
+    {
+      "type": "timeout",
+      "status_code": null
+    }
+  ]
+}

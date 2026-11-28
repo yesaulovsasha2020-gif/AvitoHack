@@ -1,0 +1,73 @@
+{
+  "sha256": "3df70bb2469a87bf2bd6e3292834c03f1667ebedea260c29e7d2fb4c7602f94e",
+  "smoke": [
+    {
+      "seed": 0,
+      "requested": 8,
+      "generated": 8,
+      "valid": 8,
+      "invalid": 0,
+      "unknown": 0,
+      "produced": 8,
+      "unique": 8,
+      "duplicates": 0,
+      "checked_unique": 8,
+      "unchecked_unique": 0,
+      "cross_seed_repeats": 0,
+      "new_unique": 8,
+      "generation": {
+        "status": "generated",
+        "requested": 8,
+        "produced": 8,
+        "unique": 8,
+        "returned": 8,
+        "mode": "function_return",
+        "truncated": false,
+        "normalization": null,
+        "function": "generate",
+        "seed_parameters": true
+      }
+    },
+    {
+      "seed": 1,
+      "requested": 4,
+      "generated": 4,
+      "valid": 4,
+      "invalid": 0,
+      "unknown": 0,
+      "produced": 4,
+      "unique": 4,
+      "duplicates": 0,
+      "checked_unique": 4,
+      "unchecked_unique": 0,
+      "cross_seed_repeats": 4,
+      "new_unique": 0,
+      "generation": {
+        "status": "generated",
+        "requested": 4,
+        "produced": 4,
+        "unique": 4,
+        "returned": 4,
+        "mode": "function_return",
+        "truncated": false,
+        "normalization": null,
+        "function": "generate",
+        "seed_parameters": true
+      }
+    }
+  ],
+  "stats": {
+    "valid": 12,
+    "invalid": 0,
+    "unknown": 0,
+    "generated": 12,
+    "produced": 12,
+    "duplicates": 0,
+    "checked_unique": 12,
+    "unchecked_unique": 0,
+    "cross_seed_repeats": 4,
+    "unique_across_seeds": 8,
+    "valid_unique_across_seeds": 8,
+    "validator_kind": "local_validator"
+  }
+}

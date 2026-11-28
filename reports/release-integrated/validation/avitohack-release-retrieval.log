@@ -1,0 +1,15 @@
+test_combined_budget_and_reuse (test_codeflaws.CodeflawsTests) ... ok
+test_normalized_identifiers (test_codeflaws.CodeflawsTests) ... ok
+test_repair (test_codeflaws.CodeflawsTests) ... ok
+test_search_prefers_matching_code (test_codeflaws.CodeflawsTests) ... ok
+test_real_sqlite_without_embedding_files (test_retrieval.LexicalFallbackTest) ... ok
+test_vector_settings_keep_legacy_queries_compatible (test_retrieval.LexicalFallbackTest) ... ok
+test_compact_examples (test_retrieval.RetrievalTest) ... ok
+test_exact_provenance (test_retrieval.RetrievalTest) ... ok
+test_missing_database_fallback (test_retrieval.RetrievalTest) ... ok
+test_unknown_task_never_returns_foreign_input (test_retrieval.RetrievalTest) ... ok
+
+----------------------------------------------------------------------
+Ran 10 tests in 0.027s
+
+OK
