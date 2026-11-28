@@ -1,0 +1,26 @@
+{
+  "install": {
+    "mode": "embedding",
+    "tasks": 4384,
+    "inputs": 290743,
+    "vectors": 4384,
+    "max_length": 192,
+    "backup": null,
+    "already_installed": false
+  },
+  "verify": {
+    "mode": "embedding",
+    "tasks": 4384,
+    "inputs": 290743,
+    "vectors": 4384,
+    "max_length": 192
+  },
+  "repeat": {
+    "mode": "embedding",
+    "tasks": 4384,
+    "inputs": 290743,
+    "vectors": 4384,
+    "max_length": 192,
+    "already_installed": true
+  }
+}

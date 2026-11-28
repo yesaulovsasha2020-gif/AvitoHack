@@ -221,6 +221,6 @@ test_invalid_inputs (test_validators.ValidationTests) ... ok
 test_special_valid_cases (test_validators.ValidationTests) ... ok
 
 ----------------------------------------------------------------------
-Ran 221 tests in 40.071s
+Ran 221 tests in 40.020s
 
 OK (skipped=1)

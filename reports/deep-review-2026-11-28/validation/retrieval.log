@@ -2,6 +2,10 @@ test_build_lexical_dedup_and_provenance (test_extra_sources.ExtraSourcesTests) .
 test_fetch_pins_observed_revision_and_preserves_no_code (test_extra_sources.ExtraSourcesTests) ... ok
 test_only_complete_public_generated_input (test_extra_sources.ExtraSourcesTests) ... ok
 test_vector_merge_reorders_newly_linked_existing_tasks (test_extra_sources.ExtraSourcesTests) ... ok
+test_backup_idempotence_and_no_silent_replacement (test_install_bundle.InstallBundleTests) ... ok
+test_corrupt_part_refuses_before_mutating_old_cache (test_install_bundle.InstallBundleTests) ... ok
+test_fresh_install_and_bounded_unpack (test_install_bundle.InstallBundleTests) ... ok
+test_staged_failure_preserves_existing_cache (test_install_bundle.InstallBundleTests) ... ok
 test_real_sqlite_without_embedding_files (test_retrieval.LexicalFallbackTest) ... ok
 test_vector_settings_keep_legacy_queries_compatible (test_retrieval.LexicalFallbackTest) ... ok
 test_compact_examples (test_retrieval.RetrievalTest) ... ok
@@ -10,6 +14,6 @@ test_missing_database_fallback (test_retrieval.RetrievalTest) ... ok
 test_unknown_task_never_returns_foreign_input (test_retrieval.RetrievalTest) ... ok
 
 ----------------------------------------------------------------------
-Ran 10 tests in 0.034s
+Ran 14 tests in 0.049s
 
 OK
