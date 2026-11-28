@@ -58,7 +58,7 @@ class Quota:
     A lock and a separate atomic state file cover all run dirs/processes using
     this path. This tracks Night only; other team traffic is not observable.
     """
-    def __init__(self,path=DEFAULT_PATH,*,output_limit=OUTPUT_LIMIT,clock=time.time):
+    def __init__(self,path=DEFAULT_PATH,*,output_limit=OUTPUT_LIMIT,clock=time.time,run_budget=None):
         self.path=Path(path).expanduser()
         self.path.parent.mkdir(parents=True,exist_ok=True,mode=0o700)
         self.lock=self.path.with_suffix(".lock")
@@ -66,6 +66,11 @@ class Quota:
             raise ValueError("output budget must be 1..200000")
         self.output_limit=output_limit
         self.clock=clock
+        self.run_budget=run_budget
+        if run_budget is not None:
+            scope,inp,out=run_budget
+            if not scope.startswith("benchmark:") or not (1<=inp<=INPUT_HOUR and 1<=out<=OUTPUT_HOUR):
+                raise ValueError("invalid explicit run budget")
 
     @contextmanager
     def _locked(self):
@@ -110,12 +115,22 @@ class Quota:
             totals=self._totals(state)
             if estimate>min(INPUT_LIMIT-totals["input"],INPUT_HOUR-totals["input_hour"]):
                 raise QuotaExceeded("input quota reservation would exceed limit")
-            cap=min(max_tokens,self.output_limit-totals["output"],OUTPUT_HOUR-totals["output_hour"])
+            explicit=self.run_budget is not None and self.run_budget[0] in (scopes or {})
+            if self.run_budget is not None and not explicit:
+                raise QuotaExceeded("explicit run budget requires matching benchmark scope")
+            if explicit:
+                scope,inp,out=self.run_budget
+                rows=[r for r in state["requests"] if scope in r.get("scopes",[])]
+                if estimate>inp-sum(r["input"] for r in rows):
+                    raise QuotaExceeded("run input quota exhausted")
+                cap=min(max_tokens,out-sum(r["output"] for r in rows),OUTPUT_HOUR-totals["output_hour"])
+            else:
+                cap=min(max_tokens,self.output_limit-totals["output"],OUTPUT_HOUR-totals["output_hour"])
             if cap<1:
                 raise QuotaExceeded("output quota exhausted")
             # Count all real task-oriented benchmark runs, including legacy
             # benchmark scopes created before the combined cap existed.
-            if any(k.startswith("benchmark:") for k in (scopes or {})):
+            if not explicit and any(k.startswith("benchmark:") for k in (scopes or {})):
                 used=sum(r["input"]+r["output"] for r in state["requests"]
                          if any(k.startswith("benchmark:") for k in r.get("scopes",[])))
                 cap=min(cap,BENCHMARK_TOTAL_LIMIT-used-estimate)

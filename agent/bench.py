@@ -1011,7 +1011,8 @@ def make_report(root,tasks,cfg,quota,stop):
            f"Stop: {stop} | dataset: {cfg['kind']}",
            f"Verified: {total['verified']} / {sum(total.values())}; provisional: {total['candidate']}; unsolved: {total['unsolved']}",
            f"Qwen usage (this run, including reservations): {report['run_usage']['input']} input / {report['run_usage']['output']} output; {report['run_usage']['requests']} requests",
-           f"All benchmark runs combined: {report['benchmark_quota']['total']} / {report['benchmark_quota']['limit']} tokens; left: {report['benchmark_quota']['left']}",
+           (f"Explicit run caps: {cfg['run_input_budget']} input / {cfg['run_output_budget']} output; historical benchmark usage: {report['benchmark_quota']['total']} (legacy combined cap not applied to this run)"
+            if cfg.get("run_input_budget") else f"All benchmark runs combined: {report['benchmark_quota']['total']} / {report['benchmark_quota']['limit']} tokens; left: {report['benchmark_quota']['left']}"),
            "", "## Tool usage","", "| Origin / tool | Calls |","|---|---:|"]
     lines.extend(f"| {k} | {v} |" for k,v in sorted(all_tools.items()))
     for pid,d in report["tasks"].items():
@@ -1165,6 +1166,8 @@ def cli(argv=None):
         a.add_argument("--output-budget",type=int,default=200000)
         a.add_argument("--quota-file",help="existing persistent quota ledger; never change it to reset spent tokens")
         if name in ("plan","run"):
+            a.add_argument("--run-input-budget",type=int,default=0,help="explicit new input allowance for this benchmark; shared hourly limits remain")
+            a.add_argument("--run-output-budget",type=int,default=0,help="explicit new output allowance for this benchmark; shared hourly limits remain")
             a.add_argument("tasks",nargs="*")
             for key,default in DEFAULTS.items():
                 if type(default) is int:
@@ -1194,11 +1197,22 @@ def cli(argv=None):
     if a.cmd!="plan":
         saved_ledger=root/"quota-ledger.json"
         ledger_path=a.quota_file or (json.loads(saved_ledger.read_text())["path"] if saved_ledger.exists() else None)
-        quota=Quota(ledger_path,output_limit=a.output_budget) if ledger_path else Quota(output_limit=a.output_budget)
+        limits=(a.run_input_budget,a.run_output_budget) if a.cmd=="run" else (0,0)
+        if a.cmd in ("report","export") and (root/"benchmark-plan.json").exists():
+            stored=json.loads((root/"benchmark-plan.json").read_text())
+            limits=(stored.get("run_input_budget",0),stored.get("run_output_budget",0))
+        if any(limits) and not (1<=limits[0]<=450000 and 1<=limits[1]<=500000):
+            p.error("specify both explicit run budgets (input 1..450000, output 1..500000)")
+        qopts={"output_limit":a.output_budget,"run_budget":(scope_root(root),*limits) if all(limits) else None}
+        quota=Quota(ledger_path,**qopts) if ledger_path else Quota(**qopts)
     if a.cmd in ("plan","run"):
         opts={k:getattr(a,k) for k,v in DEFAULTS.items() if type(v) is int}
         opts.update(rag=not a.no_rag,coverage=not a.no_coverage,diagnostics=not a.no_diagnostics,
                     json_mode=not a.text_protocol,compact_tools=a.compact_tools,parallel_search=a.parallel_search,stop_on_candidate=not a.strict_only)
+        if a.run_input_budget or a.run_output_budget:
+            if not (1<=a.run_input_budget<=450000 and 1<=a.run_output_budget<=500000):
+                p.error("specify both explicit run budgets (input 1..450000, output 1..500000)")
+            opts.update(run_input_budget=a.run_input_budget,run_output_budget=a.run_output_budget)
         cfg=config_for(tasks,a.tasks,a.manifest,a.trust_manifest_judge,**opts)
         if a.cmd=="plan":
             print(json.dumps(cfg,ensure_ascii=False,indent=2))
