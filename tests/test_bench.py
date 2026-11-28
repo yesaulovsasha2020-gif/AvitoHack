@@ -113,6 +113,8 @@ class BenchmarkTests(unittest.TestCase):
             calls=[]
             def chat(messages,**kwargs):
                 self.assertEqual(kwargs["response_format"],{"type":"json_object"})
+                from evaluation.storage import RunStore
+                self.assertEqual({r["problem_id"] for r in RunStore(root).records},{"2","4"})
                 p=json.loads(messages[1]["content"])
                 self.assertNotIn("reference_code",p["problem"])
                 self.assertIn("token_budgets",p["task_progress"])

@@ -7,6 +7,7 @@ The existing sandbox, quota, corpus and tool registry remain authoritative.
 import argparse
 from collections import Counter
 import json
+import os
 from pathlib import Path
 import subprocess
 import time
@@ -43,6 +44,11 @@ STRESS_TOOL=('Run the task-shared installed generator in Docker with '
 
 def config_for(tasks,targets,manifest,trust,**opts):
     cfg=dict(DEFAULTS,**opts)
+    mode=cfg.pop("code_mode",os.environ.get("AVITOHACK_CODE_MODE")=="1")
+    if type(mode) is not bool:
+        raise ValueError("code_mode must be boolean")
+    if mode:
+        cfg["code_mode"]=True
     ids=targets or list(tasks)
     if len(set(ids))!=len(ids) or any(pid not in tasks for pid in ids):
         raise ValueError("benchmark selectors must be distinct task IDs, not solution IDs")
@@ -178,7 +184,8 @@ def session_for(root,task,sid,cfg,mode,deadline):
     s=cls(root,sid,task=task,mode=mode,share=True,
           max_tests=max(256,cfg["random_tests"]+cfg["bootstrap_tests"]+cfg["rag_tests"]+64) if auto else cfg["max_tests"],
           max_calls=min(1000,max(40,cfg["random_tests"]+16)) if auto else cfg["max_calls"],
-          max_time=cfg["auto_seconds"] if auto else cfg["max_time"])
+          max_time=cfg["auto_seconds"] if auto else cfg["max_time"],
+          code_mode=cfg.get("code_mode",False))
     s.skip_solved=True
     s.skip_candidates=cfg["stop_on_candidate"]
     s.hard_deadline=deadline
@@ -537,7 +544,7 @@ def task_context(root,task,cfg,state,sid):
             "setup_status":state.get("setup_result"),"auto_stages_completed":state.get("auto_completed",[])}
 
 
-def process_task(root,task,cfg,quota,request,deadline,notify,*,round_ceiling=None):
+def process_task(root,task,cfg,quota,request,deadline,notify,*,round_ceiling=None,auto_prepass=False):
     pid=task.id
     state=read_state(root,pid)
     if state["finished"]:
@@ -557,6 +564,8 @@ def process_task(root,task,cfg,quota,request,deadline,notify,*,round_ceiling=Non
             save_state(root,pid,state)
             break
         stage=state["stage"]
+        if auto_prepass and stage in ("setup","random","targeted"):
+            return "prepass_complete"
         event(root,pid,"stage_start",stage=stage)
         notify(f"[{pid}] stage: {stage}; remaining {len(remaining(root,task,cfg))}/{len(task.solutions)}")
         if stage=="samples":
@@ -993,6 +1002,12 @@ def execute(root,tasks,cfg,quota,*,wall_seconds=3600,chat=None,notify=print):
             return model.chat(msgs,timeout=max(1,min(90,deadline-time.monotonic())),**kw)
         stop="complete"
         try:
+            # Cover every task with available free probes before any paid work.
+            # Missing external judges stop here and are prepared in the paid pass.
+            for pid in cfg["targets"]:
+                result=process_task(root,tasks[pid],cfg,quota,request,deadline,notify,auto_prepass=True)
+                if result not in ("complete","prepass_complete"):
+                    return make_report(root,tasks,cfg,quota,result)
             # A short pass over every task precedes any deeper paid search.
             # Each task retains its own state; resume reuses received rounds.
             ceilings=[cfg["first_rounds"]]+list(range(cfg["first_rounds"]+1,cfg["max_rounds"]+1))

@@ -8,6 +8,7 @@ from . import model
 from .protocol import parse_action, contract, completion_content
 from .api_errors import error_info
 from .feedback import compact_attempt, compact_result
+from .search_state import observation,record_round,procedures
 
 SYSTEM = Path(__file__).with_name("QWEN_PROMPT.txt").read_text(encoding="utf-8")
 
@@ -23,7 +24,8 @@ def messages(session,feedback=None,*,allow_rag=True,allow_coverage=True,allow_di
     if not allow_diagnostics:
         tools.pop("diagnose",None)
         tools.pop("analyze_source",None)
-    if session.state.get("stalled_rounds",0)>=2:
+    pending=session.state.get("pending_evidence")
+    if session.state.get("stalled_rounds",0)>=2 and not pending:
         tools.pop("try_test",None)
         tools.pop("run_solution",None)
     # Keep full problem/source but short recent feedback. No ever-growing
@@ -43,7 +45,12 @@ def messages(session,feedback=None,*,allow_rag=True,allow_coverage=True,allow_di
         # Avoid repeating complete tool results in the request.
         content.pop("recent",None)
     content["failed_hypotheses"]=session.state.get("failed_hypotheses",[])[-2:]
-    if session.state.get("stalled_rounds",0)>=2:
+    selected=procedures(context["problem"],tools)
+    if selected:
+        content["search_procedures"]=selected
+    if pending:
+        content["pending_evidence"]=pending
+    if session.state.get("stalled_rounds",0)>=2 and not pending:
         content["search_directive"]=(
             "Previous single-input attempts failed. Use generate_and_test now. "
             "Write Python producing 16-64 diverse VALID cases or enumerate a bounded input family. "
@@ -216,23 +223,24 @@ def run_loop(session,*,quota=None,chat=None,max_rounds=10,max_tokens=1200,
             if c["tool"] in disabled or c["tool"] not in offered_tools:
                 feedback="Tool unavailable in this phase. After failed single tests use try_tests, generate_and_test or stress_test."
                 continue
-            result=session.call(c["tool"],c["args"],origin="model")
-            outcomes.append({"tool":c["tool"],"status":result["status"],"counts":result.get("counts")})
+            session.model_enabled_tools=offered_tools
+            try:
+                result=session.call(c["tool"],c["args"],origin="model")
+            finally:
+                del session.model_enabled_tools
+            outcomes.append(observation(c["tool"],result))
             if c["tool"] in ("generate_and_test","try_tests") and result.get("checked",0)>1:
                 batch_used=True
             if done() or result["status"]=="budget_exceeded":
                 break
         if not done():
             if hasattr(session,"benchmark_context"):
-                failed=session.state.setdefault("failed_hypotheses",[])
-                failed.append({"hypothesis":session.state["last_hypothesis"],"outcomes":outcomes})
-                session.state["failed_hypotheses"]=failed[-4:]
                 if outcomes:
-                    feedback=("No counterexample confirmed. Change the hypothesis instead of repeating it. "
-                              "Passed inputs only rule out those inputs. Invalid or duplicate inputs are not progress.")
+                    feedback=record_round(session.state,outcomes)
+                else:
+                    session.state["stalled_rounds"]=session.state.get("stalled_rounds",0)+1
                 if feedback:
                     session.state["protocol_feedback"]=feedback
-                session.state["stalled_rounds"]=session.state.get("stalled_rounds",0)+1
             else:
                 session.state.setdefault("failed_hypotheses",[]).append({
                     "hypothesis":session.state["last_hypothesis"],"outcomes":outcomes})

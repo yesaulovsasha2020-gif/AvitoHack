@@ -2,6 +2,7 @@
 import argparse
 import importlib.util
 import json
+import os
 import re
 import sys
 import time
@@ -100,6 +101,8 @@ def config_for(tasks,targets,manifest,trust,*,max_rounds=12,max_tokens=1600,
                 trust_judge=bool(trust),max_rounds=max_rounds,max_tokens=max_tokens,
                 max_tests=max_tests,max_calls=max_calls,max_time=max_time,
                 share=share,rag=rag,coverage=coverage)
+    if os.environ.get("AVITOHACK_CODE_MODE")=="1":
+        config["code_mode"]=True
     if bootstrap_tests:
         config['bootstrap_tests']=bootstrap_tests
     return config
@@ -180,7 +183,7 @@ def execute(root,tasks,config,quota,*,wall_seconds=1800,chat=None,report=print):
             cls=ExternalSession if config["kind"]=="external" else Session
             session=cls(root,sid,task=task,mode="qwen",share=config["share"],
                         max_tests=config["max_tests"],max_calls=config["max_calls"],
-                        max_time=config["max_time"])
+                        max_time=config["max_time"],code_mode=config.get("code_mode",False))
             # Preserve the one hard cap across all runs. Deadline is soft for
             # sandbox tools; network request timeout is bounded by remaining time.
             def request(messages,**kwargs):

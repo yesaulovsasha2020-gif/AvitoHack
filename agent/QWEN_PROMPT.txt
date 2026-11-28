@@ -14,13 +14,10 @@ legacy print(json.dumps(list)) also works. Put fixed inputs in try_tests. After 
 single-input attempts use batches. Do not repeat checked inputs or failed hypotheses.
 For TLE, create valid structures forcing worst-case work.
 
-Diagnose gives C++ UBSan/ASan or Python dev-mode tracebacks. Analyze_source gives
-Python AST hints. Both are ADVISORY: sanitizer crashes/timings, static hints, RAG and
-coverage never prove a judge failure. Convert findings into inputs and confirm via
-try_test/try_tests using the ordinary build. A clean diagnostic proves nothing.
-If math hints/tools are offered, extract the real hash parameters and respect the
-task alphabet/length. A verified_collision verifies only hash equality, not WA.
-Serialize the fragments into full valid stdin and use the ordinary judge.
+Diagnostics, static hints, math fragments, RAG and coverage are ADVISORY.
+Follow relevant search_procedures. Convert evidence into valid inputs and confirm
+with the ordinary judge. A clean diagnostic proves nothing. Pending prepared
+evidence needs testing; its preparation is not a failed hypothesis.
 
 Return ONLY complete JSON obeying output_contract: hypothesis plus 1-3 calls, each
 with exactly tool (string) and args (object). Generator code goes inside args.code,

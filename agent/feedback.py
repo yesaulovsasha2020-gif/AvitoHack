@@ -6,6 +6,7 @@ DIAGNOSTICS = {"diagnose", "analyze_source"}
 ARTIFACT_TOOLS = MATH | DIAGNOSTICS | {
     "get_coverage", "try_test", "try_tests", "generate_and_test", "stress_test",
     "neighbor_search", "rag_replay", "run_solution", "search_examples", "search_bugs",
+    "code_mode",
 }
 ARTIFACT_MAX = 128_000
 PAGE_MAX = 1200
@@ -50,6 +51,14 @@ def compact_result(tool, result, cap=RECENT_MAX):
     """Preserve actionable values, including BOTH complete strings when they fit."""
     if not isinstance(result, dict):
         return {"status": "unavailable"}
+    if tool == "code_mode":
+        steps=result.get("steps",[])[:4]
+        last=result.get("last_tool") or next((s.get("tool") for s in reversed(steps) if s.get("status")!="skipped"),None)
+        if last in MATH|{"try_test","try_tests"}:
+            out=compact_result(last,result,cap=max(500,cap-size(steps)-100))
+        else:
+            out=fields(result,("status","reason","artifact"))
+        return dict(out,steps=steps,last_tool=last)
     if tool == "get_artifact":
         # The page itself is already bounded, and must survive the next prompt.
         return fields(result, ("status", "reason", "artifact_id", "offset", "next_offset",

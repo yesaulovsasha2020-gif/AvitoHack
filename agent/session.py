@@ -4,6 +4,7 @@ Only trusted evaluation code runs on the host. Candidate code and generated
 Python run through the existing Docker sandbox, never through exec/eval here.
 """
 import json
+import os
 import re
 import time
 from pathlib import Path
@@ -65,7 +66,7 @@ def bounded(value,limit=MAX_FEEDBACK):
 
 class Session:
     def __init__(self,run_dir,solution_id,*,mode="manual",max_tests=96,max_calls=32,
-                 max_time=240,share=True,task=None):
+                 max_time=240,share=True,task=None,code_mode=None):
         if not re.fullmatch(r"[1-9][0-9]{0,5}-[1-9][0-9]{0,5}",solution_id):
             raise ValueError("invalid solution ID")
         if mode not in ("manual","qwen"):
@@ -74,6 +75,14 @@ class Session:
             raise ValueError("bad session limits")
         self.task = task if task is not None else load_task(solution_id.split("-")[0])
         self.tools = dict(TOOLS)
+        self.code_mode_enabled = (os.environ.get("AVITOHACK_CODE_MODE") == "1"
+                                  if code_mode is None else code_mode)
+        if type(self.code_mode_enabled) is not bool:
+            raise ValueError("code_mode must be boolean")
+        if self.code_mode_enabled:
+            from code_mode import DESCRIPTION
+            self.tools.update(anti_hash.TOOLS)
+            self.tools["code_mode"] = DESCRIPTION
         if self.task.agent_problem(solution_id)["language"] not in ("python", "py", "python3"):
             self.tools.pop("analyze_source", None)
         if not callable(self.task.judge.get("validator")):
@@ -95,6 +104,8 @@ class Session:
         self.trace_path = folder/"trace.jsonl"
         config = dict(fingerprint=self.task.fingerprint(self.solution),mode=mode,
                       share=share,max_tests=max_tests,max_calls=max_calls,max_time=max_time)
+        if self.code_mode_enabled:
+            config["code_mode"] = True
         if self.state_path.exists():
             self.state = json.loads(self.state_path.read_text(encoding="utf-8"))
             if self.state["config"] != config:
@@ -369,6 +380,15 @@ class Session:
         return {"status":"ok","advisory":True,"reports":reports}
 
     def _dispatch(self,name,args,start):
+        if name=="code_mode":
+            if not self.code_mode_enabled:
+                raise ToolInputError("Code Mode is disabled")
+            from code_mode import execute
+            return execute(args,lambda tool,params:self.call(tool,params,origin=self.call_origin),
+                           enabled=set(self.tools)&set(getattr(self,"model_enabled_tools",self.tools)),
+                           available=lambda:self.available() and time.monotonic()<getattr(self,"hard_deadline",float("inf")),
+                           solved=lambda:self.solved,
+                           stop_on_candidate=getattr(self,"skip_candidates",True))
         if name in anti_hash.TOOLS:
             if name not in self.tools:
                 raise ToolInputError("math tool unavailable without a relevant source hint")
@@ -468,6 +488,7 @@ class Session:
         if not self.available():
             return {"status":"budget_exceeded",**self.budget()}
         start=time.monotonic()
+        active_before=self.state["active_s"]
         self.state["calls"]+=1
         self.call_origin=origin
         self.save()
@@ -482,7 +503,11 @@ class Session:
         except Exception as exc:
             result={"status":"tool_error","reason":type(exc).__name__}
         finally:
-            self.state["active_s"]+=time.monotonic()-start
+            elapsed=time.monotonic()-start
+            if name=="code_mode":
+                nested=self.state["active_s"]-active_before
+                elapsed=max(0.0,elapsed-nested)
+            self.state["active_s"]+=elapsed
             self.save()
         # Persist before any legacy transport truncation. Preserve the existing
         # direct-call contract for normal-size results.
