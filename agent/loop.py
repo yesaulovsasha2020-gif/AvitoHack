@@ -36,11 +36,11 @@ def messages(session,feedback=None,*,allow_rag=True,allow_coverage=True,allow_di
         content["judge"]=context["judge"]
     if hasattr(session,"benchmark_context"):
         content["task_progress"]=session.benchmark_context
-        content["recent_attempts"]=[{"tool":r["tool"],"args":bounded(r.get("args") or {},500),
-                                      "result":bounded(r["result"],900)} for r in session.trace(4)]
+        content["recent_attempts"]=[{"tool":r["tool"],"args":bounded(r.get("args") or {},300),
+                                      "result":bounded(r["result"],500)} for r in session.trace(2)]
         # Avoid repeating complete tool results in the request.
         content.pop("recent",None)
-    content["failed_hypotheses"]=session.state.get("failed_hypotheses",[])[-4:]
+    content["failed_hypotheses"]=session.state.get("failed_hypotheses",[])[-2:]
     if session.state.get("stalled_rounds",0)>=2:
         content["search_directive"]=(
             "Previous single-input attempts failed. Use generate_and_test now. "
@@ -49,17 +49,6 @@ def messages(session,feedback=None,*,allow_rag=True,allow_coverage=True,allow_di
     if feedback:
         content["protocol_feedback"]=str(feedback)[:500]
     system=SYSTEM
-    if hasattr(session,"benchmark_context"):
-        system += ("\nAnalyze the actual submitted code carefully before selecting a tool. "
-                   "State a concrete faulty invariant or line and predict the failure. "
-                   "The controller chooses the next unsolved submission. Task preparation "
-                   "and shared automatic tests have already been attempted. Do not recreate "
-                   "a provided reference or repeat completed searches. Focus on the current solution; "
-                   "prefer systematic families, especially for complexity bugs. "
-                   "Inspect arbitrary constants, commented-out checks, missing constraint checks, "
-                   "integer division and loop bounds. Verify algebraic equivalence before blaming formulas. "
-                   "Stay within every stated input bound. If a hypothesis fails, choose another suspicious line. "
-                   "Keep hypotheses concise and return JSON immediately, with no prose before it.")
     if context["problem"].get("judge_mode")=="external":
         if hasattr(session,"benchmark_context") and "oracle" in context.get("judge",{}).get("supplied_components",[]):
             system += (

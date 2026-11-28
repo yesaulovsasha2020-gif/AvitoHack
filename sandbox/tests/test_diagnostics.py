@@ -20,6 +20,7 @@ class DiagnosticsTests(unittest.TestCase):
         report = diagnose(code, "cpp", "3\n", "asan")
         self.assertEqual(report["status"], "observed", report)
         self.assertTrue(any(f["kind"]=="memory_error" for f in report["findings"]), report)
+        self.assertEqual(report["findings"][0]["line"],2)
 
     def test_compile_cache_separates_sanitized_and_normal_binaries(self):
         code = 'int main(){return 0;}'

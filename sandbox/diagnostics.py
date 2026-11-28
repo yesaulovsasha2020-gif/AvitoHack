@@ -25,7 +25,8 @@ def summarize(result, code, profile):
     if profile in ("ubsan", "asan"):
         for text in stderr.splitlines():
             if "runtime error:" in text or "ERROR: AddressSanitizer:" in text:
-                match = re.search(r"main\.cpp:(\d+)(?::\d+)?", text)
+                match = (re.search(r"main\.cpp:(\d+)(?::\d+)?", text)
+                         or re.search(r"main\.cpp:(\d+)(?::\d+)?", stderr))
                 finding = {"kind": "undefined_behavior" if "runtime error:" in text else "memory_error",
                            "message": text[-700:], "confidence": "observed_in_diagnostic_build"}
                 if match:
