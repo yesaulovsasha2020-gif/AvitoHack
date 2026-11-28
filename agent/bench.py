@@ -32,10 +32,10 @@ from .session import Session, trace_append, bounded, dump, REUSE_TOOL
 
 
 DEFAULTS=dict(task_output=TASK_OUTPUT_DEFAULT,task_input=TASK_INPUT_DEFAULT,task_total=TASK_TOTAL_DEFAULT,setup_output=5000,
-              solution_output=6000,setup_rounds=2,first_rounds=2,max_rounds=6,
+              solution_output=6000,setup_rounds=2,first_rounds=1,max_rounds=6,
               max_tokens=1600,random_tests=128,batch=32,bootstrap_tests=24,
               rag_tests=24,auto_seconds=180,max_tests=192,max_calls=40,
-              max_time=240,parallel_search=False,parallel_llms=2,task_seconds=360,finalize_seconds=30,background_tests=5000,background_batch=4,rag=True,coverage=True,diagnostics=True,json_mode=True,compact_tools=False,stop_on_candidate=True)
+              max_time=240,parallel_search=False,parallel_llms=2,task_seconds=360,finalize_seconds=30,background_tests=5000,background_batch=4,rag=True,coverage=True,diagnostics=True,json_mode=True,compact_tools=False,stop_on_candidate=True,shared_triage=True)
 
 STRESS_TOOL=REUSE_TOOL
 
@@ -65,6 +65,8 @@ def config_for(tasks,targets,manifest,trust,**opts):
             and cfg["random_tests"]<=5000 and cfg["max_tests"]<=10000
             and cfg["max_calls"]<=1000 and cfg["max_time"]<=3600 and cfg["auto_seconds"]<=3600):
         raise ValueError("inconsistent benchmark limits")
+    if type(cfg["shared_triage"]) is not bool:
+        raise ValueError("invalid shared_triage")
     if type(cfg["parallel_search"]) is not bool or not 1<=cfg["parallel_llms"]<=2 or not 30<=cfg["task_seconds"]<=3600 or not 1<=cfg["finalize_seconds"]<cfg["task_seconds"] or not 1<=cfg["background_tests"]<=10000 or not 1<=cfg["background_batch"]<=16:
         raise ValueError("invalid parallel search limits")
     retrieval_snapshot=None
@@ -125,6 +127,8 @@ def quota_for(root,pid,cfg,quota,phase):
     limits={scope_root(root):{},task:{"input":cfg["task_input"],"output":cfg["task_output"],"total":cfg.get("task_total",35000)}}
     if phase=="setup":
         limits[task+":setup"]={"output":cfg["setup_output"]}
+    elif phase=="triage":
+        limits[task+":triage"]={"output":cfg["max_tokens"]}
     else:
         limits[task+":solution:"+phase]={"output":cfg["solution_output"]}
     return ScopedQuota(quota,limits)
@@ -172,6 +176,35 @@ def remaining(root,task,cfg,store=None):
     return [s["id"] for s in task.solutions if not solved_or_candidate(store,task,s,cfg)]
 
 
+def solution_rounds(root,sid):
+    """Count received rounds across roles; a quick round is real search work."""
+    folder=Path(root)/"sessions"/"qwen"/sid
+    result=[]
+    for path in (folder/"state.json",folder/"roles"/"quick"/"state.json"):
+        try:
+            result.append(int(json.loads(path.read_text(encoding="utf-8")).get("rounds",0)))
+        except FileNotFoundError:
+            result.append(0)
+    return tuple(result)
+
+
+def triage_credit(root,sid):
+    task_state=read_state(root,sid.split("-",1)[0])
+    triage=task_state.get("triage",{})
+    return int(triage.get("status") in ("received","complete") and sid in triage.get("analyses",{}))
+
+
+def search_rounds(root,sid):
+    return sum(solution_rounds(root,sid))+triage_credit(root,sid)
+
+
+def fair_order(root,ids,task=None):
+    # Count both roles and the shared first look; stable source-hash ties
+    # make the new scheduler independent of incidental input/ID order.
+    keys={s["id"]:digest(s["code"]) for s in task.solutions} if task else {}
+    return sorted(ids,key=lambda sid:(search_rounds(root,sid),keys.get(sid,"")))
+
+
 def session_for(root,task,sid,cfg,mode,deadline,*,store=None,role=None):
     cls=ExternalSession if isinstance(task,ExternalTask) else Session
     # Automatic work gets its own session budget, separate from targeted LLM.
@@ -206,6 +239,8 @@ def session_for(root,task,sid,cfg,mode,deadline,*,store=None,role=None):
         if meta_path.exists() and json.loads(meta_path.read_text(encoding="utf-8")).get("sha256")!=digest(source):
             raise ValueError("installed generator hash mismatch")
         s.benchmark_generator=source
+        s.benchmark_generator_profiles=(json.loads(meta_path.read_text(encoding="utf-8")).get("supported_profiles")
+                                        if meta_path.exists() else None)
         s.tools["stress_test"]=STRESS_TOOL
     if not cfg["rag"]:
         for name in ("rag_replay","search_examples"):
@@ -254,9 +289,9 @@ def setup_prompt(task,s,need_validator,need_generator,need_comparison,feedback):
     system=("Prepare reusable input-testing tools for ONE unseen programming task. "
             "Read all bounds and structural constraints. The organizer reference is already installed; "
             "do not solve the problem or generate another reference. Return ONLY one complete JSON object. "
-            "For generator return {\"generator\":\"Python source\"}. Define def generate(seed, count): "
+            "Use the generator field for ACTUAL executable Python, never a placeholder or the words Python source. Define def generate(seed, count): "
             "return a list of 1..count complete valid stdin strings, each including every header/count/body/tail line. Every smoke input must pass validation. For random cases use random.Random(seed); "
-            "vary boundaries, small exhaustive cases and adversarial structures; deterministic boundary suites are allowed. "
+            "vary boundaries and adversarial structures. Randomize/rotate fixed cases with seed even for count=1; do not return the same prefix. "
             + ("Use the single advisory stress_hint if relevant. " if hint else
                "Preloaded stress helpers are optional: stress.array(n,lo,hi,kind,seed), stress.permutation(n,kind,seed), "
             "stress.edges(n,m,kind,seed), stress.strings(n,alphabet,seed), stress.matrices(rows,cols,lo,hi,seed), "
@@ -282,7 +317,7 @@ def setup_prompt(task,s,need_validator,need_generator,need_comparison,feedback):
                  samples=[x[:1600] for x in task_samples(task)[:4]],
                  previous_feedback=feedback)
     if need_generator and getattr(s,"parallel_enabled",False):
-        system += ' Parallel search: optionally define generate(seed,count,size=None,mode="random") and return an optional profiles array alongside generator. Each profile has mode and/or size; size is a legal explicit integer. Modes: exhaustive/random/boundary/structured/stress. Prefer a few diverse profiles including a large case. Old seed/count generators remain supported.'
+        system += ' Parallel search: optionally define generate(seed,count,size=None,mode="random") and return an optional profiles array alongside generator. Each profile has mode and/or size; size is a legal explicit integer. Modes: exhaustive/random/boundary/structured/stress. Prefer a few diverse profiles including a large case. Only declare size/mode profiles if your function explicitly accepts those parameters. Old seed/count generators remain supported.'
     if hint:
         payload["stress_hint"]=hint
     return [{"role":"system","content":system},{"role":"user","content":dump(payload)}]
@@ -360,6 +395,7 @@ def install_generator(root,task,s,code,profiles=None):
                           produced=produced,unique=unique,duplicates=produced-unique,
                           checked_unique=len(unique_cases),unchecked_unique=unique-len(unique_cases),
                           cross_seed_repeats=cross,new_unique=len(unique_cases)-cross,
+                          first_input_id=digest(cases[0]) if cases else None,
                           generation=info))
     stats={key:sum(row[key] for row in smoke) for key in
            ("valid","invalid","unknown","generated","produced","duplicates",
@@ -372,10 +408,23 @@ def install_generator(root,task,s,code,profiles=None):
         return dict(status="generator_error",reason="smoke requires every checked input to be accepted",
                     problem_input=problem,stats=stats,smoke=smoke,
                     next_action="Repair generator constraints; if validity is unknown, diagnose validator failure. Do not weaken the validator.")
+    supported=smoke[-1]["generation"].get("supported_profiles")
+    if profiles and supported is not None and any(set(profile)-set(supported) for profile in profiles):
+        return dict(status="generator_error",reason="declared profiles require matching explicit size/mode parameters",
+                    stats=stats,smoke=smoke,
+                    next_action="Remove unsupported profiles or add explicit matching parameters to generate().")
+    diversity_warning=None
+    if smoke[-1]["new_unique"]==0:
+        diversity_warning="Seeds repeat all returned cases; rotate/sample edge cases, including when count=1."
+    elif smoke[0]["first_input_id"]==smoke[-1]["first_input_id"]:
+        diversity_warning="First emitted input repeats across seeds in smoke batches; possible fixed-prefix waste at count=1."
+
+    if diversity_warning:
+        stats["diversity_warning"]=diversity_warning
     from evaluation.storage import atomic_bytes
     atomic_bytes(folder(root,task.id)/"generator.py",normalized.encode("utf-8"))
     write_json(folder(root,task.id)/"generator-meta.json",
-               {"sha256":digest(normalized),"smoke":smoke,"stats":stats,"profiles":profiles or []})
+               {"sha256":digest(normalized),"smoke":smoke,"stats":stats,"profiles":profiles or [],"supported_profiles":supported})
     return dict(status="generator_installed",valid=stats["valid"],generated=stats["generated"],
                 smoke=smoke,stats=stats,sha256=digest(normalized),
                 warning="smoke checks do not prove generator correctness or validator trust")
@@ -542,7 +591,7 @@ def setup(root,task,cfg,state,quota,request,deadline,notify=print,*,parallel=Non
     return "ok"
 
 
-def task_context(root,task,cfg,state,sid,store=None):
+def task_context(root,task,cfg,state,sid,store=None,*,role='main'):
     store=store if store is not None else RunStore(root)
     stats=Counter(r["strategy"] for r in store.records if r["problem_id"]==task.id
                   and not r["strategy"].startswith("model:"))
@@ -552,7 +601,11 @@ def task_context(root,task,cfg,state,sid,store=None):
     prior=next((r for r in reversed(store.records) if r["solution_id"]==sid
                 and r["fingerprint"]==fingerprint
                 and not r["strategy"].startswith("model:")),None)
-    return {"stage":"targeted_search","verified_solutions":[s["id"] for s in task.solutions
+    from .search_state import sibling_memory
+    siblings=sibling_memory(root,task,sid,store,current_role=role)
+    triage=state.get("triage",{})
+    return {"stage":"targeted_search","first_look":triage.get("analyses",{}).get(sid),
+            "first_look_feedback":triage.get("feedback"),"sibling_search":siblings,"verified_solutions":[s["id"] for s in task.solutions
                 if store.verified(task,s)],"remaining_count":len(remaining(root,task,cfg,store)),
             "prepass_checks_by_strategy":dict(stats),
             "prior_target_input":({"input_id":prior["input_hash"],"status":prior["status"],
@@ -583,6 +636,17 @@ def _process_task(root,task,cfg,quota,request,deadline,notify,*,round_ceiling=No
         stage=state["stage"]
         if auto_prepass and stage in ("setup","random","targeted"):
             return "prepass_complete"
+        # Known judges can check shared proposals before paying for setup.
+        # For an unseen judge wait until setup and free probing are complete.
+        if (stage=="setup" and supplied_judge) or stage=="targeted":
+            from .triage import run as shared_first_look
+            status=shared_first_look(root,task,cfg,state,quota,request,deadline,notify,parallel)
+            if status!="ok":
+                return status
+            if not remaining(root,task,cfg,parallel.store if parallel else None):
+                state.update(stage="done",finished=True,stop_reason="all_targets_have_tests")
+                save_state(root,pid,state)
+                break
         event(root,pid,"stage_start",stage=stage)
         notify(f"[{pid}] stage: {stage}; remaining {len(remaining(root,task,cfg,parallel.store if parallel else None))}/{len(task.solutions)}")
         if stage=="samples":
@@ -635,16 +699,18 @@ def _process_task(root,task,cfg,quota,request,deadline,notify,*,round_ceiling=No
         elif stage=="targeted":
             # Round-robin within one task. First give every unsolved solution
             # the same initial ceiling, then one extra round per pass.
-            ceilings=([round_ceiling] if round_ceiling is not None else
-                      [cfg["first_rounds"]]+list(range(cfg["first_rounds"]+1,cfg["max_rounds"]+1)))
+            ceilings=range(1,(round_ceiling if round_ceiling is not None else cfg["max_rounds"])+1)
             for ceiling in ceilings:
-                for sid in remaining(root,task,cfg,parallel.store if parallel else None):
+                if parallel:
+                    parallel.round_ceiling=ceiling
+                for sid in fair_order(root,remaining(root,task,cfg,parallel.store if parallel else None),
+                                      task if cfg.get("shared_triage") else None):
                     if time.monotonic()>=deadline:
                         return "deadline"
                     if sid in state["blocked_solutions"]:
                         continue
                     s=session_for(root,task,sid,cfg,"qwen",deadline,store=parallel.store if parallel else None)
-                    if s.state["rounds"]>=ceiling or s.state["finished"] or not s.available():
+                    if search_rounds(root,sid)>=ceiling or s.state["finished"] or not s.available():
                         continue
                     # Re-evaluate after a sibling was solved by an earlier slice.
                     if solved_or_candidate(s.store,task,s.solution,cfg):
@@ -659,7 +725,7 @@ def _process_task(root,task,cfg,quota,request,deadline,notify,*,round_ceiling=No
                         s.save()
                     sq=quota_for(root,pid,cfg,quota,sid)
                     event(root,pid,"target_slice",solution=sid,ceiling=ceiling,rounds_before=s.state["rounds"])
-                    result=run_loop(s,quota=sq,chat=parallel.wrap(request,s) if parallel else request,max_rounds=ceiling,max_tokens=cfg["max_tokens"],
+                    result=run_loop(s,quota=sq,chat=parallel.wrap(request,s) if parallel else request,max_rounds=s.state["rounds"]+1,max_tokens=cfg["max_tokens"],
                                     deadline=deadline,allow_rag=cfg["rag"],allow_coverage=cfg["coverage"],
                                     stop_on_candidate=cfg["stop_on_candidate"],allow_diagnostics=cfg.get("diagnostics",False))
                     event(root,pid,"target_result",solution=sid,ceiling=ceiling,
@@ -774,6 +840,9 @@ def write_transcript(root,tasks,cfg):
         for row in rows_from(root/"tasks"/pid/"background.jsonl"):
             events.append((row.get("at",0),f"Task {pid} | background | {row.get('family','error')}",
                            {k:v for k,v in row.items() if k!="at"}))
+        for row in rows_from(root/"tasks"/pid/"triage-responses.jsonl"):
+            events.append((row.get("at",0),f"Task {pid} | shared first look",
+                           {k:v for k,v in row.items() if k not in ("at","reservation_id")}))
         for row in rows_from(root/"tasks"/pid/"setup-responses.jsonl"):
             events.append((row.get("at",0),f"Task {pid} | setup round {row.get('round')}",
                            {"usage":row.get("usage"),"response":row.get("response")}))
@@ -1025,7 +1094,7 @@ def make_report(root,tasks,cfg,quota,stop):
         lines.extend(["","Active method contributions after export recheck: "+
                       (", ".join(f"{k}={v}" for k,v in sorted(d["method_contributions_after_recheck"].items())) or "none"),
                       "Tool calls: "+(", ".join(f"{k}={v}" for k,v in sorted(d["tools"].items())) or "none"),
-                      f"Preparation: tasks/{pid}/setup-requests.jsonl, setup-responses.jsonl, generator.py (when present)"])
+                      f"Preparation: tasks/{pid}/triage-requests.jsonl, triage-responses.jsonl, setup-requests.jsonl, setup-responses.jsonl, generator.py (when present)"])
     lines.extend(["","## Tool log (all sessions)","",
                   "| Task | Solution | Session | Round | Origin | Tool | Status | Checked | Seconds |",
                   "|---|---|---|---:|---|---|---|---:|---:|"])
@@ -1179,6 +1248,7 @@ def cli(argv=None):
             a.add_argument("--compact-tools",action="store_true",help="experimental smaller model tool catalog; requires a new run")
             a.add_argument("--parallel-search",action="store_true",help="overlap background stress with Qwen roles; new run required")
             a.add_argument("--strict-only",action="store_true",help="do not stop on provisional candidates")
+            a.add_argument("--no-shared-triage",action="store_true",help="use separate initial requests instead of one shared first look")
         if name=="run":
             a.add_argument("--wall-seconds",type=int,default=3600)
             a.add_argument("--export",action="store_true")
@@ -1208,7 +1278,7 @@ def cli(argv=None):
     if a.cmd in ("plan","run"):
         opts={k:getattr(a,k) for k,v in DEFAULTS.items() if type(v) is int}
         opts.update(rag=not a.no_rag,coverage=not a.no_coverage,diagnostics=not a.no_diagnostics,
-                    json_mode=not a.text_protocol,compact_tools=a.compact_tools,parallel_search=a.parallel_search,stop_on_candidate=not a.strict_only)
+                    json_mode=not a.text_protocol,compact_tools=a.compact_tools,parallel_search=a.parallel_search,stop_on_candidate=not a.strict_only,shared_triage=not a.no_shared_triage)
         if a.run_input_budget or a.run_output_budget:
             if not (1<=a.run_input_budget<=450000 and 1<=a.run_output_budget<=500000):
                 p.error("specify both explicit run budgets (input 1..450000, output 1..500000)")

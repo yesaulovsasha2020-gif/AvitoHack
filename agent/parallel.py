@@ -185,13 +185,28 @@ class ParallelTask:
         while time.monotonic()<self.deadline and self.safe_step():pass
 
     def quick(self,request,primary):
-        from .bench import ScopedQuota,quota_for,scope_for,task_context,read_state
+        from .bench import ScopedQuota,quota_for,scope_for,task_context,read_state,search_rounds
         from .loop import run_loop
         if self.cfg['parallel_llms']<2 or self.api_error or self.deadline-time.monotonic()<30:return
-        for sid in self.remaining():
+        ids=self.remaining()
+        ceiling=getattr(self,'round_ceiling',None)
+        # Prefer untouched siblings. Never spend the first scheduled pass
+        # on a second hypothesis for the in-flight primary target.
+        if ceiling is not None:
+            ids=sorted(ids,key=lambda sid:(sid==primary.id,search_rounds(self.root,sid)))
+        for sid in ids:
+            rounds=search_rounds(self.root,sid)
+            if ceiling is not None:
+                if sid==primary.id:
+                    # Preserve speculative parallel search for a sole remaining
+                    # target on later passes, but not during the initial pass.
+                    if ceiling<=1 or len(ids)!=1 or rounds+1>=self.cfg['max_rounds']:
+                        continue
+                elif rounds>=ceiling:
+                    continue
             s=self.session(sid,'qwen','quick')
             if s.state['finished'] or s.state['rounds']>=2 or not s.available():continue
-            s.benchmark_context=task_context(self.root,self.task,self.cfg,read_state(self.root,self.task.id),sid,self.store)
+            s.benchmark_context=task_context(self.root,self.task,self.cfg,read_state(self.root,self.task.id),sid,self.store,role='quick')
             s.benchmark_context['parallel']=self.summary();s.min_request_seconds=15
             base=quota_for(self.root,self.task.id,self.cfg,self.quota,sid+':quick')
             limits=dict(base.scopes)

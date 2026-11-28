@@ -136,3 +136,105 @@ def plan_feedback(state, outcomes):
     if repeated:
         notes.append("Repeated hypothesis without a new test_family; change the input family or approach.")
     return " ".join(notes)
+
+
+def _words(text):
+    import re
+    # Bounded deterministic comparison, not semantic proof of equivalence.
+    return set(re.findall(r"[a-z0-9_]+",str(text).casefold()))-{
+        "the","a","an","to","of","in","is","it","and","when","for","that","with",
+        "may","can","could","incorrectly","algorithm","because","causing","this"}
+
+
+def _similar(a,b):
+    if not a or not b:
+        return False
+    if str(a).casefold().strip()==str(b).casefold().strip():
+        return True
+    aa,bb=_words(a),_words(b)
+    return bool(len(aa & bb)>=4 and len(aa & bb)/max(len(aa),len(bb),1)>=0.65)
+
+
+def remember_strategy(state,outcomes):
+    """Bounded, persistent search memory. Misses are not proofs of correctness."""
+    from collections import Counter
+    plan=state.get("last_test_plan") or {}
+    hypothesis=str(state.get("last_hypothesis",""))[:300]
+    history=state.setdefault("strategy_history",[])
+    counts=Counter()
+    for o in outcomes:
+        counts.update({k:v for k,v in (o.get("counts") or {}).items() if type(v) is int})
+    tested=any(o.get("tested") for o in outcomes)
+    prepared=any(o.get("evidence_id") for o in outcomes)
+    status=("tested_no_hit" if tested else "prepared" if prepared else "no_valid_evidence")
+    row={"hypothesis":hypothesis,"plan":{k:str(v)[:120] for k,v in plan.items()},
+         "status":status,"attempts":1,"counts":{k:counts[k] for k in
+         ("valid","invalid","duplicate","passed","verified","candidate") if counts[k]},
+         "round":state.get("rounds",0)}
+    match=None
+    for old in reversed(history):
+        op=old.get("plan",{})
+        same_trigger=all(plan.get(k) and _similar(plan[k],op.get(k,"")) for k in
+                         ("fault_line","failure_type","trigger"))
+        fam,ofam=plan.get("test_family"),op.get("test_family")
+        same_family=(not fam or not ofam or _similar(fam,ofam))
+        if (_similar(hypothesis,old.get("hypothesis","")) or same_trigger) and same_family:
+            match=old
+            break
+    if match is not None:
+        row["attempts"]=match.get("attempts",1)+1
+        merged=Counter(match.get("counts",{})); merged.update(row["counts"])
+        row["counts"]=dict(merged)
+        history.remove(match)
+    history.append(row)
+    state["strategy_history"]=history[-8:]
+    if row["attempts"]>=2 and status!="prepared":
+        state["strategy_change_required"]={"hypothesis":hypothesis,"attempts":row["attempts"],
+            "status":status,"instruction":("Switch to a different suspected operation or genuinely new input family. Do not repeat this strategy without new evidence."
+                if status=="tested_no_hit" else "No valid evidence yet. Repair the exact technical error once or use concrete try_tests instead of repeating the same broken strategy.")}
+        return state["strategy_change_required"]["instruction"]
+    state.pop("strategy_change_required",None)
+    return ""
+
+
+def strategy_context(state):
+    result=[]
+    for row in state.get("strategy_history",[])[-3:]:
+        plan=row.get("plan",{})
+        result.append({"hypothesis":row.get("hypothesis","")[:160],
+            "plan":{k:str(plan[k])[:limit] for k,limit in
+                    (("fault_line",48),("failure_type",24),("trigger",80),("test_family",80)) if k in plan},
+            "status":row.get("status"),"attempts":row.get("attempts"),"counts":row.get("counts",{})})
+    return result
+
+
+def sibling_memory(root,task,sid,store,current_role='main'):
+    from pathlib import Path
+    from collections import defaultdict
+    verified=defaultdict(list)
+    summaries=[]
+    for solution in task.solutions:
+        other=solution["id"]
+        hits=store.verified(task,solution)
+        if other!=sid and hits:
+            hit=hits[0]
+            verified[hit["input_hash"]].append(other)
+            continue
+        base=Path(root)/"sessions"/"qwen"/other
+        for role,path in (("main",base/"state.json"),("quick",base/"roles"/"quick"/"state.json")):
+            if other==sid and role==current_role:
+                continue
+            try:
+                state=json.loads(path.read_text(encoding="utf-8"))
+            except FileNotFoundError:
+                continue
+            if state.get("rounds",0):
+                h=state.get("strategy_history",[])
+                summaries.append({"solution":other,"role":role,"rounds":state["rounds"],
+                    "last_hypothesis":str(state.get("last_hypothesis",""))[:130],
+                    "last_status":h[-1]["status"] if h else "unknown"})
+    # Group shared hits; keep a compact view and give precedence to this
+    # target's alternate-role history. Full evidence remains on disk.
+    summaries.sort(key=lambda r:(r["solution"]!=sid,-r["rounds"],r["solution"],r["role"]))
+    return {"verified_inputs":[{"input_id":k,"solutions":v} for k,v in list(verified.items())[:3]],
+            "related_search":summaries[:3]}

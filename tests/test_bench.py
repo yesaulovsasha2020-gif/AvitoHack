@@ -21,7 +21,7 @@ def reply(value,output=10):
 class BenchmarkTests(unittest.TestCase):
     def config(self,tasks,ids,manifest=None,trust=False,**options):
         defaults=dict(random_tests=0,bootstrap_tests=0,rag_tests=0,rag=False,coverage=False,
-                      first_rounds=1,max_rounds=2,max_tokens=50,auto_seconds=60,max_time=60)
+                      first_rounds=1,max_rounds=2,max_tokens=50,auto_seconds=60,max_time=60,shared_triage=False)
         return config_for(tasks,ids,manifest,trust,**(defaults|options))
 
     def test_nested_generator_response(self):

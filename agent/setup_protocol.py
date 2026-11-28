@@ -80,6 +80,8 @@ def parse_setup(content,*,generator_only=False):
         if item is not None:
             if not isinstance(item,str):
                 raise ValueError(key+" must be a source string")
+            if item.strip().casefold() in {"python source","python code","...","<python source>"}:
+                raise ValueError(key+" contains a placeholder; provide actual executable Python, not the label")
             value[key]=item
     if "profiles" in value:
         from .generator import profiles

@@ -8,7 +8,7 @@ from . import model
 from .protocol import parse_action, contract, completion_content, test_plan
 from .api_errors import error_info
 from .feedback import compact_attempt, compact_result, compact_prompt_feedback, prompt_rows, MATH
-from .search_state import observation,record_round,procedures,plan_feedback
+from .search_state import observation,record_round,procedures,plan_feedback,remember_strategy,strategy_context
 
 SYSTEM = Path(__file__).with_name("QWEN_PROMPT.txt").read_text(encoding="utf-8")
 
@@ -57,10 +57,19 @@ def messages(session,feedback=None,*,allow_rag=True,allow_coverage=True,allow_di
     if "stress_test" in tools:
         saved=session._saved_generator()
         if saved:
-            content["reusable_generator"]={k:saved[0][k] for k in ("sha256","seed","size","checked_valid")}
+            content["reusable_generator"]={k:saved[0].get(k) for k in ("sha256","seed","size","checked_valid","supported_profiles")}
+        if hasattr(session,"benchmark_generator"):
+            from evaluation.dataset import digest
+            content["installed_generator"]={"sha256":digest(session.benchmark_generator),
+                "supported_profiles":getattr(session,"benchmark_generator_profiles",None)}
     if hasattr(session,"benchmark_context"):
         content["task_progress"]=session.benchmark_context
-    content["failed_hypotheses"]=session.state.get("failed_hypotheses",[])[-2:]
+    if session.state.get("strategy_history"):
+        content["strategy_memory"]=strategy_context(session.state)
+    else:
+        content["failed_hypotheses"]=session.state.get("failed_hypotheses",[])[-2:]
+    if session.state.get("strategy_change_required"):
+        content["strategy_change_required"]=session.state["strategy_change_required"]
     if session.state.get("last_test_plan"):
         content["last_test_plan"]=session.state["last_test_plan"]
     selected=procedures(context["problem"],tools)
@@ -262,11 +271,24 @@ def run_loop(session,*,quota=None,chat=None,max_rounds=10,max_tokens=1200,
             if c["tool"] in disabled or c["tool"] not in offered_tools:
                 feedback="Tool unavailable in this phase. After failed single tests use try_tests, generate_and_test or stress_test."
                 continue
-            session.model_enabled_tools=offered_tools
-            try:
-                result=session.call(c["tool"],c["args"],origin="model")
-            finally:
-                del session.model_enabled_tools
+            from hashlib import sha256
+            key=sha256(dump([c["tool"],c["args"]]).encode()).hexdigest()
+            failures=session.state.setdefault("failed_tool_calls",{})
+            if key in failures:
+                result=dict(failures[key])
+                feedback="Repeated identical broken generator call: "+str(result.get("reason","repair required"))[:220]
+                trace_append(session.state_path.parent/"rounds.jsonl",{
+                    "round":next_round,"repeated_failed_call":c["tool"],"reason":result.get("reason")})
+            else:
+                session.model_enabled_tools=offered_tools
+                try:
+                    result=session.call(c["tool"],c["args"],origin="model")
+                finally:
+                    del session.model_enabled_tools
+                if c["tool"]=="generate_and_test" and result.get("status") in ("generator_error","invalid_tool_call") and (result.get("status")=="invalid_tool_call" or result.get("error_type") in
+                            ("SyntaxError","TypeError","ValueError","NameError","UnboundLocalError","AssertionError")):
+                    failures[key]={k:result[k] for k in ("status","reason","error_type","line") if k in result}
+                    session.state["failed_tool_calls"]=dict(list(failures.items())[-12:])
             outcomes.append(observation(c["tool"],result))
             if c["tool"] in ("generate_and_test","try_tests") and result.get("checked",0)>1:
                 batch_used=True
@@ -287,7 +309,7 @@ def run_loop(session,*,quota=None,chat=None,max_rounds=10,max_tokens=1200,
         if not done():
             if hasattr(session,"benchmark_context"):
                 if outcomes:
-                    feedback=record_round(session.state,outcomes)
+                    feedback=" ".join(x for x in (feedback,record_round(session.state,outcomes)) if x)
                 else:
                     session.state["stalled_rounds"]=session.state.get("stalled_rounds",0)+1
                 if feedback:
@@ -297,6 +319,11 @@ def run_loop(session,*,quota=None,chat=None,max_rounds=10,max_tokens=1200,
                     "hypothesis":session.state["last_hypothesis"],"outcomes":outcomes})
                 session.state["failed_hypotheses"]=session.state["failed_hypotheses"][-4:]
                 session.state["stalled_rounds"]=0 if batch_used else session.state.get("stalled_rounds",0)+1
+            # Store a bounded summary across slices, including technical
+            # failures. Never treat an unconfirmed hypothesis as refuted.
+            strategy_note=remember_strategy(session.state,outcomes)
+            if strategy_note:
+                feedback=" ".join(x for x in (strategy_note,feedback) if x)
             # The plan is advisory: no dispatch/validator/quota changes.
             note=plan_feedback(session.state,outcomes)
             if note:

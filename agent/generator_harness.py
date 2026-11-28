@@ -4,6 +4,7 @@ import contextlib
 import inspect
 import io
 import json
+import random
 import sys
 import traceback
 import types
@@ -14,10 +15,32 @@ MAX_BYTES = 8_000_000
 def source_text(code):
     """Accept valid source first; decode one observable transport layer only."""
     try:
-        ast.parse(code)
+        tree=ast.parse(code)
+        if (len(tree.body)==1 and isinstance(tree.body[0],ast.Expr)
+                and isinstance(tree.body[0].value,ast.Constant)
+                and isinstance(tree.body[0].value.value,str)):
+            inner=tree.body[0].value.value
+            try:
+                inner_tree=ast.parse(inner)
+                if any(isinstance(n,(ast.FunctionDef,ast.Import,ast.ImportFrom,ast.Assign,ast.For))
+                       for n in inner_tree.body):
+                    return inner,"quoted_source"
+            except SyntaxError:
+                pass
         return code, None
     except SyntaxError as original:
         candidates = []
+        lines=code.strip().splitlines()
+        if len(lines)>=2 and lines[0].strip().casefold()=="python source":
+            candidates.append(("\n".join(lines[1:]),"source_label"))
+        if len(lines)>=3 and lines[0].strip() in ("```", "```python", "```py") and lines[-1].strip()=="```":
+            candidates.append(("\n".join(lines[1:-1]),"complete_python_fence"))
+        try:
+            decoded=json.loads(code)
+            if isinstance(decoded,str):
+                candidates.append((decoded,"quoted_source"))
+        except ValueError:
+            pass
         try:
             candidates.append((json.loads('"' + code + '"'), "json_string_layer"))
         except ValueError:
@@ -53,12 +76,18 @@ def main(request):
         exec(compile(request["library"], "stress_templates.py", "exec"), stress.__dict__)
         scope["stress"] = stress
         sys.modules["stress"] = stress
+    random.seed(seed)
     initial = Capture()
     with contextlib.redirect_stdout(initial):
         exec(compile(code, "generator.py", "exec"), scope)
-    names = [name for name in ("generate", "generate_input", "generate_cases") if callable(scope.get(name))]
+    names = [name for name in ("generate", "generate_input", "generate_cases",
+                               "gen", "gen_case", "generate_case", "gen_input")
+             if callable(scope.get(name))]
+    canonical=[name for name in names if name in ("generate","generate_input","generate_cases")]
     if "generate" in names:
-        names = ["generate"]
+        names=["generate"]
+    elif canonical:
+        names=canonical
     if len(names) > 1:
         raise ValueError("ambiguous generator functions; define only generate(seed, count)")
     mode = "script_stdout"
@@ -67,45 +96,90 @@ def main(request):
         function = scope[name]
         signature = inspect.signature(function)
         kwargs = {}
+        supported=[k for k in ("size","mode") if k in signature.parameters]
         if "profile_mode" in request:
-            if "mode" not in signature.parameters:
-                raise ValueError("explicit mode requires generate(seed,count,size=None,mode='random')")
+            if "mode" not in supported:
+                raise ValueError("explicit mode requires generate(seed,count,size=None,mode='random'); omit mode for this generator")
             kwargs["mode"]=request["profile_mode"]
         if "size" in request:
-            # Explicit size is opt-in. Never silently drop it on a legacy function.
-            if "size" not in signature.parameters:
-                raise ValueError("explicit size requires generate(seed,count,size=None)")
-            args = (seed, count)
-            kwargs["size"] = request["size"]
-            signature.bind(*args, **kwargs)
-        elif kwargs:
-            args=(seed,count)
-            signature.bind(*args,**kwargs)
-        else:
+            if "size" not in supported:
+                raise ValueError("explicit size requires generate(seed,count,size=None); omit size for this generator")
+            kwargs["size"]=request["size"]
+        # The canonical contract remains generate(seed,count). Common
+        # single-case aliases may take a seed or no arguments. Never split
+        # arbitrary multiline stdout into independent tests.
+        single_arity=False
+        for args in ((seed,count),(seed,),()):
             try:
-                signature.bind(seed, count)
-                args = (seed, count)
+                signature.bind(*args,**kwargs)
+                single_arity=len(args)<2
+                break
             except TypeError:
-                signature.bind()
-                args = ()
+                continue
+        else:
+            raise ValueError("define generate(seed,count,size=None,mode='random') or a single-case gen(seed)")
+        if kwargs and single_arity:
+            raise ValueError("explicit size/mode requires generate(seed,count,size=None,mode='random')")
         printed = Capture()
         with contextlib.redirect_stdout(printed):
             cases = function(*args, **kwargs)
+            if isinstance(cases,str):
+                if single_arity:
+                    values=[cases]
+                    for i in range(1,count):
+                        random.seed((seed+i)%(2**31))
+                        next_args=((seed+i)%(2**31),) if args else ()
+                        item=function(*next_args,**kwargs)
+                        if not isinstance(item,str):
+                            raise ValueError("single-case generator must return one complete stdin string on every call")
+                        values.append(item)
+                        if sum(len(x) for x in values)>MAX_BYTES:
+                            raise ValueError("generated inputs exceed 8 million characters")
+                    cases=values
+                else:
+                    cases=[cases]
         mode = "function_return"
         if cases is None:
-            cases = json.loads(printed.getvalue() or initial.getvalue())
-            mode = "function_stdout"
-        function_info = {"function": name, "seed_parameters": bool(args)}
+            output=printed.getvalue() or initial.getvalue()
+            try:
+                cases=json.loads(output)
+            except ValueError:
+                cases=None
+            if not isinstance(cases,list):
+                if not output.strip():
+                    raise ValueError("generator returned None; return [complete_stdin, ...] or print a JSON list")
+                cases=[output]
+                mode="raw_stdout_single"
+            else:
+                mode="function_stdout"
+        function_info = {"function": name, "seed_parameters": bool(args),
+                         "supported_profiles":supported}
     else:
         if "profile_mode" in request:
             raise ValueError("explicit mode requires a generate function with mode parameter")
         if "size" in request:
             raise ValueError("explicit size requires generate(seed,count,size=None)")
+        output=initial.getvalue()
         try:
-            cases = json.loads(initial.getvalue())
+            cases=json.loads(output)
         except ValueError:
-            raise ValueError("no generate(seed,count) return value or JSON printed to stdout") from None
-        function_info = {}
+            cases=None
+        if not isinstance(cases,list):
+            # Explicit list variables are unambiguous. Never split arbitrary
+            # multiline stdout: it may be one complete multi-line input.
+            lists=[scope[k] for k in ("cases","inputs","tests","results","res")
+                   if isinstance(scope.get(k),list) and scope[k]
+                   and all(isinstance(x,str) for x in scope[k])]
+            unique_lists={id(x):x for x in lists}
+            if len(unique_lists)==1:
+                cases=next(iter(unique_lists.values()))
+                mode="script_list"
+            elif output.strip():
+                cases=[output]
+                mode="raw_stdout_single"
+            else:
+                raise ValueError("define generate(seed,count) returning a list of complete stdin strings")
+        function_info = {"supported_profiles":[]}
     if not isinstance(cases, list) or not cases or len(cases) > 64:
         raise ValueError("generator must return/print a nonempty list of at most 64 stdin strings")
     if any(not isinstance(x, str) for x in cases):

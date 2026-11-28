@@ -26,7 +26,7 @@ MAX_GENERATOR = 24_000
 MAX_FEEDBACK = 9000
 MAX_AUTO_REPLAYS = 2
 MAX_AUTO_REPLAY_CASES = 8
-REUSE_TOOL = ('Run the installed shared generator, or the last accepted saved generator by generator_id, '
+REUSE_TOOL = ('Run the latest accepted generator (or initial installed generator if none); optionally select either by generator_id. '
               'in Docker: {"seed":1,"count":8,"size":16,"generator_id":"sha256","stop_on_hit":false}. '
               'size is optional and requires an explicit generate(seed,count,size=None) parameter. '
               'Optional mode selects a declared generator profile; choose legal task sizes. All new inputs go through validator/judge.')
@@ -163,7 +163,11 @@ class Session:
         meta={"sha256":digest(source),"task_hash":self.task.judge_hash,
               "templates":templates,"seed":seed,"size":size,
               "judge_revision":self.state.get("judge_revision"),
-              "checked_valid":counts["valid"]}
+              "checked_valid":counts["valid"],"supported_profiles":info.get("supported_profiles")}
+        supported=info.get("supported_profiles")
+        if supported is not None:
+            profiles=[p for p in (profiles or []) if not (set(p)-set(supported))]
+            replay_sizes=[x for x in replay_sizes if x is None or "size" in supported]
         if profiles:
             meta["profiles"]=profiles
         if mode is not None:
@@ -172,7 +176,7 @@ class Session:
         atomic_bytes(slot.with_suffix(".py"),source.encode("utf-8"))
         atomic_bytes(slot.with_suffix(".json"),dump(meta).encode("utf-8"))
         self.tools["stress_test"]=REUSE_TOOL
-        result["reusable_generator"]={k:meta[k] for k in ("sha256","seed","size","checked_valid")}
+        result["reusable_generator"]={k:meta[k] for k in ("sha256","seed","size","checked_valid","supported_profiles")}
         if replay_sizes:
             self.state["generator_replay"]={"sha256":meta["sha256"],"seed":seed,
                 "sizes":list(replay_sizes),"size":size,"count":min(MAX_AUTO_REPLAY_CASES,result["checked"]),
@@ -542,15 +546,17 @@ class Session:
             saved=self._saved_generator()
             key=args.get("generator_id")
             templates=True
-            if key is not None or not hasattr(self,"benchmark_generator"):
-                if not saved or (key is not None and key!=saved[0]["sha256"]):
-                    raise ToolInputError("unknown or corrupted saved generator")
+            installed=getattr(self,"benchmark_generator",None)
+            installed_key=digest(installed) if installed is not None else None
+            if saved and (key is None or key==saved[0]["sha256"]):
                 meta,source=saved
                 templates=meta["templates"]
                 key=meta["sha256"]
+            elif installed is not None and (key is None or key==installed_key):
+                source=installed
+                key=installed_key
             else:
-                source=self.benchmark_generator
-                key=digest(source)
+                raise ToolInputError("unknown saved generator ID; omit generator_id to use the current generator")
             if time.monotonic()>=getattr(self,"hard_deadline",float("inf")):
                 return {"status":"budget_exceeded","reason":"deadline reached before generation"}
             requested_size=args.get("size",saved[0]["size"] if saved and key==saved[0]["sha256"] else None)
@@ -558,6 +564,10 @@ class Session:
             requested_mode=args.get("mode",saved[0].get("mode") if saved and key==saved[0]["sha256"] else None)
             if requested_mode is not None:
                 options["mode"]=requested_mode
+            supported=(saved[0].get("supported_profiles") if saved and key==saved[0]["sha256"]
+                       else getattr(self,"benchmark_generator_profiles",None))
+            if supported is not None and set(options)-set(supported):
+                raise ToolInputError("generator does not support requested size/mode; omit unsupported options or install a compatible generator")
             cases,info=generate(source,args.get("seed",0),count,templates=templates,**options)
             if cases is None:
                 return info
@@ -584,7 +594,9 @@ class Session:
             if set(args)-{"code","stop_on_hit","templates","seed","count","size","mode","profiles","replay_sizes"}:
                 raise ToolInputError("unknown arguments")
             code=args.get("code")
-            if not isinstance(code,str) or not 1<=len(code)<=MAX_GENERATOR:
+            if not isinstance(code,str) or not code.strip():
+                raise ToolInputError("generate_and_test requires actual Python code; to reuse a saved generator call stress_test instead")
+            if len(code)>MAX_GENERATOR:
                 raise ToolInputError("invalid generator source length")
             templates=args.get("templates",True)
             from .generator import profiles

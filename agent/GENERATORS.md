@@ -166,3 +166,7 @@ replays. Sanitizers remain advisory.
 - stress.prefix_strings(n,length,common=0,alphabet='abcdefghijklmnopqrstuvwxyz',seed=0) даёт n различных строк длины length с общим префиксом не короче common; максимум 4M символов. Общий префикс может быть длиннее common.
 
 INVALID/ошибка генератора ещё не проверили гипотезу. Сохраняй легальный trigger и scale при ремонте формата; память проверенных семейств пополняется после действительных program checks. CPU timing в batch — advisory: максимальное наблюдённое время и input_id; только ordinary judge даёт verdict.
+
+### Compatibility and repair (stage 1)
+
+Preferred contract: `def generate(seed,count,size=None,mode='random')` returning a bounded list of complete stdin strings. The isolated adapter recognizes common legacy aliases (`gen`, `gen_case`, `generate_case`, etc.) and bounded single-case functions; it may wrap an entire raw stdout as ONE candidate, never split lines into tests. All candidates still require ordinary validation. It accepts a complete source fence or one verified source-label/quoting layer, not arbitrary malformed programs. Explicit size/mode requires matching parameters; metadata advertises supported profiles. `stress_test` may select either an installed initial or latest accepted generator by its digest; without an ID it uses the latest accepted generator first. Smoke validation compares seeds, reports fixed-prefix/duplicate risks and rejects unsupported declared profiles. Diversity warnings are advisory, not a reason to reject a legitimate fixed boundary suite.
