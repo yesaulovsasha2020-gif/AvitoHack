@@ -124,6 +124,7 @@ def compact_result(tool, result, cap=RECENT_MAX):
         # details. Counts and raw generation totals survive compaction.
         for k in ("checked", "requested", "produced", "unique", "unprocessed_unique",
                   "counts", "invalid_example", "input_format_hint", "validation_status",
+                  "error_type", "line", "execution",
                   "hit_count", "candidate_count",
                   "all_verified_solutions", "verified_solutions", "evidence", "cpu_s",
                   "exit_code", "timeout_kind", "input_preview", "actual", "expected",

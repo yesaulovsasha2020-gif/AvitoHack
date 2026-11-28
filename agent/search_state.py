@@ -21,7 +21,15 @@ def observation(tool,result):
     counts=result.get("counts") or {}
     tested=actual in JUDGE and (result.get("status") in ("passed","candidate","verified") or
                               any(counts.get(k,0) for k in ("passed","candidate","verified")))
+    # A rejected provisional validator is not evidence that the program ran.
+    if ("valid" in counts and not counts["valid"] and counts.get("invalid",0)
+            and not counts.get("unknown",0)):
+        tested=False
     value={"tool":tool,"status":result.get("status"),"counts":counts,"tested":bool(tested)}
+    if actual in JUDGE:
+        value["check_attempt"]=True
+        if result.get("error_type")=="AssertionError" and result.get("status")=="generator_error":
+            value["generator_assertion_failed"]=True
     if prepared:
         raw=json.dumps(prepared,ensure_ascii=True,sort_keys=True,separators=(",",":"))
         value["evidence_id"]=hashlib.sha256((actual+raw).encode()).hexdigest()
@@ -53,7 +61,7 @@ def record_round(state,outcomes):
         failed.append({"hypothesis":state.get("last_hypothesis",""),"status":"tested_no_hit",
                        "outcomes":[{k:o.get(k) for k in ("tool","status","counts")} for o in outcomes]})
         state["failed_hypotheses"]=failed[-4:]
-        return "No counterexample confirmed on the checked inputs. Those inputs do not disprove the entire hypothesis. Change the input family or use a more specific hypothesis; avoid duplicates."
+        return "No failure confirmed on these inputs. They do not disprove the entire hypothesis. Change the input family or use a more specific hypothesis; avoid duplicates."
     if state.get("pending_evidence"):
         return "Prepared evidence still awaits ordinary judge verification. Read missing artifact data if needed, then test valid stdin. Repeating the same preparation is not progress."
     return "No new test evidence. Repair invalid tool arguments or generator code, or choose a concrete valid input family."
@@ -73,3 +81,38 @@ def procedures(problem,tools):
     if "stress_test" in tools:
         selected["shared_generator"]="Reuse the installed generator with new seeds before rewriting it. Mix small boundary/exhaustive families with valid large structures for complexity bugs."
     return selected
+
+
+def plan_feedback(state, outcomes):
+    """Bounded textual comparison, not semantic trigger/complexity analysis.
+
+    Never infer input dimensions from arbitrary stdin, and never award a verdict
+    from model metadata. Remember only recent attempted checking families.
+    """
+    attempts=[o for o in outcomes if o.get("check_attempt")]
+    if not attempts:
+        return ""
+    plan=state.get("last_test_plan",{})
+    hypothesis=state.get("last_hypothesis","")
+    def norm(text):
+        return " ".join(text.casefold().split()) if isinstance(text,str) else ""
+    family=norm(plan.get("test_family",""))
+    previous=state.get("recent_test_plans",[])
+    repeated=False
+    for row in previous:
+        old=row.get("plan",{})
+        same_hypothesis=bool(norm(hypothesis) and norm(hypothesis)==norm(row.get("hypothesis","")))
+        same_trigger=all(norm(plan.get(k,"")) and norm(plan[k])==norm(old.get(k,""))
+                         for k in ("fault_line","failure_type","trigger"))
+        if (same_hypothesis or same_trigger) and (not family or family==norm(old.get("test_family",""))):
+            repeated=True
+            break
+    state["recent_test_plans"]=(previous+[{"hypothesis":hypothesis,"plan":dict(plan)}])[-4:]
+    notes=[]
+    if any(o.get("generator_assertion_failed") for o in attempts):
+        notes.append("Generator assertion failed; its tests were not run. Repair the boundary or choose a legal trigger.")
+    if plan.get("failure_type")=="complexity" and any(o.get("tested") for o in attempts):
+        notes.append("If only tiny cases were checked, next use legal boundary/large sizes and a worst-case structure.")
+    if repeated:
+        notes.append("Repeated hypothesis without a new test_family; change the input family or approach.")
+    return " ".join(notes)

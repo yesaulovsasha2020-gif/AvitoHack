@@ -3,6 +3,28 @@ import json
 import re
 
 
+# Optional advisory metadata, never tool arguments or a judge verdict.
+PLAN_FIELDS = {"fault_line": 100, "failure_type": 16, "trigger": 180, "test_family": 180}
+FAILURE_TYPES = {"logic", "runtime", "complexity"}
+
+
+def test_plan(action):
+    """Bound the four optional fields without rejecting legacy tool actions."""
+    result = {}
+    for key, limit in PLAN_FIELDS.items():
+        value = action.get(key)
+        if key == "fault_line" and type(value) is int and 0 < value <= 1000000:
+            value = str(value)
+        if not isinstance(value, str):
+            continue
+        value = " ".join(value.split())
+        if key == "failure_type" and value not in FAILURE_TYPES:
+            continue
+        if value:
+            result[key] = value[:limit]
+    return result
+
+
 def completion_content(response):
     """Extract optional completion fields without indexing absent choices."""
     choices=getattr(response,"choices",None)
@@ -51,20 +73,23 @@ def parse_action(content):
         raise ValueError("hypothesis must be a string")
     if "finish" in action and type(action["finish"]) is not bool:
         raise ValueError("finish must be boolean")
+    plan = test_plan(action)
+    action = {k:v for k,v in action.items() if k not in PLAN_FIELDS}
+    action.update(plan)
     if action.get("finish") is True:
-        if set(action) - {"finish", "hypothesis"}:
+        if set(action) - ({"finish", "hypothesis"} | PLAN_FIELDS.keys()):
             raise ValueError("finish cannot be combined with tool calls")
         return dict(action, _protocol_repairs=repairs)
     calls = action.get("calls")
     if not isinstance(calls, list) or not 1 <= len(calls) <= 3:
         raise ValueError("calls must be an array of 1..3 objects")
     if calls == ["generate_and_test"] and isinstance(action.get("code"), str):
-        if set(action) - {"hypothesis", "calls", "code"}:
+        if set(action) - ({"hypothesis", "calls", "code"} | PLAN_FIELDS.keys()):
             raise ValueError("ambiguous generator arguments")
         calls = [{"tool": "generate_and_test", "args": {"code": action["code"]}}]
         action = {k: v for k, v in action.items() if k != "code"}
         repairs.append("normalized_generator_call")
-    if set(action) - {"hypothesis", "calls", "finish"}:
+    if set(action) - ({"hypothesis", "calls", "finish"} | PLAN_FIELDS.keys()):
         raise ValueError("unexpected root fields; put tool arguments inside args")
     normalized = []
     for i, call in enumerate(calls):
@@ -86,6 +111,11 @@ def parse_action(content):
 def contract(tool_names):
     return {"required": ["hypothesis", "calls"],
             "hypothesis": "specific suspected line/invariant and predicted failure",
+            "optional_test_plan": {
+                "fault_line": "line or short code region",
+                "failure_type": "logic|runtime|complexity",
+                "trigger": "concrete condition, including numeric boundary if relevant",
+                "test_family": "input structure and size range that reach the trigger"},
             "calls": {"min": 1, "max": 3, "item": {"tool": sorted(tool_names), "args": "object"}},
             "finish_alternative": {"finish": True, "hypothesis": "reason"},
             "example_shape": {"hypothesis": "Inspect the remaining search budget", "calls": [

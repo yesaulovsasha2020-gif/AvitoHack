@@ -5,10 +5,10 @@ import time
 from .session import TOOLS, dump, trace_append
 from .quota import Quota, QuotaExceeded
 from . import model
-from .protocol import parse_action, contract, completion_content
+from .protocol import parse_action, contract, completion_content, test_plan
 from .api_errors import error_info
 from .feedback import compact_attempt, compact_result
-from .search_state import observation,record_round,procedures
+from .search_state import observation,record_round,procedures,plan_feedback
 
 SYSTEM = Path(__file__).with_name("QWEN_PROMPT.txt").read_text(encoding="utf-8")
 
@@ -50,6 +50,8 @@ def messages(session,feedback=None,*,allow_rag=True,allow_coverage=True,allow_di
         # Avoid repeating complete tool results in the request.
         content.pop("recent",None)
     content["failed_hypotheses"]=session.state.get("failed_hypotheses",[])[-2:]
+    if session.state.get("last_test_plan"):
+        content["last_test_plan"]=session.state["last_test_plan"]
     selected=procedures(context["problem"],tools)
     if selected:
         content["search_procedures"]=selected
@@ -211,6 +213,10 @@ def run_loop(session,*,quota=None,chat=None,max_rounds=10,max_tokens=1200,
             trace_append(session.state_path.parent/"rounds.jsonl",{
                 "round":next_round,"protocol_repairs":action["_protocol_repairs"]})
         session.state["last_hypothesis"]=str(action.get("hypothesis",""))[:500]
+        session.state["last_test_plan"]=test_plan(action)
+        if session.state["last_test_plan"]:
+            trace_append(session.state_path.parent/"rounds.jsonl",{
+                "round":next_round,"test_plan":session.state["last_test_plan"],"advisory":True})
         session.state.pop("protocol_feedback",None)
         if hasattr(session,"live_log"):
             session.live_log(f"[{session.id}] hypothesis: {session.state['last_hypothesis']}")
@@ -251,6 +257,12 @@ def run_loop(session,*,quota=None,chat=None,max_rounds=10,max_tokens=1200,
                     "hypothesis":session.state["last_hypothesis"],"outcomes":outcomes})
                 session.state["failed_hypotheses"]=session.state["failed_hypotheses"][-4:]
                 session.state["stalled_rounds"]=0 if batch_used else session.state.get("stalled_rounds",0)+1
+            # The plan is advisory: no dispatch/validator/quota changes.
+            note=plan_feedback(session.state,outcomes)
+            if note:
+                feedback=" ".join(x for x in (note,feedback) if x)
+            if not hasattr(session,"benchmark_context") and any(o.get("tested") for o in outcomes):
+                feedback="No failure confirmed on these inputs. They do not disprove the entire hypothesis. "+(feedback or "")
             if feedback:
                 session.state["protocol_feedback"]=feedback
             external=session.problem.get("judge_mode")=="external"

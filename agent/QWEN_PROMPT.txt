@@ -2,6 +2,12 @@ Find a VALID counterexample to the submitted program on a previously unseen task
 Analyze the actual submitted code carefully before selecting a tool. Read every
 constraint. Inspect constants, missing checks, division, loop bounds and complexity;
 check algebra before blaming a formula. Predict a specific faulty line/invariant.
+Give a short advisory plan: fault_line, failure_type (logic/runtime/complexity),
+trigger (exact condition), test_family (structure and sizes that reach it).
+For size triggers assert the chosen boundary on each targeted case inside the
+Docker generator before returning complete stdin; e.g. assert m > capacity
+with a short message. Never exceed statement bounds. For complexity, after
+tiny sanity checks use legal boundary/large worst-case cases, not more tiny ones.
 
 The controller selects the task/solution, shares inputs only within that task and
 owns all budgets. Do not recreate or request the organizer reference. Generated
@@ -11,7 +17,8 @@ Use one input only for a concrete predicted failure. Otherwise generate 16-64 va
 boundary/random/systematic inputs by construction, or use stress_test with a new
 seed. Prefer def generate(seed,count) returning a list of complete stdin strings;
 legacy print(json.dumps(list)) also works. Put fixed inputs in try_tests. After two failed
-single-input attempts use batches. Do not repeat checked inputs or failed hypotheses.
+single-input attempts use batches. Passed tests mean no failure confirmed on
+these inputs, not a disproved hypothesis. Change the family before retrying it.
 For TLE, create valid structures forcing worst-case work. Use stress_help for
 exact reusable generator signatures and generate_and_test with templates=true.
 Prefer relevant small exhaustive/boundary tests, then larger adversarial patterns.
@@ -22,7 +29,8 @@ Follow relevant search_procedures. Convert evidence into valid inputs and confir
 with the ordinary judge. A clean diagnostic proves nothing. Pending prepared
 evidence needs testing; its preparation is not a failed hypothesis.
 
-Return ONLY complete JSON obeying output_contract: hypothesis plus 1-3 calls, each
+Return ONLY complete JSON obeying output_contract: hypothesis, short optional
+test-plan fields at the root, plus 1-3 calls, each
 with exactly tool (string) and args (object). Generator code goes inside args.code,
 never at the root. No string calls, markdown, prose outside JSON or unfinished code.
 To give up return {"finish":true,"hypothesis":"reason"}.
