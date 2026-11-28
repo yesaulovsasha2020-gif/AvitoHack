@@ -168,6 +168,11 @@ class Session:
         if supported is not None:
             profiles=[p for p in (profiles or []) if not (set(p)-set(supported))]
             replay_sizes=[x for x in replay_sizes if x is None or "size" in supported]
+        if getattr(self,"adaptive_enabled",False):
+            plan=self.state.get("last_test_plan",{})
+            meta["author"]={"role":getattr(self,"role",None) or "main","solution":self.id,
+                            "round":self.state.get("rounds",0),
+                            "family":str(plan.get("test_family") or self.state.get("last_hypothesis",""))[:160]}
         if profiles:
             meta["profiles"]=profiles
         if mode is not None:
@@ -622,6 +627,19 @@ class Session:
             result=self._batch([{"stdin":s} for s in generated],args.get("stop_on_hit",True),name,start,generation=info)
             result["generation"]={k:v for k,v in info.items() if k!="normalized_source"}
             self._remember_generator(code,info,result,templates,args.get("seed",0),args.get("size"),replay_sizes,schedule,args.get("mode"))
+            if getattr(self,"adaptive_enabled",False) and result.get("counts",{}).get("valid"):
+                source=info.get("normalized_source",code)
+                supported=info.get("supported_profiles")
+                specs=schedule or [{k:args[k] for k in ("mode","size") if k in args}]
+                if supported is not None:
+                    specs=[p for p in specs if not (set(p)-set(supported))]
+                proposal={"source":source,"templates":templates,"schedule":specs,
+                          "seed":(args.get("seed",0)+max(1,args.get("count",64)))%(2**31)}
+                # A partially valid batch may still be a promising new
+                # family. Only the adaptive pool sees it; reusable-generator
+                # trust and the ordinary judge remain unchanged.
+                pending=getattr(self,"background_proposals",[])
+                self.background_proposals=(pending+[proposal])[-3:]
             return result
         if name=="run_solution":
             return self._run_solution(self._input(args))

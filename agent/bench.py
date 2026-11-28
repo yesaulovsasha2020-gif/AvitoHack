@@ -35,7 +35,7 @@ DEFAULTS=dict(task_output=TASK_OUTPUT_DEFAULT,task_input=TASK_INPUT_DEFAULT,task
               solution_output=6000,setup_rounds=2,first_rounds=1,max_rounds=6,
               max_tokens=1600,random_tests=128,batch=32,bootstrap_tests=24,
               rag_tests=24,auto_seconds=180,max_tests=192,max_calls=40,
-              max_time=240,parallel_search=False,parallel_llms=2,task_seconds=360,finalize_seconds=30,background_tests=5000,background_batch=4,rag=True,coverage=True,diagnostics=True,json_mode=True,compact_tools=False,stop_on_candidate=True,shared_triage=True)
+              max_time=240,parallel_search=False,parallel_llms=2,task_seconds=360,finalize_seconds=30,background_tests=5000,background_batch=4,rag=True,coverage=True,diagnostics=True,json_mode=True,compact_tools=False,stop_on_candidate=True,shared_triage=True,adaptive_search=True)
 
 STRESS_TOOL=REUSE_TOOL
 
@@ -65,8 +65,8 @@ def config_for(tasks,targets,manifest,trust,**opts):
             and cfg["random_tests"]<=5000 and cfg["max_tests"]<=10000
             and cfg["max_calls"]<=1000 and cfg["max_time"]<=3600 and cfg["auto_seconds"]<=3600):
         raise ValueError("inconsistent benchmark limits")
-    if type(cfg["shared_triage"]) is not bool:
-        raise ValueError("invalid shared_triage")
+    if type(cfg["shared_triage"]) is not bool or type(cfg["adaptive_search"]) is not bool:
+        raise ValueError("invalid shared_triage/adaptive_search")
     if type(cfg["parallel_search"]) is not bool or not 1<=cfg["parallel_llms"]<=2 or not 30<=cfg["task_seconds"]<=3600 or not 1<=cfg["finalize_seconds"]<cfg["task_seconds"] or not 1<=cfg["background_tests"]<=10000 or not 1<=cfg["background_batch"]<=16:
         raise ValueError("invalid parallel search limits")
     retrieval_snapshot=None
@@ -216,6 +216,7 @@ def session_for(root,task,sid,cfg,mode,deadline,*,store=None,role=None):
           max_time=max(cfg["auto_seconds"],cfg["task_seconds"]) if auto and background else cfg["auto_seconds"] if auto else cfg["max_time"],store=store,role=role)
     s.skip_solved=True
     s.parallel_enabled=cfg.get("parallel_search",False)
+    s.adaptive_enabled=s.parallel_enabled and cfg.get("adaptive_search",True)
     s.compact_tools=cfg.get("compact_tools",False)
     s.skip_candidates=cfg["stop_on_candidate"]
     s.hard_deadline=deadline
@@ -513,6 +514,20 @@ def setup(root,task,cfg,state,quota,request,deadline,notify=print,*,parallel=Non
                          and "checker" not in task.supplied and "checker" not in s.generated
                          and s.generated.get("comparison")!="tokens")
         need_generator=bool(cfg["random_tests"] and not (folder(root,pid)/"generator.py").exists())
+        # Keep judge preparation mandatory. A task with a trusted judge
+        # and a single residual target needs source analysis, not a generic
+        # paid generator. With multiple targets allow one optional setup.
+        adaptive_setup=bool(parallel and cfg.get("adaptive_search",True))
+        if adaptive_setup and need_generator and not (need_validator or need_comparison):
+            left=len(remaining(root,task,cfg,parallel.store))
+            reason=("one_remaining_target" if left<=1 else
+                    "optional_attempt_used" if state.get("optional_generator_attempts",0)>=1 else
+                    "low_time" if deadline-time.monotonic()<45 else None)
+            if reason:
+                need_generator=False
+                state["generator_setup_skipped"]=reason
+                save_state(root,pid,state)
+                event(root,pid,"generator_setup_skipped",reason=reason)
         if not (need_validator or need_generator or need_comparison):
             break
         msgs=setup_prompt(task,s,need_validator,need_generator,need_comparison,state.get("setup_feedback"))
@@ -542,6 +557,8 @@ def setup(root,task,cfg,state,quota,request,deadline,notify=print,*,parallel=Non
         usage=getattr(response,"usage",None)
         sq.settle(key,usage)
         state["setup_rounds"]=next_round
+        if adaptive_setup and need_generator and not (need_validator or need_comparison):
+            state["optional_generator_attempts"]=state.get("optional_generator_attempts",0)+1
         state.pop("setup_api_error",None)
         save_state(root,pid,state)
         content,finish_reason=completion_content(response)
@@ -762,7 +779,23 @@ def _process_task(root,task,cfg,quota,request,deadline,notify,*,round_ceiling=No
                             state.update(stage="done",finished=True,stop_reason="task_budget")
                             save_state(root,pid,state)
                             return "complete"
-            if remaining(root,task,cfg,parallel.store if parallel else None) and round_ceiling is not None and round_ceiling<cfg["max_rounds"]:
+            left=remaining(root,task,cfg,parallel.store if parallel else None)
+            if parallel and cfg.get("adaptive_search",True) and left:
+                # Do not revisit a task on many empty scheduler passes once
+                # every primary session is blocked or explicitly finished.
+                viable=False
+                for target_id in left:
+                    if target_id in state["blocked_solutions"]:
+                        continue
+                    target=session_for(root,task,target_id,cfg,"qwen",deadline,store=parallel.store)
+                    if (not target.state["finished"] and target.available()
+                            and search_rounds(root,target_id)<cfg["max_rounds"]):
+                        viable=True;break
+                if not viable:
+                    state.update(stage="done",finished=True,stop_reason="no_eligible_primary")
+                    save_state(root,pid,state)
+                    break
+            if left and round_ceiling is not None and round_ceiling<cfg["max_rounds"]:
                 state["completed_ceiling"]=round_ceiling
                 save_state(root,pid,state)
                 return "slice_complete"
@@ -795,6 +828,7 @@ def process_task(root,task,cfg,quota,request,deadline,notify,*,round_ceiling=Non
     parallel.sync()
     start=time.monotonic()
     used=parallel.state.get("elapsed_s",0.0)
+    before=len(parallel.remaining())
     end=min(deadline,start+max(0,cfg["task_seconds"]-used))
     parallel.deadline=parallel.search_deadline(start,end)
     if not auto_prepass and parallel.deadline-start>15 and not read_state(root,task.id)["finished"]:
@@ -807,8 +841,17 @@ def process_task(root,task,cfg,quota,request,deadline,notify,*,round_ceiling=Non
                              round_ceiling=round_ceiling,auto_prepass=auto_prepass,parallel=parallel)
         state=read_state(root,task.id)
         if not auto_prepass and (state["finished"] or result in ("quota_exceeded","api_error","deadline")):
-            parallel.tail()
+            # Extra adaptive search is allowed only after normal successful
+            # completion, never after quota/API/deadline/interruption.
+            parallel.tail(request=bounded if result=="complete" and
+                          state.get("stop_reason") not in ("task_budget","task_deadline") else None)
             parallel.finalize(end)
+            if not parallel.remaining():
+                state=read_state(root,task.id)
+                state.update(stage="done",finished=True,stop_reason="all_targets_have_tests")
+                save_state(root,task.id,state)
+            if parallel.api_error and result=="complete":
+                result="api_error"
         if result=="deadline" and end<deadline:
             state=read_state(root,task.id)
             state.update(stage="done",finished=True,stop_reason="task_deadline")
@@ -818,7 +861,19 @@ def process_task(root,task,cfg,quota,request,deadline,notify,*,round_ceiling=Non
     finally:
         if auto_prepass:
             parallel.sync()
-        parallel.state["elapsed_s"]=used+time.monotonic()-start
+        elapsed=time.monotonic()-start
+        parallel.state["elapsed_s"]=used+elapsed
+        if not auto_prepass and cfg.get("adaptive_search",True):
+            left=parallel.remaining()
+            evidence=0
+            for sid in left:
+                for path in (root/"sessions"/"qwen"/sid/"state.json",
+                             root/"sessions"/"qwen"/sid/"roles"/"quick"/"state.json"):
+                    if path.exists() and json.loads(path.read_text()).get("pending_evidence"):
+                        evidence+=1
+                        break
+            parallel.state["last_paid_slice"]={"closed":max(0,before-len(left)),
+                "remaining":len(left),"seconds":round(elapsed,3),"pending_evidence":evidence}
         parallel.save()
 
 
@@ -1185,17 +1240,27 @@ def execute(root,tasks,cfg,quota,*,wall_seconds=3600,chat=None,notify=print):
             # Each task retains its own state; resume reuses received rounds.
             ceilings=[cfg["first_rounds"]]+list(range(cfg["first_rounds"]+1,cfg["max_rounds"]+1))
             for ceiling in ceilings:
-                event(root,"-","scheduler_pass",ceiling=ceiling)
-                for pid in cfg["targets"]:
+                order=list(cfg["targets"])
+                if controllers and cfg.get("adaptive_search",True) and ceiling>cfg["first_rounds"]:
+                    from .adaptive import task_priority
+                    rank={pid:i for i,pid in enumerate(order)}
+                    order.sort(key=lambda pid:task_priority(controllers[pid].state.get("last_paid_slice",{}),rank[pid]))
+                event(root,"-","scheduler_pass",ceiling=ceiling,order=order)
+                for pid in order:
                     if time.monotonic()>=deadline:
                         stop="deadline"
                         break
+                    task_state=read_state(root,pid)
+                    if task_state["finished"] or task_state.get("completed_ceiling",0)>=ceiling:
+                        continue
                     notify(f"Task {pid} (round ceiling {ceiling})")
                     result=dispatch(pid,round_ceiling=ceiling)
-                    make_report(root,tasks,cfg,quota,result)
                     if result not in ("complete","slice_complete"):
                         stop=result
                         break
+                # Full report scans all journals. Once per pass is enough;
+                # events/checks remain live after each tool and task.
+                make_report(root,tasks,cfg,quota,stop if stop!="complete" else "slice_complete")
                 if stop!="complete" or all(read_state(root,pid)["finished"] for pid in cfg["targets"]):
                     break
         except KeyboardInterrupt:
@@ -1249,6 +1314,7 @@ def cli(argv=None):
             a.add_argument("--parallel-search",action="store_true",help="overlap background stress with Qwen roles; new run required")
             a.add_argument("--strict-only",action="store_true",help="do not stop on provisional candidates")
             a.add_argument("--no-shared-triage",action="store_true",help="use separate initial requests instead of one shared first look")
+            a.add_argument("--no-adaptive-search",action="store_true",help="disable adaptive generator/budget policy in parallel search")
         if name=="run":
             a.add_argument("--wall-seconds",type=int,default=3600)
             a.add_argument("--export",action="store_true")
@@ -1278,7 +1344,7 @@ def cli(argv=None):
     if a.cmd in ("plan","run"):
         opts={k:getattr(a,k) for k,v in DEFAULTS.items() if type(v) is int}
         opts.update(rag=not a.no_rag,coverage=not a.no_coverage,diagnostics=not a.no_diagnostics,
-                    json_mode=not a.text_protocol,compact_tools=a.compact_tools,parallel_search=a.parallel_search,stop_on_candidate=not a.strict_only,shared_triage=not a.no_shared_triage)
+                    json_mode=not a.text_protocol,compact_tools=a.compact_tools,parallel_search=a.parallel_search,stop_on_candidate=not a.strict_only,shared_triage=not a.no_shared_triage,adaptive_search=not a.no_adaptive_search)
         if a.run_input_budget or a.run_output_budget:
             if not (1<=a.run_input_budget<=450000 and 1<=a.run_output_budget<=500000):
                 p.error("specify both explicit run budgets (input 1..450000, output 1..500000)")

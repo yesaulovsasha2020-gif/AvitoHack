@@ -90,18 +90,18 @@ def families(samples):
     return result
 
 
-def next_cases(items,cursor,limit):
+def next_cases(items,cursor,limit,*,skip_slots=()):
     """Round robin ranks; return exact continuation after each unique proposal."""
-    if not items:
+    if not items or len(skip_slots)>=len(items):
         return [],cursor,True
-    end=max(f.count for f in items)*len(items)
+    end=max(f.count for i,f in enumerate(items) if i not in skip_slots)*len(items)
     result=[]
     seen=set()
     while cursor<end and len(result)<limit:
         rank,slot=divmod(cursor,len(items))
         cursor+=1
         f=items[slot]
-        if rank>=f.count:
+        if slot in skip_slots or rank>=f.count:
             continue
         value=f.case(rank)
         if value not in seen:

@@ -14,6 +14,7 @@ from evaluation.storage import RunStore,atomic_bytes,SCORING
 from .generator import generate,profiles
 from .session import dump,trace_append
 from .exhaustive import families,next_cases,overlap_chat
+from . import adaptive
 
 
 class ParallelTask:
@@ -27,6 +28,12 @@ class ParallelTask:
             'counts':{},'turn':0,'finalized':False}
         self.store=store if store is not None else RunStore(root)
         self.sessions={};self.items=None;self.api_error=False;self.deadline=0
+        self.adaptive=cfg.get('adaptive_search',True)
+        if self.adaptive:
+            for k,v in (('source_meta',{}),('retired',{}),('queued',[]),('finite_families',{}),
+                        ('finite_attempted',0),('refresh_requests',0),('last_refresh_at',0),
+                        ('generator_errors',0),('source_progress',{})):
+                self.state.setdefault(k,v)
 
     def save(self):
         atomic_bytes(self.path,(dump(self.state)+'\n').encode())
@@ -63,20 +70,75 @@ class ParallelTask:
                 s.read_revision(shared['judge_revision']);s.state.update(shared);s.save()
         return s
 
-    def register(self,source,templates=True,schedule=None):
+    def _record_event(self,kind,**data):
+        trace_append(self.folder/'background.jsonl',{'family':'controller','event':kind,**data})
+
+    def _retire(self,h):
+        rows={k:p for k,p in self.state['profiles'].items() if p['source']==h}
+        archive=self.state['retired'].setdefault(h,{'profiles':{}})
+        archive['meta']=self.state['source_meta'].pop(h,{})
+        archive['profiles'].update(rows)
+        archive['progress']=self.state['source_progress'].pop(h,{})
+        for k in rows:del self.state['profiles'][k]
+        self.state['sources'].remove(h)
+        self._record_event('generator_retired',source=h,
+            reasons=sorted({p.get('stopped') or 'replaced' for p in rows.values()}))
+
+    def register(self,source,templates=True,schedule=None,*,author=None,seed=0):
         h=digest(source);changed=False
+        specs=profiles(schedule) or [{}]
+        if self.adaptive and h in self.state['retired']:
+            # A different explicit size/mode is new work, but observing the
+            # old setup/source must not revive already retired profiles.
+            spent=self.state['retired'][h]['profiles']
+            specs=[spec for spec in specs if digest(dump([h,spec,templates])) not in spent]
+            if not specs:return False
         if h not in self.state['sources']:
-            if len(self.state['sources'])>=3:return
+            if len(self.state['sources'])>=adaptive.MAX_ACTIVE_SOURCES:
+                if not self.adaptive:return False
+                victim=adaptive.source_victim(self.state)
+                if victim is None:
+                    if not any(x['source']==h for x in self.state['queued']):
+                        atomic_bytes(self.folder/'generators'/(h+'.py'),source.encode())
+                        queue=self.state['queued']
+                        queue.append({'source':h,'templates':templates,'schedule':specs,
+                                      'author':author or {},'seed':seed})
+                        self.state['queued']=queue[-adaptive.MAX_QUEUED_SOURCES:]
+                        self._record_event('generator_queued',source=h,author=author or {})
+                        self.save()
+                    return False
+                self._retire(victim)
             atomic_bytes(self.folder/'generators'/(h+'.py'),source.encode())
             self.state['sources'].append(h);changed=True
-        for spec in profiles(schedule) or [{}]:
+            if self.adaptive:
+                self.state['source_meta'][h]=author or {}
+                self.state['queued']=[x for x in self.state['queued'] if x['source']!=h]
+                self._record_event('generator_registered',source=h,author=author or {},profiles=specs)
+        for spec in specs:
             key=digest(dump([h,spec,templates]))
             if key not in self.state['profiles']:
                 if sum(p['source']==h for p in self.state['profiles'].values())>=8:break
                 changed=True
+                meta=self.state.get('source_meta',{}).get(h,{})
                 self.state['profiles'][key]={'source':h,'params':spec,'templates':templates,
-                     'seed':0,'smoke':0,'steps':0,'counts':{},'stopped':None}
+                     'seed':seed%(2**31),'smoke':0,'steps':0,'counts':{},'stopped':None,
+                     **({'family':meta.get('family','')} if self.adaptive else {})}
         if changed:self.save()
+        return changed
+
+    def _promote(self):
+        if not self.adaptive or not self.state['queued']:return
+        if len(self.state['sources'])>=adaptive.MAX_ACTIVE_SOURCES and not adaptive.source_victim(self.state):
+            return
+        item=self.state['queued'][0];h=item['source']
+        try:
+            source=(self.folder/'generators'/(h+'.py')).read_text()
+            if digest(source)!=h:raise ValueError('source corrupted')
+        except (OSError,ValueError):
+            self.state['queued'].pop(0);self.save();return
+        self.register(source,item['templates'],item['schedule'],author=item['author'],seed=item['seed'])
+        self.state['queued']=[x for x in self.state['queued'] if x['source']!=h]
+        self.save()
 
     def observe(self,session=None):
         path=self.folder/'generator.py'
@@ -85,25 +147,59 @@ class ParallelTask:
             meta=json.loads(meta_path.read_text()) if meta_path.exists() else {}
             source=path.read_text()
             if meta.get('sha256',digest(source))==digest(source):
-                self.register(source,schedule=meta.get('profiles'))
+                self.register(source,schedule=meta.get('profiles'),author={'role':'setup','family':'initial'},
+                              seed=2 if self.adaptive else 0)
         if session:
+            # Consume proposals from this response, even if a partially valid
+            # batch did not qualify as a generally reusable saved generator.
+            proposals=getattr(session,'background_proposals',[])
+            session.background_proposals=[]
+            plan=session.state.get('last_test_plan',{})
+            author={'role':getattr(session,'role',None) or 'main','solution':session.id,
+                    'round':session.state.get('rounds',0),
+                    'family':str(plan.get('test_family') or session.state.get('last_hypothesis',''))[:160]}
+            if self.adaptive:
+                for proposal in proposals:
+                    self.register(proposal['source'],proposal['templates'],proposal['schedule'],
+                                  author=author,seed=proposal['seed'])
             saved=session._saved_generator()
             if saved:
                 meta,source=saved
                 self.register(source,meta['templates'],meta.get('profiles') or
-                              [{k:meta[k] for k in ('mode','size') if meta.get(k) is not None}])
+                              [{k:meta[k] for k in ('mode','size') if meta.get(k) is not None}],
+                              author=meta.get('author',author),
+                              seed=(meta['seed']+max(1,meta['checked_valid'])) if self.adaptive else 0)
+        self._promote()
 
     def summary(self):
+        if not self.adaptive:
+            return {'attempted':self.state['attempted'],'counts':self.state['counts'],
+                    'generators':len(self.state['sources']),
+                    'profiles':[{'id':k[:12],'requested':p['params'],'steps':p['steps'],
+                                 'counts':p['counts'],'stopped':p['stopped']}
+                                for k,p in self.state['profiles'].items()]}
+        rows=list(self.state['profiles'].items())
+        # Bound prompt feedback: representative active/failed families rather
+        # than every source, every test and every retired profile.
+        active=[(k,p) for k,p in rows if not p.get('stopped')]
+        stopped=[(k,p) for k,p in rows if p.get('stopped')]
+        retired=[(k,p) for source in self.state['retired'].values()
+                 for k,p in source['profiles'].items()]
+        selected=sorted(active,key=lambda kv:(-len(kv[1].get('hits',[])),-kv[1].get('steps',0)))[:2]
+        selected+=(stopped+retired)[-3:]
         return {'attempted':self.state['attempted'],'counts':self.state['counts'],
-                'generators':len(self.state['sources']),
-                'profiles':[{'id':k[:12],'requested':p['params'],'steps':p['steps'],
-                             'counts':p['counts'],'stopped':p['stopped']}
-                            for k,p in self.state['profiles'].items()]}
+                'generators':len(self.state['sources']),'active_profiles':len(active),
+                'retired_generators':len(self.state['retired']),
+                'queued_generators':len(self.state['queued']),
+                'refresh_reason':adaptive.refresh_reason(self.state),
+                'refresh_requests':self.state['refresh_requests'],
+                'profiles':[adaptive.compact_profile(k,p) for k,p in selected]}
 
     def step(self):
         from .bench import task_samples
+        started=time.monotonic()
         if (self.state['attempted']>=self.cfg['background_tests'] or
-            time.monotonic()>=self.deadline or not self.remaining()):return False
+            started>=self.deadline or not self.remaining()):return False
         runner=next((self.session(sid) for sid in self.remaining() if self.session(sid).available()),None)
         if runner is None:return False
         if hasattr(runner,'generated') and not (self.task.supplied.get('validator') or runner.generated.get('validator')):
@@ -113,34 +209,64 @@ class ParallelTask:
         self.state['turn']+=1
         family=None
         pending=self.state.get('pending')
+        finite_available=not self.state.get('finite_complete') and (
+            not self.adaptive or self.state['finite_attempted']<adaptive.FINITE_LIMIT)
         if pending:
             label=pending['label']
             family=self.state['profiles'].get(pending.get('profile'))
             cases=[self.store.read_input(self.task.id,h) for h in pending['inputs']]
-        elif active and (self.state['turn']%3 or self.state.get('finite_complete')):
-            # Visit every new family early, including a declared large profile.
-            key,p=min(active,key=lambda kv:(kv[1]['steps'],kv[0]))
-            source=(self.folder/'generators'/(p['source']+'.py')).read_text()
-            if digest(source)!=p['source']:
-                p['stopped']='source_corrupted';self.save();return True
-            count=1 if p['smoke']<2 or p['params'].get('mode')=='stress' else self.cfg['background_batch']
+        elif active and (not finite_available or self.state['turn']%(5 if self.adaptive else 3)):
+            # Explore distinct families and seeds; stop spending on fixed
+            # prefixes while preserving the original per-task limits.
+            key,p=min(active,key=adaptive.priority if self.adaptive else lambda kv:(kv[1]['steps'],kv[0]))
+            try:
+                source=(self.folder/'generators'/(p['source']+'.py')).read_text()
+                if digest(source)!=p['source']:raise ValueError('source corrupted')
+            except (OSError,ValueError):
+                p['stopped']='source_corrupted'
+                if self.adaptive:
+                    self.state['generator_errors']+=1
+                    self._record_event('generator_stopped',profile=key,reason=p['stopped'])
+                self.save();return True
+            if self.adaptive:
+                count=1 if p['params'].get('mode')=='stress' else min(self.cfg['background_batch'],4) if p['smoke']<2 else self.cfg['background_batch']
+                if p.get('checked') and p.get('elapsed_s',0)/p['checked']>2:count=min(count,2)
+                if self.deadline-time.monotonic()<10:count=min(count,1)
+            else:
+                count=1 if p['smoke']<2 or p['params'].get('mode')=='stress' else self.cfg['background_batch']
             count=min(count,self.cfg['background_tests']-self.state['attempted'],runner.budget()['tests_left'])
-            cases,info=generate(source,p['seed'],count,templates=p['templates'],**p['params'])
-            p['seed']+=1;p['steps']+=1;family=p
+            seed=p['seed']
+            cases,info=generate(source,seed,count,templates=p['templates'],**p['params'])
+            p['seed']=(seed+(max(1,count) if self.adaptive else 1))%(2**31)
+            p['steps']+=1;family=p
             if cases is None:
                 p['stopped']='generator_error';p['error']={k:info[k] for k in ('reason','line','error_type') if k in info}
+                if self.adaptive:
+                    self.state['generator_errors']+=1
+                    adaptive.record(p,{},0,time.monotonic()-started,error=p['error'])
+                    self._record_event('generator_stopped',profile=key,reason=p['stopped'],error=p['error'])
                 self.save();return True
+            if self.adaptive:
+                produced=info.get('produced',len(cases))
+                unique=info.get('unique',len(set(cases)))
+                if type(produced) is int and type(unique) is int and 0<=unique<=produced<=64:
+                    p['raw_generated']=p.get('raw_generated',0)+produced
+                    p['raw_duplicates']=p.get('raw_duplicates',0)+produced-unique
             label=key[:12]
             pending={'label':label,'profile':key}
-        else:
+        elif finite_available:
             if self.items is None:self.items=families(task_samples(self.task))
-            found,end,complete=next_cases(self.items,self.state['finite_cursor'],1)
+            skip={int(k) for k,v in self.state.get('finite_families',{}).items() if v.get('stopped')} if self.adaptive else set()
+            found,end,complete=next_cases(self.items,self.state['finite_cursor'],1,skip_slots=skip)
             if not found:
                 self.state['finite_cursor']=end;self.state['finite_complete']=complete
                 self.save()
                 return bool(active)
             cases=[text for _,text in found];label='finite'
             pending={'label':label,'cursor_after':end,'complete':complete}
+            if self.adaptive:pending['finite_slot']=str((found[0][0]-1)%len(self.items))
+        else:
+            return False
         # Persist the exact unprocessed suffix before judging. An interrupted
         # batch resumes its inputs, not the next seed or a skipped cursor.
         pending['inputs']=[self.store.save_input(self.task.id,s) for s in dict.fromkeys(cases)]
@@ -149,29 +275,65 @@ class ParallelTask:
         self.save()
         if time.monotonic()>=self.deadline:
             self.save();return False
+        previous_stage=runner.benchmark_stage
         runner.benchmark_stage='background:'+label
-        result=runner.call('try_tests',{'inputs':[{'stdin':s} for s in cases],'stop_on_hit':False},origin='auto')
+        try:
+            result=runner.call('try_tests',{'inputs':[{'stdin':s} for s in cases],'stop_on_hit':False},origin='auto')
+        finally:
+            runner.benchmark_stage=previous_stage
         counts=result.get('counts',{})
         checked=min(len(cases),result.get('checked',0))
         self.state['attempted']+=checked;self.state['steps']+=1
         total=Counter(self.state['counts']);total.update(counts);self.state['counts']=dict(total)
+        hits=result.get('all_verified_solutions',[])
+        if self.adaptive and hits:
+            self.state['hit_solutions']=sorted(set(self.state.get('hit_solutions',[]))|set(hits))
         if family:
             c=Counter(family['counts']);c.update(counts);family['counts']=dict(c)
-            if (result['status'] in ('tool_error','invalid_tool_call','budget_exceeded') or
-                counts.get('invalid') or counts.get('unknown') or result.get('invalid_example')):
-                family['stopped']='invalid_or_error'
-            elif family['smoke']<2:
-                family['smoke']+=1
-            elif not counts.get('valid'):
-                family['stopped']='duplicate_only'
+            if self.adaptive:
+                invalid=result.get('invalid_example',{})
+                error={k:str(invalid[k])[:180] for k in ('reason','input_format_hint','input_id') if k in invalid}
+                elapsed=time.monotonic()-started
+                adaptive.record(family,counts,checked,elapsed,hits,error or None)
+                progress=self.state['source_progress'].setdefault(family['source'],{})
+                adaptive.record(progress,counts,checked,elapsed,hits)
+                if result['status'] in ('tool_error','invalid_tool_call'):
+                    family['stopped']='invalid_or_error'
+                elif checked:
+                    family['smoke']=min(2,family['smoke']+1)
+                    family['stopped']=adaptive.stop_reason(family)
+                related=[p for p in self.state['profiles'].values() if p['source']==family['source']]
+                if adaptive.source_stopped(progress,related):
+                    for row in related:
+                        if not row.get('stopped'):row['stopped']='source_stagnation'
+                if family.get('stopped'):
+                    self._record_event('generator_stopped',profile=pending.get('profile'),reason=family['stopped'],
+                                       counts=family['counts'],hits=family.get('hits',[]))
+            else:
+                if (result['status'] in ('tool_error','invalid_tool_call','budget_exceeded') or
+                    counts.get('invalid') or counts.get('unknown') or result.get('invalid_example')):
+                    family['stopped']='invalid_or_error'
+                elif family['smoke']<2:
+                    family['smoke']+=1
+                elif not counts.get('valid'):
+                    family['stopped']='duplicate_only'
+        if self.adaptive and label=='finite' and 'finite_slot' in pending:
+            self.state['finite_attempted']+=checked
+            finite=self.state['finite_families'].setdefault(pending['finite_slot'],{})
+            c=Counter(finite.get('counts',{}));c.update(counts);finite['counts']=dict(c)
+            adaptive.record(finite,counts,checked,time.monotonic()-started,hits)
+            finite['stopped']=adaptive.finite_stop(finite)
+            if self.state['finite_attempted']>=adaptive.FINITE_LIMIT:
+                self.state['finite_complete']=True
         pending['inputs']=pending['inputs'][checked:]
         if not pending['inputs'] or (family and family['stopped']):
             if label=='finite':
                 self.state['finite_cursor']=pending['cursor_after']
-                self.state['finite_complete']=pending['complete']
+                self.state['finite_complete']=pending['complete'] or self.state.get('finite_complete',False)
             self.state.pop('pending',None)
         trace_append(self.folder/'background.jsonl',{'family':label,'origin':'auto',
-            'inputs':[digest(s) for s in cases],'status':result['status'],'counts':counts})
+            'inputs':[digest(s) for s in cases],'status':result['status'],'counts':counts,
+            **({'elapsed_s':round(time.monotonic()-started,3),'hits':hits} if self.adaptive else {})})
         self.save()
         return result.get('checked',0)>0
 
@@ -181,48 +343,95 @@ class ParallelTask:
             trace_append(self.folder/'background.jsonl',{'error':type(exc).__name__})
             return False
 
-    def tail(self):
-        while time.monotonic()<self.deadline and self.safe_step():pass
+    def _refresh_available(self):
+        return (self.adaptive and self.cfg['parallel_llms']>=2 and not self.api_error and
+                self.state['attempted']<self.cfg['background_tests'] and
+                self.state['refresh_requests']<adaptive.MAX_REFRESHES and
+                not self.state.get('adaptive_budget_blocked') and
+                self.deadline-time.monotonic()>=30 and
+                time.time()-self.state['last_refresh_at']>=20 and
+                adaptive.refresh_reason(self.state) is not None)
 
-    def quick(self,request,primary):
+    def tail(self,request=None):
+        while time.monotonic()<self.deadline and self.safe_step():pass
+        # A final chance only for an idle but still affordable target. Do not
+        # run a new model request after global failure or a task deadline.
+        if request is not None and self._refresh_available() and self.remaining():
+            if self.quick(request,None,refresh_only=True):
+                while time.monotonic()<self.deadline and self.safe_step():pass
+
+    def quick(self,request,primary,*,refresh_only=False):
         from .bench import ScopedQuota,quota_for,scope_for,task_context,read_state,search_rounds
         from .loop import run_loop
-        if self.cfg['parallel_llms']<2 or self.api_error or self.deadline-time.monotonic()<30:return
+        if self.cfg['parallel_llms']<2 or self.api_error or self.deadline-time.monotonic()<30:return False
         ids=self.remaining()
-        ceiling=getattr(self,'round_ceiling',None)
-        # Prefer untouched siblings. Never spend the first scheduled pass
-        # on a second hypothesis for the in-flight primary target.
+        ceiling=self.cfg['max_rounds'] if refresh_only else getattr(self,'round_ceiling',None)
+        primary_id=primary.id if primary is not None else None
+        self.observe()
+        reason=adaptive.refresh_reason(self.state) if self.adaptive else None
+        allow_extra=self._refresh_available()
+        if refresh_only and not allow_extra:return False
+        # Different underexplored targets are still preferred; adaptive
+        # refresh is an opportunity, not a dedicated permanent LLM role.
         if ceiling is not None:
-            ids=sorted(ids,key=lambda sid:(sid==primary.id,search_rounds(self.root,sid)))
+            ids=sorted(ids,key=lambda sid:(sid==primary_id,search_rounds(self.root,sid)))
+        task_state=read_state(self.root,self.task.id)
         for sid in ids:
             rounds=search_rounds(self.root,sid)
             if ceiling is not None:
-                if sid==primary.id:
-                    # Preserve speculative parallel search for a sole remaining
-                    # target on later passes, but not during the initial pass.
+                if sid==primary_id:
                     if ceiling<=1 or len(ids)!=1 or rounds+1>=self.cfg['max_rounds']:
                         continue
                 elif rounds>=ceiling:
                     continue
             s=self.session(sid,'qwen','quick')
-            if s.state['finished'] or s.state['rounds']>=2 or not s.available():continue
-            s.benchmark_context=task_context(self.root,self.task,self.cfg,read_state(self.root,self.task.id),sid,self.store,role='quick')
+            extra=refresh_only or s.state['finished'] or s.state['rounds']>=2
+            if not s.available() or (extra and not allow_extra):continue
+            s.benchmark_context=task_context(self.root,self.task,self.cfg,task_state,sid,self.store,role='quick')
             s.benchmark_context['parallel']=self.summary();s.min_request_seconds=15
+            if reason:
+                s.benchmark_context['adaptive_directive']={
+                    'reason':reason,
+                    'instruction':'Try a genuinely different legal family based on this code and prior failures. Use a short seed-dependent generator (4-8 complete inputs initially) or a concrete try_tests if more promising. Do not repeat retired families or rewrite the reference.'}
             base=quota_for(self.root,self.task.id,self.cfg,self.quota,sid+':quick')
             limits=dict(base.scopes)
-            limits[scope_for(self.root,self.task.id)+':quick']={
+            task_scope=scope_for(self.root,self.task.id)
+            limits[task_scope+':quick']={
                 'total':max(1,self.cfg['task_total']//3),'output':max(1,self.cfg['task_output']//3)}
+            if extra:
+                limits[task_scope+':adaptive']={
+                    'total':max(1,self.cfg['task_total']//8),
+                    'output':max(1,min(3600,self.cfg['task_output']//8))}
             q=ScopedQuota(self.quota,limits)
             def chat(msgs,**kw):
                 kw['_deadline']=min(self.deadline,time.monotonic()+30)
                 return overlap_chat(request,msgs,work=self.safe_step,**kw)
+            prior_requests=s.state.get('api_requests',0)
+            was_finished=s.state['finished']
+            if extra and was_finished:
+                s.state['finished']=False;s.save()
             result=run_loop(s,quota=q,chat=chat,max_rounds=s.state['rounds']+1,
-                max_tokens=self.cfg['max_tokens'],deadline=self.deadline,
-                allow_rag=self.cfg['rag'],allow_coverage=self.cfg['coverage'],
+                max_tokens=min(self.cfg['max_tokens'],1800) if extra else self.cfg['max_tokens'],
+                deadline=self.deadline,allow_rag=self.cfg['rag'],allow_coverage=self.cfg['coverage'],
                 allow_diagnostics=self.cfg['diagnostics'],stop_on_candidate=self.cfg['stop_on_candidate'])
+            paid=s.state.get('api_requests',0)>prior_requests
+            if extra and not paid and was_finished:
+                s.state['finished']=True;s.save()
+            if self.adaptive and paid and reason:
+                self.state['last_refresh_at']=time.time()
+                self.state['guided_requests']=self.state.get('guided_requests',0)+1
+                if extra:self.state['refresh_requests']+=1
+                self._record_event('adaptive_request',solution=sid,reason=reason,extra=extra,
+                                   status=result['status'],round=s.state['rounds'])
+                self.save()
             self.api_error=result['status']=='api_error';self.observe(s)
-            if result['status']=='quota_exceeded':continue
-            return
+            if result['status']=='quota_exceeded':
+                if self.adaptive and extra and q.blocked and ':solution:' not in q.blocked:
+                    self.state['adaptive_budget_blocked']=q.blocked;self.save()
+                    return False
+                continue
+            return paid
+        return False
 
     def wrap(self,request,session):
         session.stop_paid=lambda:self.api_error
