@@ -55,6 +55,7 @@ def messages(session,feedback=None,*,allow_rag=True,allow_coverage=True):
         content["judge"]=context["judge"]
     if hasattr(session,"benchmark_context"):
         content["task_progress"]=session.benchmark_context
+        content["failed_hypotheses"]=session.state.get("failed_hypotheses",[])[-4:]
         content["recent_attempts"]=[{"tool":r["tool"],"args":bounded(r.get("args") or {},500),
                                       "result":bounded(r["result"],900)} for r in session.trace(4)]
         # Avoid repeating complete tool results in the request.
@@ -73,7 +74,11 @@ def messages(session,feedback=None,*,allow_rag=True,allow_coverage=True):
                    "The controller chooses the next unsolved submission. Task preparation "
                    "and shared automatic tests have already been attempted. Do not recreate "
                    "a provided reference or repeat completed searches. Focus on the current solution; "
-                   "prefer systematic families, especially for complexity bugs.")
+                   "prefer systematic families, especially for complexity bugs. "
+                   "Inspect arbitrary constants, commented-out checks, missing constraint checks, "
+                   "integer division and loop bounds. Verify algebraic equivalence before blaming formulas. "
+                   "Stay within every stated input bound. If a hypothesis fails, choose another suspicious line. "
+                   "Keep hypotheses concise and return JSON immediately, with no prose before it.")
     if context["problem"].get("judge_mode")=="external":
         if hasattr(session,"benchmark_context") and "oracle" in context.get("judge",{}).get("supplied_components",[]):
             system += (
@@ -147,7 +152,7 @@ def run_loop(session,*,quota=None,chat=None,max_rounds=10,max_tokens=1200,
     """Run Qwen (or injected test backend) through exactly the manual tools."""
     quota=quota if quota is not None else Quota()
     chat=chat if chat is not None else model.chat
-    feedback=None
+    feedback=session.state.get("protocol_feedback") if hasattr(session,"benchmark_context") else None
     status="not_found"
     flags={"allow_rag":allow_rag,"allow_coverage":allow_coverage}
     if "experiment_flags" in session.state and session.state["experiment_flags"]!=flags:
@@ -180,6 +185,8 @@ def run_loop(session,*,quota=None,chat=None,max_rounds=10,max_tokens=1200,
             trace_append(session.state_path.parent/"requests.jsonl",{
                 "round":session.state["rounds"],"reservation_id":key,"max_tokens":cap,
                 "messages":request})
+        if hasattr(session,"live_log"):
+            session.live_log(f"[{session.id}] Qwen round {session.state['rounds']} (max {cap} output tokens)")
         try:
             response=chat(request,max_tokens=cap,stream=False)
         except Exception as exc:
@@ -203,21 +210,32 @@ def run_loop(session,*,quota=None,chat=None,max_rounds=10,max_tokens=1200,
             "usage": {"input":getattr(usage,"prompt_tokens",None),
                       "output":getattr(usage,"completion_tokens",None)},
             "response":raw_content[:40000] if isinstance(raw_content,str) else None})
+        if hasattr(session,"live_log"):
+            session.live_log(f"[{session.id}] Qwen tokens {getattr(usage,'prompt_tokens',None)}/{getattr(usage,'completion_tokens',None)}")
         try:
             action=parse_action(response.choices[0].message.content)
         except (ValueError,TypeError,AttributeError,IndexError):
             feedback="Invalid JSON response. Return one JSON object with calls."
+            if hasattr(session,"live_log"):
+                session.live_log(f"[{session.id}] {feedback}")
             session.state["protocol_errors"]=session.state.get("protocol_errors",0)+1
+            if hasattr(session,"benchmark_context"):
+                session.state["protocol_feedback"]=feedback
+                session.state["stalled_rounds"]=session.state.get("stalled_rounds",0)+1
             session.save()
             continue
         feedback=None
         session.state["last_hypothesis"]=str(action.get("hypothesis",""))[:500]
+        session.state.pop("protocol_feedback",None)
+        if hasattr(session,"live_log"):
+            session.live_log(f"[{session.id}] hypothesis: {session.state['last_hypothesis']}")
         session.save()
         if action.get("finish") is True:
             session.state["finished"]=True
             session.save()
             break
         batch_used=False
+        outcomes=[]
         for c in action["calls"]:
             if c["tool"] not in session.tools:
                 feedback="Unknown tool name; select a tool from the provided list."
@@ -226,12 +244,24 @@ def run_loop(session,*,quota=None,chat=None,max_rounds=10,max_tokens=1200,
                 feedback="Requested tool is disabled in this experiment."
                 continue
             result=session.call(c["tool"],c["args"],origin="model")
+            outcomes.append({"tool":c["tool"],"status":result["status"],"counts":result.get("counts")})
             if c["tool"] in ("generate_and_test","try_tests") and result.get("checked",0)>1:
                 batch_used=True
             if done() or result["status"]=="budget_exceeded":
                 break
         if not done():
-            session.state["stalled_rounds"]=0 if batch_used else session.state.get("stalled_rounds",0)+1
+            if hasattr(session,"benchmark_context"):
+                failed=session.state.setdefault("failed_hypotheses",[])
+                failed.append({"hypothesis":session.state["last_hypothesis"],"outcomes":outcomes})
+                session.state["failed_hypotheses"]=failed[-4:]
+                if outcomes:
+                    feedback=("No counterexample confirmed. Change the hypothesis instead of repeating it. "
+                              "Passed inputs only rule out those inputs. Invalid or duplicate inputs are not progress.")
+                if feedback:
+                    session.state["protocol_feedback"]=feedback
+                session.state["stalled_rounds"]=session.state.get("stalled_rounds",0)+1
+            else:
+                session.state["stalled_rounds"]=0 if batch_used else session.state.get("stalled_rounds",0)+1
             external=session.problem.get("judge_mode")=="external"
             ready=not external or "validator" in session.task.supplied or "validator" in session.generated
             if (session.state["stalled_rounds"]>=2 and not session.state.get("auto_neighbors")
@@ -267,6 +297,8 @@ def run_loop(session,*,quota=None,chat=None,max_rounds=10,max_tokens=1200,
         status="candidate"
     elif status=="not_found" and hasattr(session,"benchmark_context") and session.state["finished"]:
         status="model_finished"
+    elif status=="not_found" and hasattr(session,"benchmark_context") and session.available() and session.state["rounds"]>=max_rounds:
+        status="round_slice_complete"
     elif status=="not_found" and (not session.available() or session.state["rounds"]>=max_rounds):
         status="budget_exceeded"
     return dict(solution_id=session.id,status=status,budget=session.budget(),

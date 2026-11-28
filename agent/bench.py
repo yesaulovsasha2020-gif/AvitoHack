@@ -212,10 +212,11 @@ def auto_session(root,task,cfg,deadline):
     return None
 
 
-def auto_call(root,task,cfg,deadline,name,args):
+def auto_call(root,task,cfg,deadline,name,args,notify=print):
     s=auto_session(root,task,cfg,deadline)
     if s is None:
         return {"status":"auto_budget_or_done"}
+    s.live_log=notify
     result=s.call(name,args,origin="auto")
     event(root,task.id,"auto_tool",solution=s.id,tool=name,
           status=result["status"],checked=result.get("checked",0),
@@ -228,11 +229,11 @@ def setup_prompt(task,s,need_validator,need_generator,need_comparison,feedback):
             "Read the entire statement carefully. Identify format, every bound and "
             "structural invariant. The controller already has the provided correct "
             "reference; NEVER write another reference solution. "
-            "Return one JSON object with the requested fields only. "
+            "Return a JSON object; each requested code field is a STRING. Omit fields marked false. " "Keep the program short; do not solve the original problem or write explanatory prose. "
             "A validator is Python code reading stdin and printing exactly VALID or INVALID; "
             "handle malformed input and enforce all constraints. "
             "A generator is Python code executed in Docker with globals seed (int), "
-            "count (1..64), and stress (library). Print ONE JSON array of 1..count "
+            "count (1..64), and stress (library). Use these globals directly, not sys.argv. Print ONE JSON array of 1..count "
             "complete distinct stdin strings. Seed random.Random(seed). Mix boundary "
             "cases, random small examples, adversarial structures and occasional "
             "large cases within output limits. Ensure all generated inputs are valid. "
@@ -264,6 +265,10 @@ def parse_setup(content):
     value=json.loads(content)
     if not isinstance(value,dict) or set(value)-{"validator","generator","comparison","checker"}:
         raise ValueError("unexpected setup fields")
+    for key in ("generator","validator","checker"):
+        item=value.get(key)
+        if isinstance(item,dict) and set(item)<={"code","language"} and isinstance(item.get("code"),str) and item.get("language","python")=="python":
+            value[key]=item["code"]
     return value
 
 
@@ -287,7 +292,7 @@ def install_generator(root,task,s,code):
             "sha256":digest(code),"warning":"sample checks do not prove generator correctness"}
 
 
-def setup(root,task,cfg,state,quota,request,deadline):
+def setup(root,task,cfg,state,quota,request,deadline,notify=print):
     """Bounded mandatory shared preparation; never ask for a new reference."""
     pid=task.id
     if not remaining(root,task,cfg):
@@ -315,6 +320,7 @@ def setup(root,task,cfg,state,quota,request,deadline):
         save_state(root,pid,state)
         trace_append(folder(root,pid)/"setup-requests.jsonl",{
             "round":state["setup_rounds"],"reservation_id":key,"max_tokens":cap,"messages":msgs})
+        notify(f"[{pid}] Qwen setup {state['setup_rounds']}/{cfg['setup_rounds']} (max {cap} output tokens)")
         try:
             response=request(msgs,max_tokens=cap,stream=False)
         except Exception as exc:
@@ -345,6 +351,9 @@ def setup(root,task,cfg,state,quota,request,deadline):
             if need_generator and "generator" in value:
                 feedback["generator"]=install_generator(root,task,s,value["generator"])
                 event(root,pid,"install_generator",origin="model",result=feedback["generator"])
+            missing=[name for name,needed in (("generator",need_generator),("validator",need_validator)) if needed and not value.get(name)]
+            if missing:
+                feedback["missing_required_fields"]=missing
             if not feedback:
                 feedback={"error":"no requested components supplied"}
         except (ValueError,TypeError) as exc:
@@ -352,6 +361,7 @@ def setup(root,task,cfg,state,quota,request,deadline):
         state["setup_feedback"]=bounded(feedback,2400)
         save_state(root,pid,state)
         event(root,pid,"setup_attempt",round=state["setup_rounds"],feedback=state["setup_feedback"])
+        notify(f"[{pid}] setup result: {dump(state['setup_feedback'])[:1200]} | tokens {getattr(usage,'prompt_tokens',None)}/{getattr(usage,'completion_tokens',None)}")
     return "ok"
 
 
@@ -402,14 +412,15 @@ def process_task(root,task,cfg,quota,request,deadline,notify):
             break
         stage=state["stage"]
         event(root,pid,"stage_start",stage=stage)
+        notify(f"[{pid}] stage: {stage}; remaining {len(remaining(root,task,cfg))}/{len(task.solutions)}")
         if stage=="samples":
             cases=task_samples(task)
             for i in range(0,len(cases),64):
                 if time.monotonic()>=deadline:
                     return "deadline"
-                auto_call(root,task,cfg,deadline,"try_tests",{"inputs":[{"stdin":x} for x in cases[i:i+64]],"stop_on_hit":False})
+                auto_call(root,task,cfg,deadline,"try_tests",{"inputs":[{"stdin":x} for x in cases[i:i+64]],"stop_on_hit":False},notify)
         elif stage=="setup":
-            status=setup(root,task,cfg,state,quota,request,deadline)
+            status=setup(root,task,cfg,state,quota,request,deadline,notify)
             state["setup_result"]=status
             save_state(root,pid,state)
             if status in ("quota_exceeded","api_error","deadline"):
@@ -419,22 +430,22 @@ def process_task(root,task,cfg,quota,request,deadline,notify):
         elif stage=="bootstrap":
             if cfg["bootstrap_tests"]:
                 if isinstance(task,ExternalTask):
-                    auto_call(root,task,cfg,deadline,"neighbor_search",{"limit":cfg["bootstrap_tests"]})
+                    auto_call(root,task,cfg,deadline,"neighbor_search",{"limit":cfg["bootstrap_tests"]},notify)
                 else:
                     cases=sample_candidates(task,"mixed",cfg["bootstrap_tests"])
                     if cases:
-                        auto_call(root,task,cfg,deadline,"try_tests",{"inputs":[{"stdin":x} for x in cases],"stop_on_hit":False})
+                        auto_call(root,task,cfg,deadline,"try_tests",{"inputs":[{"stdin":x} for x in cases],"stop_on_hit":False},notify)
         elif stage=="rag":
             if cfg["rag"] and cfg["rag_tests"]:
                 auto_call(root,task,cfg,deadline,"rag_replay",
-                          {"limit":cfg["rag_tests"],"method":"adapted","stop_on_hit":False})
+                          {"limit":cfg["rag_tests"],"method":"adapted","stop_on_hit":False},notify)
         elif stage=="random":
             while state["generated_requested"]<cfg["random_tests"] and (folder(root,pid)/"generator.py").exists():
                 if time.monotonic()>=deadline:
                     return "deadline"
                 n=min(cfg["batch"],cfg["random_tests"]-state["generated_requested"])
                 result=auto_call(root,task,cfg,deadline,"stress_test",
-                                 {"seed":state["seed"],"count":n,"stop_on_hit":False})
+                                 {"seed":state["seed"],"count":n,"stop_on_hit":False},notify)
                 if time.monotonic()>=deadline:
                     return "deadline"
                 if result["status"] in ("auto_budget_or_done","generator_error","tool_error","invalid_tool_call","budget_exceeded"):
@@ -460,6 +471,7 @@ def process_task(root,task,cfg,quota,request,deadline,notify):
                     if solved_or_candidate(s.store,task,s.solution,cfg):
                         continue
                     s.benchmark_context=task_context(root,task,cfg,state,sid)
+                    s.live_log=notify
                     if "rag" in state.get("auto_completed",[]):
                         s.state["auto_rag_replay"]=True
                         s.save()
@@ -494,7 +506,9 @@ def process_task(root,task,cfg,quota,request,deadline,notify):
                 state["auto_completed"].append(stage)
         state["stage"]=stages[stages.index(stage)+1]
         save_state(root,pid,state)
-        event(root,pid,"stage_end",stage=stage,remaining=len(remaining(root,task,cfg)))
+        left=len(remaining(root,task,cfg))
+        event(root,pid,"stage_end",stage=stage,remaining=left)
+        notify(f"[{pid}] {stage}: complete; remaining {left}/{len(task.solutions)}")
     event(root,pid,"task_end",reason=state.get("stop_reason"),remaining=len(remaining(root,task,cfg)))
     return "complete"
 

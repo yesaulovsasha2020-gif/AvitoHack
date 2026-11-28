@@ -47,6 +47,8 @@ cd ~/AvitoNight
 
 ## Отчёты и журналы
 
+Терминал показывает этапы, начало и результаты вызовов tools, гипотезы и расход токенов Qwen. round_slice_complete означает завершение текущего прохода, не исчерпание всей квоты. Полные ответы по-прежнему находятся в логах.
+
 ```bash
 ./run-night benchmark report --run results/benchmark-final
 ./run-night benchmark export --run results/benchmark-final

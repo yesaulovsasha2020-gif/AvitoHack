@@ -5,7 +5,7 @@ import unittest
 from types import SimpleNamespace
 from zipfile import ZipFile
 
-from agent.bench import config_for,execute,scope_for,scope_root
+from agent.bench import config_for,execute,scope_for,scope_root,parse_setup
 from agent.launch import task_map,manifest_from_folder,export_run
 from agent.quota import Quota,QuotaExceeded
 from evaluation.dataset import DATA
@@ -23,6 +23,10 @@ class BenchmarkTests(unittest.TestCase):
         defaults=dict(random_tests=0,bootstrap_tests=0,rag_tests=0,rag=False,coverage=False,
                       first_rounds=1,max_rounds=2,max_tokens=50,auto_seconds=60,max_time=60)
         return config_for(tasks,ids,manifest,trust,**(defaults|options))
+
+    def test_nested_generator_response(self):
+        value=parse_setup(json.dumps({"validator":None,"generator":{"code":"print('[]')"}}))
+        self.assertEqual(value["generator"],"print('[]')")
 
     def test_scopes_are_persistent_and_atomic(self):
         with tempfile.TemporaryDirectory() as name:

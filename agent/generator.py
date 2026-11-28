@@ -21,7 +21,7 @@ def generate(code,seed,count):
     r=sandbox.run_script(wrapper,timeout_s=8,memory_mb=256)
     if r["status"]!="OK":
         return None,{"status":"generator_error","execution":r["status"],
-                     "stderr":(r.get("stderr") or "")[:700]}
+                     "stderr":(r.get("stderr") or "")[-1000:]}
     try:
         cases=json.loads(r["stdout"])
         if not isinstance(cases,list) or not 1<=len(cases)<=count or any(

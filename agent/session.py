@@ -369,6 +369,8 @@ class Session:
         self.state["calls"]+=1
         self.call_origin=origin
         self.save()
+        if hasattr(self,"live_log"):
+            self.live_log(f"[{self.id}] {origin}:{name} starting")
         try:
             if not isinstance(name,str) or not isinstance(args,dict):
                 raise ToolInputError("expected tool name and JSON object")
@@ -382,6 +384,9 @@ class Session:
             self.save()
         result=bounded(result)
         result["budget"]=self.budget()
+        if hasattr(self,"live_log"):
+            detail={k:result[k] for k in ("status","verdict","checked","counts","reason","input_preview","all_verified_solutions","verified_solutions") if k in result}
+            self.live_log(f"[{self.id}] {origin}:{name} -> {dump(detail)[:900]}")
         # Tool args are limited by the caller; only store previews for large
         # literals, exact inputs are already persisted in the corpus.
         trace_append(self.trace_path,{"tool":name,"origin":origin,
