@@ -81,12 +81,19 @@ def fingerprint(tasks):
 
 
 def config_for(tasks,targets,manifest,trust,*,max_rounds=12,max_tokens=1600,
-               max_tests=96,max_calls=32,max_time=240,share=True,rag=True,coverage=True):
-    return dict(version=1,kind="external" if manifest else "local",
+               max_tests=96,max_calls=32,max_time=240,share=True,rag=True,coverage=True,bootstrap_tests=0):
+    if not 0<=bootstrap_tests<=64:
+        raise ValueError("bootstrap test budget must be 0..64")
+    if bootstrap_tests and (manifest or not share):
+        raise ValueError("bootstrap requires the local trusted judge and sharing")
+    config=dict(version=1,kind="external" if manifest else "local",
                 dataset_fingerprint=fingerprint(tasks),targets=selection(tasks,targets),
                 trust_judge=bool(trust),max_rounds=max_rounds,max_tokens=max_tokens,
                 max_tests=max_tests,max_calls=max_calls,max_time=max_time,
                 share=share,rag=rag,coverage=coverage)
+    if bootstrap_tests:
+        config['bootstrap_tests']=bootstrap_tests
+    return config
 
 
 def read_plan(root,tasks,config):
@@ -112,6 +119,38 @@ def snapshot(root,tasks,config,quota,results,stop):
     return status
 
 
+def bootstrap(root,tasks,config,deadline,report):
+    """Optional CPU-only prepass, with no transfer of precomputed answers."""
+    from .offline import sample_candidates
+    limit=config.get("bootstrap_tests",0)
+    if not limit:
+        return True
+    state_path=root/"bootstrap.json"
+    state=json.loads(state_path.read_text()) if state_path.exists() else {}
+    store=RunStore(root)
+    for pid in dict.fromkeys(sid.split("-")[0] for sid in config["targets"]):
+        if state.get(pid,{}).get("complete"):
+            continue
+        task=tasks[pid]
+        inputs=sample_candidates(task,"mixed",limit)
+        # Rebuild the same deterministic plan after interruption; completed
+        # input checks are cached, and progress is updated after each input.
+        cursor=state.get(pid,{}).get("cursor",0)
+        for i in range(cursor,len(inputs)):
+            if time.monotonic()>=deadline:
+                return False
+            benchmark.check_group(task,inputs[i],store,strategy="bootstrap:mixed",unsolved_only=True)
+            state[pid]={"cursor":i+1,"total":len(inputs),"complete":False}
+            write_json(state_path,state)
+            if all(store.verified(task,s) for s in task.solutions):
+                break
+        score=benchmark.summary([task],store)
+        state[pid]={"cursor":len(inputs),"total":len(inputs),"complete":True,"solved":score["solved"]}
+        write_json(state_path,state)
+        report(json.dumps({"bootstrap_task":pid,"solved":score["solved"],"generated":len(inputs)}))
+    return True
+
+
 def execute(root,tasks,config,quota,*,wall_seconds=1800,chat=None,report=print):
     """Resume the exact same run after a time/quota/API stop. No hidden retries."""
     root=Path(root)
@@ -122,6 +161,8 @@ def execute(root,tasks,config,quota,*,wall_seconds=1800,chat=None,report=print):
         results=old.get("results",{})
         deadline=time.monotonic()+wall_seconds
         stop="complete"
+        if not bootstrap(root,tasks,config,deadline,report):
+            return snapshot(root,tasks,config,quota,results,"deadline")
         for sid in config["targets"]:
             if time.monotonic()>=deadline:
                 stop="deadline"
@@ -215,6 +256,8 @@ def cli(argv=None):
             a.add_argument("--max-tests",type=int,default=96)
             a.add_argument("--max-calls",type=int,default=32)
             a.add_argument("--max-time",type=int,default=240)
+            a.add_argument("--bootstrap-tests",type=int,default=0,
+                           help="optional CPU-only mutations per local task before model calls (0..64)")
             a.add_argument("--no-share",action="store_true")
             a.add_argument("--no-rag",action="store_true")
             a.add_argument("--no-coverage",action="store_true")
@@ -263,12 +306,14 @@ def cli(argv=None):
         print(json.dumps(result,ensure_ascii=False,indent=2))
         return
     if not (1<=args.max_rounds<=100 and 1<=args.max_tokens<=4096 and 1<=args.max_tests<=10000
-            and 1<=args.max_calls<=1000 and 1<=args.max_time<=3600):
+            and 1<=args.max_calls<=1000 and 1<=args.max_time<=3600 and 0<=args.bootstrap_tests<=64):
         p.error("invalid run limits")
+    if args.bootstrap_tests and (args.manifest or args.no_share):
+        p.error("--bootstrap-tests requires local trusted judge and sharing")
     config=config_for(tasks,args.targets,args.manifest,args.trust_manifest_judge,
                       max_rounds=args.max_rounds,max_tokens=args.max_tokens,max_tests=args.max_tests,
                       max_calls=args.max_calls,max_time=args.max_time,share=not args.no_share,
-                      rag=not args.no_rag,coverage=not args.no_coverage)
+                      rag=not args.no_rag,coverage=not args.no_coverage,bootstrap_tests=args.bootstrap_tests)
     if args.cmd=="plan":
         print(json.dumps(config,ensure_ascii=False,indent=2))
         return

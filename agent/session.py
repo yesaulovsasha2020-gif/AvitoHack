@@ -28,7 +28,7 @@ TOOLS = {
     "get_coverage": 'Collect target coverage on up to 8 valid inputs, {"inputs":[{"input_id":"..."}]}. Advisory, not judge.',
     "search_examples": 'Retrieve historical similar tasks, {}. Only suggestions; adapt inputs.',
     "search_bugs": 'Retrieve similar bug patterns, {"hypothesis":"..."}. Advisory.',
-    "neighbor_search": 'Search nearby valid numeric inputs based on previous passed tests; {"limit":24}. Trusted local validator only.',
+    "neighbor_search": 'Search nearby valid numeric and structured inputs based on previous passed tests; {"limit":24}. Trusted local validator only.',
     "history": 'Recent tool actions and test feedback, {"limit":6}.',
     "budget": 'Remaining calls, tests and active time, {}.',
 }
@@ -244,7 +244,7 @@ class Session:
         return {"status":"ok","novelty":novel,"feedback":tracker.feedback(max_items=12)}
 
     def _neighbors(self,args,start):
-        from .neighbors import neighbors
+        from .structured import mixed_neighbors
         validator=self.task.judge.get("validator")
         if not callable(validator):
             return {"status":"unavailable","reason":"trusted local validator required"}
@@ -268,7 +268,7 @@ class Session:
                 break
             def accept(text):
                 return text not in result and self.store.lookup(self.task,self.solution,text) is None and validator(text)
-            result.extend(neighbors(seed,accept,remaining))
+            result.extend(mixed_neighbors(seed,accept,remaining))
         if not result:
             return {"status":"unavailable","reason":"no new valid neighboring inputs"}
         return self._batch([{"stdin":s} for s in result],True,"neighbor_search",start)

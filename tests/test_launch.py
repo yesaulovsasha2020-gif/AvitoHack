@@ -102,3 +102,31 @@ class LaunchTests(unittest.TestCase):
             cfg=config_for(tasks,["2-1"],None,False)
             with self.assertRaises(ValueError):
                 execute(run,tasks,cfg,Quota(root/"quota.json"),chat=lambda *a,**k: self.fail("API"))
+
+    def test_bootstrap_solves_before_api_and_resumes(self):
+        with tempfile.TemporaryDirectory() as name:
+            root=Path(name)
+            tasks=task_map()
+            cfg=config_for(tasks,["2-1"],None,False,bootstrap_tests=24,
+                           rag=False,coverage=False)
+            quota=Quota(root/"quota.json",output_limit=100)
+            run=root/"run"
+            def no_api(*args,**kwargs):
+                self.fail("bootstrap-solved target must not call Qwen")
+            result=execute(run,tasks,cfg,quota,chat=no_api,report=lambda _:None)
+            self.assertEqual(result["stop_reason"],"complete")
+            self.assertEqual(result["results"]["2-1"]["status"],"verified")
+            self.assertEqual(quota.summary()["requests"],0)
+            state=json.loads((run/"bootstrap.json").read_text())
+            self.assertTrue(state["2"]["complete"])
+            journal=(run/"checks.jsonl").read_bytes()
+            result=execute(run,tasks,cfg,quota,chat=no_api,report=lambda _:None)
+            self.assertEqual(result["stop_reason"],"complete")
+            self.assertEqual((run/"checks.jsonl").read_bytes(),journal)
+
+    def test_bootstrap_requires_trusted_local_sharing(self):
+        tasks=task_map()
+        with self.assertRaises(ValueError):
+            config_for(tasks,["2-1"],None,False,share=False,bootstrap_tests=24)
+        with self.assertRaises(ValueError):
+            config_for(tasks,["2-1"],"manifest.json",False,bootstrap_tests=24)
