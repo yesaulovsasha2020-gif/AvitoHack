@@ -152,8 +152,8 @@ def semantic_result(src,stdin,actual,expected=None):
     return True if token=="ACCEPT" else False if token=="REJECT" else None
 
 
-def verify_scripts(task,scripts,comparison,*,check_supplied_comparison=False):
-    """Smoke test proposed judges against official samples; not a proof."""
+def verify_scripts(task,scripts,comparison,*,check_supplied_comparison=False,invalid_examples=()):
+    """Smoke test judges against official samples and explicit invalid fixtures; not a proof."""
     if not task.samples:
         return {"status":"unavailable","reason":"no official samples"}
     checks=[]
@@ -184,6 +184,15 @@ def verify_scripts(task,scripts,comparison,*,check_supplied_comparison=False):
                 if ok and sample["stdout"] is not None and comparison=="tokens":
                     ok=token_equal(r["stdout"],sample["stdout"])
             checks.append(dict(sample=i+1,script=key,passed=ok))
+    # Invalid fixtures must be independently specified, not inferred from a
+    # reference program's behavior or from a generated validator's decisions.
+    if "validator" in scripts:
+        for i, raw in enumerate(invalid_examples, 1):
+            valid, reason = validator_details(scripts["validator"], raw)
+            row = dict(sample=i, script="validator", kind="negative", passed=valid is False)
+            if valid is not False:
+                row["reason"] = reason or "validator accepted an explicitly invalid fixture"
+            checks.append(row)
     if check_supplied_comparison and not checks:
         return {"status":"unavailable","reason":"no applicable sample check"}
     return {"status":"passed_samples" if checks and all(c["passed"] for c in checks) else "failed_samples",
