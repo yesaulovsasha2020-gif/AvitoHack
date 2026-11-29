@@ -73,6 +73,7 @@ class RunStore:
         self.records = []
         self.cache = {}
         self.hits = {}
+        self.compile_failures = {}
         with self._lock:
             if self.journal.exists():
                 with self.journal.open("rb") as file:
@@ -104,7 +105,13 @@ class RunStore:
     def _index(self,record):
         self.records.append(record)
         self.cache[(record["solution_id"],record["fingerprint"],record["input_hash"])] = record
-        group=self.hits.setdefault((record["solution_id"],record["fingerprint"]),{})
+        key=(record["solution_id"],record["fingerprint"])
+        execution=record.get("execution",{})
+        if execution.get("status")=="CE" and execution.get("stage")=="compile":
+            self.compile_failures[key]=record
+        elif execution.get("stage")=="run":
+            self.compile_failures.pop(key,None)
+        group=self.hits.setdefault(key,{})
         if record["status"]=="verified" and record.get("verdict") in SCORING:
             group[record["input_hash"]]=record
         else:
@@ -172,6 +179,10 @@ class RunStore:
     def lookup(self,task,solution,stdin):
         with self._lock:
             return self.cache.get((solution["id"],task.fingerprint(solution),digest(stdin)))
+
+    def compile_failure(self,task,solution):
+        with self._lock:
+            return self.compile_failures.get((solution["id"],task.fingerprint(solution)))
 
     def verified(self,task,solution):
         fingerprint = task.fingerprint(solution)

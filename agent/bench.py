@@ -700,11 +700,14 @@ def setup(root,task,cfg,state,quota,request,deadline,notify=print,*,parallel=Non
             failed=sample_check.get("rejected_checks",[]) or sample_check.get("checks",[])
             rejected=next((row for row in failed if row.get("script")=="validator"
                            and not row.get("passed")), None)
-            state["repair_rejected_validator"]=bool(rejected)
+            state["repair_rejected_validator"]=bool(rejected or (need_validator and
+                ("error" in feedback or "validator" in feedback.get("missing_required_fields", []))))
             if rejected:
                 feedback["next_action"]=(f"Official input example {rejected['sample']} failed validator smoke. "
                                          "It must print VALID regardless of the expected solution output. "
                                          "Return a corrected compact input validator.")
+                sample=task.samples[rejected["sample"]-1]["stdin"]
+                feedback["next_action"]+=" Official stdin excerpt: "+repr(sample[:240])
         state["setup_feedback"]=setup_feedback(feedback)
         save_state(root,pid,state)
         event(root,pid,"setup_attempt",round=state["setup_rounds"],feedback=state["setup_feedback"])
@@ -746,6 +749,29 @@ def task_context(root,task,cfg,state,sid,store=None,*,role='main'):
                                    "strategy":prior["strategy"]} if prior else None),
             "shared_generator_installed":(folder(root,task.id)/"generator.py").exists(),
             "setup_status":state.get("setup_result"),"auto_stages_completed":state.get("auto_completed",[])}
+
+
+def replay_closed_observations(root,task,cfg,deadline,*,include_empty_boundary=False):
+    ids=remaining(root,task,cfg)
+    if not ids:
+        return
+    session=session_for(root,task,ids[0],cfg,"manual",deadline,role="setup")
+    revision=session.state.get("judge_revision")
+    if not revision or not session.available():
+        return
+    inputs={}
+    if include_empty_boundary:
+        from evaluation.external import empty_sequence_boundary
+        boundary=empty_sequence_boundary(task.statement)
+        if boundary:
+            inputs[session.store.save_input(task.id,boundary)]=None
+    for solution in task.solutions:
+        for row in review_rows(session.store,task,solution,limit=2,skip_revision=revision):
+            inputs[row["input_hash"]]=None
+    if inputs:
+        session.benchmark_stage="judge_replay"
+        session.call("try_tests",{"inputs":[{"input_id":key} for key in list(inputs)[:16]],
+                                  "stop_on_hit":False},origin="auto")
 
 
 def _process_task(root,task,cfg,quota,request,deadline,notify,*,round_ceiling=None,auto_prepass=False,parallel=None):
@@ -806,21 +832,7 @@ def _process_task(root,task,cfg,quota,request,deadline,notify,*,round_ceiling=No
             if status in ("quota_exceeded","api_error","deadline"):
                 return status
             if cfg.get("closed_contest"):
-                ids=remaining(root,task,cfg)
-                s=session_for(root,task,ids[0],cfg,"manual",deadline,role="setup") if ids else None
-                if s is not None and s.state.get("judge_revision") and s.available():
-                    from evaluation.external import empty_sequence_boundary
-                    boundary=empty_sequence_boundary(task.statement)
-                    inputs={}
-                    if boundary:
-                        inputs[s.store.save_input(task.id,boundary)]=None
-                    for solution in task.solutions:
-                        for row in review_rows(s.store,task,solution,limit=2,
-                                               skip_revision=s.state["judge_revision"]):
-                            inputs[row["input_hash"]]=None
-                    if inputs:
-                        s.call("try_tests",{"inputs":[{"input_id":key} for key in inputs],
-                                            "stop_on_hit":False},origin="auto")
+                replay_closed_observations(root,task,cfg,deadline,include_empty_boundary=True)
             # A supplied reference is mandatory; a failed generated validator
             # does not make arbitrary inputs valid. Leave repairs to targeted search.
         elif stage=="bootstrap":
@@ -893,6 +905,8 @@ def _process_task(root,task,cfg,quota,request,deadline,notify,*,round_ceiling=No
                     if sid in state["blocked_solutions"]:
                         continue
                     s=session_for(root,task,sid,cfg,"qwen",deadline,store=parallel.store if parallel else None)
+                    if cfg.get("closed_contest") and s.store.compile_failure(task,s.solution):
+                        continue
                     if search_rounds(root,sid)>=ceiling or s.state["finished"] or not s.available():
                         continue
                     # Re-evaluate after a sibling was solved by an earlier slice.
@@ -905,6 +919,7 @@ def _process_task(root,task,cfg,quota,request,deadline,notify,*,round_ceiling=No
                     s.live_log=notify
                     sq=quota_for(root,pid,cfg,quota,sid)
                     event(root,pid,"target_slice",solution=sid,ceiling=ceiling,rounds_before=s.state["rounds"])
+                    prior_judge=s.state.get("judge_revision")
                     result=run_loop(s,quota=sq,chat=parallel.wrap(request,s) if parallel else request,max_rounds=s.state["rounds"]+1,max_tokens=cfg["max_tokens"],
                                     deadline=deadline,allow_rag=cfg["rag"],allow_coverage=cfg["coverage"],
                                     stop_on_candidate=cfg["stop_on_candidate"],allow_diagnostics=cfg.get("diagnostics",False))
@@ -917,6 +932,8 @@ def _process_task(root,task,cfg,quota,request,deadline,notify,*,round_ceiling=No
                             return "api_error"
                     if result["status"] in ("api_error","deadline"):
                         return result["status"]
+                    if cfg.get("closed_contest") and s.state.get("judge_revision")!=prior_judge:
+                        replay_closed_observations(root,task,cfg,deadline)
                     # If the target was closed, pending opt-in replays can still
                     # help remaining siblings through the existing automatic budget.
                     if not s.adaptive_enabled and solved_or_candidate(s.store,task,s.solution,cfg):
@@ -1269,7 +1286,9 @@ def make_report(root,tasks,cfg,quota,stop):
         records=[r for r in store.records if r["problem_id"]==pid]
         details={"state":state,"usage":quota.scoped_summary(scope_for(root,pid)),
                  "checks":len(records),"checks_by_strategy":dict(Counter(r["strategy"] for r in records)),
-                 "checks_by_status":dict(Counter(r["status"] for r in records)),"solutions":{}}
+                 "checks_by_status":dict(Counter(r["status"] for r in records)),
+                 "compile_failures":[sol["id"] for sol in task.solutions if store.compile_failure(task,sol)],
+                 "solutions":{}}
         tools=Counter()
         active_method_contributions=Counter()
         for sol in task.solutions:

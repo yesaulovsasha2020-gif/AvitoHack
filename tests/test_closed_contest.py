@@ -58,6 +58,7 @@ class ClosedContestTests(unittest.TestCase):
                          executed_inputs=1, verified_solutions=0))
         self.assertEqual(result["rag"]["observed_inputs"], 1)
         self.assertEqual(result["stress"]["executed_inputs"], 0)
+
     def test_contest_archives_exist_before_final_export_on_api_error(self):
         for workers in (1,2):
             with self.subTest(workers=workers), TemporaryDirectory() as d:
@@ -108,6 +109,50 @@ class ClosedContestTests(unittest.TestCase):
             with ZipFile(root/"candidates.zip") as archive:
                 self.assertEqual(archive.namelist(),[])
             self.assertEqual(len(RunStore(root).records),2)
+
+    def test_pending_archive_moves_input_to_candidates_and_revokes_invalid_input(self):
+        with TemporaryDirectory() as directory:
+            _, tasks = manifest(directory)
+            task = tasks["1"]
+            solution = task.solutions[0]
+            root = Path(directory)/"run"
+            output = ContestOutput(root, tasks, include_candidates=True)
+            text = "2\n2 1\n"
+
+            def entries(name):
+                with ZipFile(root/name) as archive:
+                    return archive.namelist()
+
+            output.store.append(task, solution, text, dict(status="candidate", verdict="WA",
+                                evidence={"validity":"unknown"}), strategy="unknown")
+            self.assertEqual(entries("unverified.zip"), ["1-1.in"])
+            self.assertEqual(entries("candidates.zip"), [])
+            output.store.append(task, solution, text, dict(status="candidate", verdict="WA",
+                                evidence={"validity":"provisional_validator","reproduced":True}),
+                                strategy="validated")
+            self.assertEqual(entries("unverified.zip"), [])
+            self.assertEqual(entries("candidates.zip"), ["1-1.in"])
+            output.store.append(task, solution, text, dict(status="candidate",
+                                evidence={"validity":"provisional_invalid"}), strategy="rejected")
+            self.assertEqual(entries("unverified.zip"), [])
+            self.assertEqual(entries("candidates.zip"), [])
+            self.assertEqual(bench.eligible_candidates(output.store,task,solution), [])
+            self.assertEqual(entries("submission.zip"), [])
+
+    def test_static_compile_failure_does_not_repeat_for_every_input(self):
+        with TemporaryDirectory() as directory:
+            _, tasks = manifest(directory)
+            task = tasks["1"]
+            root = Path(directory)/"run"
+            session = ExternalSession(root, "1-1", task=task)
+            session.closed_contest = True
+            result=dict(status="error",execution={"status":"CE","stage":"compile"})
+            with patch("agent.external.prepare_evidence"), patch("agent.external.check_external",
+                                                               return_value=result) as check:
+                session._check("1\n1\n","try_tests")
+                session._check("1\n2\n","try_tests")
+            self.assertEqual(check.call_count, 1)
+            self.assertIsNotNone(RunStore(root).compile_failure(task,task.solutions[0]))
 
     def test_empty_row_and_unknown_comparison(self):
         with TemporaryDirectory() as d:

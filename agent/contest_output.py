@@ -15,15 +15,19 @@ class ContestOutput:
                         for task in tasks.values() for sol in task.solutions}
         self.include_candidates = include_candidates
         self.candidates = defaultdict(dict)
+        self.unverified = {}
+        self.review = defaultdict(dict)
         self.strict = {}
         self.provisional = {}
         self.store = RunStore(root, on_record=self.observe)
-        if include_candidates:
-            for row in self.store.records:
-                if self.matches(row):
+        for row in self.store.cache.values():
+            if self.matches(row):
+                self.update_review(row)
+                if include_candidates:
                     self.update_candidate(row)
         for sid in self.targets:
             self.select(sid)
+        self.publish("unverified.zip", self.unverified)
         self.publish("submission.zip", self.strict)
         if include_candidates:
             self.publish("candidates.zip", self.provisional)
@@ -39,6 +43,21 @@ class ContestOutput:
             return True
         return self.candidates[sid].pop(key, None) is not None
 
+    def update_review(self, row):
+        sid, key = row["solution_id"], row["input_hash"]
+        evidence = row.get("evidence", {})
+        observation = row.get("verdict") in ("WA", "RE") or (
+            row.get("verdict") == "TLE" and
+            (row.get("execution") or {}).get("timeout_kind") == "cpu")
+        pending = (row["status"] == "candidate" and
+                   evidence.get("validity") not in ("invalid", "provisional_invalid") and
+                   not exportable_candidate(row) and
+                   (observation or evidence.get("output_disagreement")))
+        if pending:
+            self.review[sid][key] = row
+            return True
+        return self.review[sid].pop(key, None) is not None
+
     def select(self, sid):
         task, solution, _ = self.targets[sid]
         verified = self.store.verified(task, solution)
@@ -48,7 +67,9 @@ class ContestOutput:
         if self.include_candidates:
             chosen = strict or max(self.candidates[sid].values(), key=candidate_rank, default=None)
             provisional_changed = self.update_selection(self.provisional, sid, chosen)
-        return strict_changed, provisional_changed
+        pending = max(self.review[sid].values(), key=candidate_rank, default=None)
+        review_changed = self.update_selection(self.unverified, sid, pending)
+        return strict_changed, provisional_changed, review_changed
 
     @staticmethod
     def update_selection(entries, sid, row):
@@ -65,10 +86,13 @@ class ContestOutput:
             return
         sid, key = row["solution_id"], row["input_hash"]
         candidate_changed = self.include_candidates and self.update_candidate(row)
-        if not (candidate_changed or self.strict.get(sid) == key or
+        review_changed = self.update_review(row)
+        if not (candidate_changed or review_changed or self.strict.get(sid) == key or
                 (row["status"] == "verified" and row.get("verdict") in SCORING)):
             return
-        strict_changed, provisional_changed = self.select(sid)
+        strict_changed, provisional_changed, review_changed = self.select(sid)
+        if review_changed:
+            self.publish("unverified.zip", self.unverified)
         if strict_changed:
             self.publish("submission.zip", self.strict)
         if provisional_changed:

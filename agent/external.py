@@ -142,6 +142,10 @@ class ExternalSession(Session):
         detail={}
         solutions=self.task.solutions if self.state["config"]["share"] else [self.solution]
         for s in solutions:
+            if closed and self.store.compile_failure(self.task,s):
+                checked[s["id"]]={"status":"duplicate","input_hash":digest(stdin),
+                                  "reason":"solution already failed compilation"}
+                continue
             old=self.store.lookup(self.task,s,stdin)
             if getattr(self,"skip_solved",False) and (self.store.verified(self.task,s) or
                     (getattr(self,"skip_candidates",False) and any(
@@ -387,12 +391,12 @@ def candidate_rank(record):
 
 
 def candidate_rows(store,task,solution):
-    # Historical candidates are retained with the exact script revision;
-    # export replays them rather than trusting a later agent revision.
+    # The newest observation for each input governs eligibility. Export
+    # replays it using the exact script revision recorded in that observation.
     fp=task.fingerprint(solution)
     rows={}
-    for r in store.records:
-        if r["solution_id"]!=solution["id"] or r["fingerprint"]!=fp:
+    for (sid,fingerprint,_),r in store.cache.copy().items():
+        if sid!=solution["id"] or fingerprint!=fp:
             continue
         ev=r.get("evidence",{})
         if (r["status"]=="candidate" and r.get("verdict") in SCORING
