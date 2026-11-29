@@ -6,6 +6,7 @@ from pathlib import Path
 import zipfile
 
 from evaluation.dataset import digest
+from evaluation.external import has_counted_line_layout, matches_counted_line
 from evaluation.storage import RunStore, SCORING, atomic_bytes
 from .external import candidate_rank, exportable_candidate
 
@@ -147,7 +148,9 @@ def publish_best_effort(root, tasks, store):
                for task in tasks.values() for sol in task.solutions}
     samples = {task.id: {digest(sample["stdin"]) for sample in task.samples}
                for task in tasks.values()}
+    counted_lines = {task.id for task in tasks.values() if has_counted_line_layout(task)}
     options = defaultdict(list)
+    checked_shapes = {}
     for (sid, fingerprint, input_hash), row in store.cache.copy().items():
         target = targets.get(sid)
         if target is None or target[1] != fingerprint:
@@ -156,6 +159,19 @@ def publish_best_effort(root, tasks, store):
             continue
         rank = attempt_rank(row)
         if rank is not None:
+            evidence = row.get("evidence", {})
+            if target[0].id in counted_lines and evidence.get("validity", "unknown") == "unknown":
+                key = (target[0].id, input_hash)
+                if key not in checked_shapes:
+                    try:
+                        checked_shapes[key] = matches_counted_line(store.read_input(*key))
+                    except (OSError, ValueError):
+                        checked_shapes[key] = None
+                if checked_shapes[key] is None:
+                    continue
+                # A raw crash from a malformed count carries less weight.
+                if not checked_shapes[key]:
+                    rank = (-1, *rank)
             options[sid].append((rank, row))
 
     data = io.BytesIO()

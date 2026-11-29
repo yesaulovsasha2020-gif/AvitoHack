@@ -199,6 +199,22 @@ def counted_input_has_second_line(statement):
     ))
 
 
+def matches_counted_line(stdin):
+    """Check the n + one line of n fields layout, including empty data lines."""
+    lines=stdin.splitlines()
+    if len(lines)<2:
+        return False
+    header=lines[0].strip()
+    return bool(re.fullmatch(r"[0-9]{1,10}",header) and int(header)==len(lines[1].split()))
+
+
+def has_counted_line_layout(task):
+    # Require input-spec evidence and consistent examples before preferring
+    # shape-preserving mutations. This does not establish legality by itself.
+    return (counted_input_has_second_line(task.statement) and bool(task.samples) and
+            all(matches_counted_line(sample["stdin"]) for sample in task.samples))
+
+
 def empty_sequence_boundary(statement):
     if (counted_input_has_second_line(statement) and
             re.search(r"(?<![\d-])0\s*(?:\\leq|\\le|≤|<=)\s*n\b",statement,re.I)):

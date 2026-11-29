@@ -255,6 +255,8 @@ class ExternalSession(Session):
         if ("validator" not in self.task.supplied and "validator" not in self.generated
                 and not getattr(self,"closed_contest",False)):
             return {"status":"unavailable","reason":"install an input validator first"}
+        from evaluation.external import has_counted_line_layout, matches_counted_line
+        preserve_count=bool(getattr(self,"closed_contest",False) and has_counted_line_layout(self.task))
         revision=self.state.get("judge_revision")
         fp=self.task.fingerprint(self.solution)
         seeds=[]
@@ -291,7 +293,7 @@ class ExternalSession(Session):
             if allowance<1:
                 continue
             def accept(text):
-                if text in seeds or text in proposed:
+                if text in seeds or text in proposed or (preserve_count and not matches_counted_line(text)):
                     return False
                 old=self.store.lookup(self.task,self.solution,text)
                 return old is None or old.get("evidence",{}).get("judge_revision")!=revision

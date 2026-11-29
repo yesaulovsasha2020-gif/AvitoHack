@@ -179,6 +179,8 @@ class ClosedContestTests(unittest.TestCase):
             store.append(task,solution,"1\n3\n",dict(status="candidate",verdict="RE",
                          evidence={"validity":"provisional_validator","reproduced":True}),
                          strategy="model:targeted")
+            store.append(task,task.solutions[1],"0\n2\n",dict(status="candidate",verdict="RE",
+                         evidence={"validity":"unknown"}),strategy="malformed")
             results=publish_best_effort(root,tasks,store)
             self.assertEqual((results["count"],results["total"]),(25,25))
             self.assertEqual(results["missing"],[])
