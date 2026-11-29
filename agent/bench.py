@@ -1244,7 +1244,7 @@ def execute(root,tasks,cfg,quota,*,wall_seconds=3600,chat=None,notify=print):
                 kw["response_format"]={"type":"json_object"}
             if chat is not None:
                 return chat(msgs,**kw)
-            return model.chat(msgs,timeout=max(1,min(90,request_deadline-time.monotonic())),**kw)
+            return model.chat(msgs,timeout=max(1,min(600 if model.provider()=="ollama" else 90,request_deadline-time.monotonic())),**kw)
         controllers={}
         if cfg.get("parallel_search"):
             from .parallel import ParallelTask

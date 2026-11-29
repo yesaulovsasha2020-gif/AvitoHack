@@ -250,7 +250,7 @@ def run_loop(session,*,quota=None,chat=None,max_rounds=10,max_tokens=1200,
         try:
             if finish_reason=="length":
                 raise ValueError("output token limit reached; return a shorter complete JSON action")
-            action=parse_action(raw_content)
+            action=parse_action(raw_content, recover=hasattr(session,"benchmark_context"))
         except (ValueError,TypeError,AttributeError,IndexError) as exc:
             feedback="Protocol error: "+str(exc)[:240]+". Use output_contract exactly; keep the next action short."
             if hasattr(session,"live_log"):
@@ -275,6 +275,13 @@ def run_loop(session,*,quota=None,chat=None,max_rounds=10,max_tokens=1200,
             session.live_log(f"[{session.id}] hypothesis: {session.state['last_hypothesis']}")
         session.save()
         if action.get("finish") is True:
+            if hasattr(session,"benchmark_context") and not done():
+                session.state["hypothesis_exhausted"]=session.state.get("hypothesis_exhausted",0)+1
+                session.state["stalled_rounds"]=session.state.get("stalled_rounds",0)+1
+                feedback="Previous hypothesis exhausted, not the task. Try a different legal family or a size boundary; provide an executable tool call."
+                session.state["protocol_feedback"]=feedback
+                session.save()
+                continue
             session.state["finished"]=True
             session.save()
             break
@@ -305,7 +312,7 @@ def run_loop(session,*,quota=None,chat=None,max_rounds=10,max_tokens=1200,
                 finally:
                     del session.model_enabled_tools
                 if c["tool"]=="generate_and_test" and result.get("status") in ("generator_error","invalid_tool_call") and (result.get("status")=="invalid_tool_call" or result.get("error_type") in
-                            ("SyntaxError","TypeError","ValueError","NameError","UnboundLocalError","AssertionError")):
+                            ("SyntaxError","TypeError","ValueError","NameError","UnboundLocalError","AssertionError","EOFError")):
                     failures[key]={k:result[k] for k in ("status","reason","error_type","line") if k in result}
                     session.state["failed_tool_calls"]=dict(list(failures.items())[-12:])
             outcomes.append(observation(c["tool"],result))

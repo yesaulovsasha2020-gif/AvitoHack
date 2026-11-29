@@ -280,3 +280,14 @@ In adaptive parallel mode, the pool exclusively owns automatic generator replay.
 The contest API remains the default. For permitted local experiments, select Groq with `export AVITOHACK_API_PROVIDER=groq`. This uses `openai/gpt-oss-120b` through the OpenAI-compatible Groq API, low reasoning effort and the same judge/tools. Read `GROQ_API_KEY` from the environment or `~/.config/avitohack/groq_api_key` (mode 0600). Never commit API keys. Run `python -m agent.model` to test the selected backend (one API request). A Groq benchmark records its backend in the saved plan; use a new run directory rather than switching models in an existing run. Always use a separate persistent quota ledger, e.g. `--quota-file ~/.local/state/avitohack/groq-quota.json`, for every Groq benchmark. Unset `AVITOHACK_API_PROVIDER` to return to the contest API.
 
 Groq free-tier rate limits are provider-side and may be lower than local benchmark caps. The agent does not implement Groq-specific rate pacing; an HTTP 429 stops the run, retaining the existing results. Resume with identical flags, backend, index, quota ledger and run directory after the rate limit clears. Check the actual account limits before running. A separate ledger is for separating providers, never for resetting spent quota.
+
+
+## Optional OpenRouter free backend (local experiments)
+
+Select `export AVITOHACK_API_PROVIDER=openrouter`. Default model: `particle-ai/particle-1:free`. Override with `AVITOHACK_OPENROUTER_MODEL` (only IDs ending in `:free` or `openrouter/free` are accepted; a fixed ID is preferable for repeatable experiments). The adapter reads `OPENROUTER_API_KEY`, then `~/.config/avitohack/openrouter_api_key`, or the ignored local `router-api.txt`. Prefer the private configuration file and mode 0600. Never commit credentials. Use `python -m agent.model` to check connectivity, a new run directory, and a separate persistent ledger (`--quota-file ~/.local/state/avitohack/openrouter-quota.json`). The saved plan records the selected model. Free-provider rate limits remain provider-side; the agent stops on API errors and can resume the same run with identical settings after limits clear.
+
+To explicitly select an alternative local OpenRouter credential file, set `AVITOHACK_OPENROUTER_KEY_FILE=api2.txt` (relative to the working directory) and unset `OPENROUTER_API_KEY` if it is set. Both local filenames are ignored by Git. There is no automatic key rotation or rate-limit bypass.
+
+## Local Ollama backend
+
+Use `AVITOHACK_API_PROVIDER=ollama`. This uses only 127.0.0.1:11434, the local alias `avitohack-qwen35:4b`, no external API credential, and one local inference worker. Create the alias from qwen3.5:4b-q4_K_M with num_ctx 32768. Run `python -m agent.playground --once 'Return a JSON object with status OK' --json` for preflight; use a new benchmark directory and the separate local ledger. Local HTTP bypasses environment proxies only for the loopback endpoint.

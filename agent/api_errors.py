@@ -2,12 +2,22 @@
 from email.utils import parsedate_to_datetime
 import math
 import time
+import traceback
+from pathlib import Path
 
 
 def error_info(exc):
     now = time.time()
     status = getattr(exc, "status_code", None)
     info = {"type": type(exc).__name__, "status_code": status if type(status) is int else None}
+    # Trace locations only: do not log exception text, request headers,
+    # credentials, local variables, or provider response bodies.
+    frames = traceback.extract_tb(exc.__traceback__)
+    if frames:
+        info["trace_locations"] = [
+            {"file": Path(frame.filename).name, "line": frame.lineno, "function": frame.name}
+            for frame in frames[-6:]
+        ]
     headers = getattr(getattr(exc, "response", None), "headers", {}) or {}
     value = headers.get("retry-after") or headers.get("Retry-After")
     if value is not None:

@@ -80,7 +80,7 @@ def decode_object(content, limit=40000):
     return value, repairs
 
 
-def parse_action(content):
+def parse_action(content, *, recover=False):
     action, repairs = decode_object(content)
     if "hypothesis" in action and not isinstance(action["hypothesis"], str):
         raise ValueError("hypothesis must be a string")
@@ -101,6 +101,12 @@ def parse_action(content):
     plan = test_plan(action)
     action = {k:v for k,v in action.items() if k not in PLAN_FIELDS}
     action.update(plan)
+    if recover and action.get("finish") is True and isinstance(action.get("calls"), list) and action["calls"]:
+        action.pop("finish")
+        repairs.append("prefer_explicit_calls_over_finish")
+    if recover and isinstance(action.get("calls"), dict):
+        action["calls"] = [action["calls"]]
+        repairs.append("wrapped_single_call")
     if action.get("finish") is True:
         if set(action) - ({"finish", "hypothesis"} | PLAN_FIELDS.keys()):
             raise ValueError("finish cannot be combined with tool calls")
@@ -122,6 +128,10 @@ def parse_action(content):
             raise ValueError(f"calls[{i}] must be an object with tool and args")
         if set(call) == {"tool", "args"}:
             name, args = call["tool"], call["args"]
+        elif recover and isinstance(call.get("tool"), str) and "args" not in call:
+            name = call["tool"]
+            args = {k:v for k,v in call.items() if k != "tool"}
+            repairs.append("wrapped_flat_args")
         elif len(call) == 1:
             name, args = next(iter(call.items()))
             repairs.append("normalized_shorthand")
@@ -148,3 +158,13 @@ def contract(tool_names):
                 "trigger":"specific condition","test_family":"valid input family", "calls": [
                 {"tool": "budget", "args": {}}]},
             "rules": "Plan fields go directly at the root, not inside optional_root_fields/test_plan. No root code field, string calls, markdown or unfinished JSON. Close the object."}
+
+
+def action_schema(tool_names):
+    """Grammar for local backends; validate actual arguments again in Session."""
+    props = {k:{"type":"string"} for k in ("hypothesis", *PLAN_FIELDS)}
+    props["finish"]={"type":"boolean"}
+    props["calls"]={"type":"array","minItems":1,"maxItems":3,"items":{
+        "type":"object","properties":{"tool":{"type":"string","enum":sorted(tool_names)},
+        "args":{"type":"object","additionalProperties":True}},"required":["tool","args"],"additionalProperties":False}}
+    return {"type":"object","properties":props,"required":["hypothesis","calls"],"additionalProperties":False}
