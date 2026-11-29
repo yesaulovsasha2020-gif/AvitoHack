@@ -160,6 +160,44 @@ def _hit_method(row,auto_rag,llm_rag,background):
                           if evidence else None)}
 
 
+def probe_funnel(records, rag_ids, background_rows):
+    """Distinct exact inputs per method. Execution requires a recorded runner result."""
+    proposed = {"rag": set(rag_ids), "bootstrap": set(), "stress": set()}
+    for batch in background_rows:
+        proposed["stress"].update(batch.get("inputs", []))
+    judged = {name: {} for name in proposed}
+    for row in records:
+        strategy = row.get("strategy", "")
+        if not strategy.startswith("auto:"):
+            continue
+        if ":background:" in strategy:
+            name = "stress"
+        elif strategy.endswith(":rag_replay"):
+            name = "rag"
+        elif ":bootstrap:" in strategy:
+            name = "bootstrap"
+        else:
+            continue
+        key = row["input_hash"]
+        proposed[name].add(key)
+        judged[name][key, row["solution_id"]] = row
+
+    funnel = {}
+    for name, latest in judged.items():
+        valid, executed, confirmed = set(), set(), set()
+        for (key, sid), row in latest.items():
+            evidence = row.get("evidence", {})
+            if evidence.get("validity") in ("trusted_validator", "official_sample", "provisional_validator"):
+                valid.add(key)
+            if (row.get("execution") or {}).get("status"):
+                executed.add(key)
+            if row.get("status") == "verified" and row.get("verdict") in SCORING:
+                confirmed.add(sid)
+        funnel[name] = dict(observed_inputs=len(proposed[name]), accepted_inputs=len(valid),
+                            executed_inputs=len(executed), verified_solutions=len(confirmed))
+    return funnel
+
+
 def build(root,tasks,report,store,quota,scope_for,events):
     root=Path(root)
     result={"version":1,"tasks":{},"tools":{},"current_discovery_methods":{},
@@ -238,6 +276,7 @@ def build(root,tasks,report,store,quota,scope_for,events):
             "stop_reason":details["state"].get("stop_reason"),"checks":len(recs),
             "unique_inputs":len({r.get("input_hash") for r in recs}),
             "stage_seconds":_time_by_stage(task_events[pid]),
+            "probe_funnel":probe_funnel(recs,auto_rag,rows(root/"tasks"/pid/"background.jsonl")),
             "task_elapsed_seconds":details.get("parallel",{}).get("elapsed_s"),
             "usage_by_phase":phases,"adaptive_usage_subset":extra,
             "tools":_finish_tools(local_tools),"round_metrics":dict(round_metrics),
@@ -279,6 +318,14 @@ def write(root,audit,report):
     for pid,d in audit["tasks"].items():
         usage=report["tasks"][pid]["usage"]
         lines.append(f"| {pid} | {len(d['current_discoveries'])} | {usage['input']} | {usage['output']} | {d['checks']} | {d['unique_inputs']} | {d['background']['attempted']} | {d['stop_reason'] or '-'} |")
+    lines += ["", "## Automatic search on external tasks", "",
+              "| Task | Method | Observed inputs | Accepted inputs (incl. provisional) | Executed inputs | Verified solutions seen by method |",
+              "|---|---|---:|---:|---:|---:|"]
+    for pid, task in audit["tasks"].items():
+        for method, counts in task["probe_funnel"].items():
+            lines.append(f"| {pid} | {method} | {counts['observed_inputs']} | {counts['accepted_inputs']} | {counts['executed_inputs']} | {counts['verified_solutions']} |")
+    lines += ["", "Distinct input hashes from stored checks, RAG provenance and stress batches. "
+              "Unlogged proposals are excluded. Execution can precede validation. Final export is reported separately."]
     lines+=["","## Tool efficiency","",
             "| Origin / role / tool | Calls | Seconds | Checked inputs | Errors / unavailable |",
             "|---|---:|---:|---:|---:|"]

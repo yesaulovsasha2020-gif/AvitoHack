@@ -341,7 +341,7 @@ def reusable_check(row,revision,closed):
             and ev.get("expected_source") not in ("unknown","oracle_failed","oracle_disagreement"))
 
 
-def review_rows(store,task,solution,limit=8):
+def review_rows(store,task,solution,limit=8,*,skip_revision=None):
     """Recent disagreements that have yet to be confirmed by the judge."""
     fingerprint=task.fingerprint(solution)
     seen=set()
@@ -354,6 +354,8 @@ def review_rows(store,task,solution,limit=8):
             continue
         seen.add(key)
         ev=row.get("evidence",{})
+        if skip_revision is not None and ev.get("judge_revision")==skip_revision:
+            continue
         if (row["status"]=="candidate" and ev.get("validity") not in ("invalid","provisional_invalid")
                 and (row.get("verdict") in SCORING or ev.get("output_disagreement"))):
             review.append(row)

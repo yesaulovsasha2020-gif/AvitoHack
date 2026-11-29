@@ -788,9 +788,9 @@ def _process_task(root,task,cfg,quota,request,deadline,notify,*,round_ceiling=No
                     if boundary:
                         inputs[s.store.save_input(task.id,boundary)]=None
                     for solution in task.solutions:
-                        for row in review_rows(s.store,task,solution,limit=2):
-                            if row.get("evidence",{}).get("judge_revision")!=s.state["judge_revision"]:
-                                inputs[row["input_hash"]]=None
+                        for row in review_rows(s.store,task,solution,limit=2,
+                                               skip_revision=s.state["judge_revision"]):
+                            inputs[row["input_hash"]]=None
                     if inputs:
                         s.call("try_tests",{"inputs":[{"input_id":key} for key in inputs],
                                             "stop_on_hit":False},origin="auto")
