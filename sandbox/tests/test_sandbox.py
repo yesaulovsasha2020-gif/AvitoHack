@@ -8,6 +8,22 @@ class SandboxTests(unittest.TestCase):
         r = run("print(int(input()) * 2)", "python", "21\n")
         self.assertEqual((r["status"], r["stdout"].strip()), ("OK", "42"), r)
 
+    def test_jury_python_runtime(self):
+        code = ("import os,sys; "
+                "n=int('9'*5000); "
+                "print(sys.version_info[:3],sys.executable,sys.dont_write_bytecode,"
+                "sys.get_int_max_str_digits(),os.environ.get('PYTHONINTMAXSTRDIGITS'),"
+                "os.environ.get('LANG'),len(str(n)),sys.flags.isolated)")
+        r = run(code, "python", timeout_s=2)
+        self.assertEqual(r["status"], "OK", r)
+        self.assertEqual(r["stdout"].strip(),
+                         "(3, 12, 3) /usr/bin/python3 True 0 0 C.UTF-8 5000 0", r)
+
+    def test_jury_cpp17_runtime(self):
+        code = '#include <iostream>\nint main(int argc,char**){std::cout<<__cplusplus<<" "<<argc;}'
+        r = run(code, "cpp", timeout_s=2)
+        self.assertEqual((r["status"], r["stdout"]), ("OK", "201703 1"), r)
+
     def test_cpp_and_cache(self):
         code = '#include <iostream>\nint main(){int x;std::cin>>x;std::cout<<x*2;}'
         with Sandbox() as pool:
