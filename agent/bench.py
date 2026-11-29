@@ -85,8 +85,10 @@ def config_for(tasks,targets,manifest,trust,**opts):
     for k in ("random_tests","bootstrap_tests","rag_tests"):
         if type(cfg[k]) is not int or cfg[k]<0:
             raise ValueError("invalid "+k)
-    if not (cfg["task_output"]<=200000 and cfg["task_input"]<=1997645
-            and cfg["task_total"]<=400000 and cfg["setup_output"]<=cfg["task_output"] and cfg["solution_output"]<=cfg["task_output"]
+    run_caps=(cfg.get("run_input_budget",0),cfg.get("run_output_budget",0))
+    if any(run_caps) and not all(type(cap) is int and cap>0 for cap in run_caps):
+        raise ValueError("explicit run budgets must both be positive integers")
+    if not (cfg["setup_output"]<=cfg["task_output"] and cfg["solution_output"]<=cfg["task_output"]
             and cfg["first_rounds"]<=cfg["max_rounds"]<=100
             and cfg["setup_rounds"]<=8 and cfg["max_tokens"]<=4096
             and cfg["batch"]<=64 and cfg["bootstrap_tests"]<=64 and cfg["rag_tests"]<=64
@@ -1326,7 +1328,7 @@ def make_report(root,tasks,cfg,quota,stop):
            f"Stop: {stop} | dataset: {cfg['kind']}",
            f"Verified: {total['verified']} / {sum(total.values())}; provisional: {total['candidate']}; unsolved: {total['unsolved']}",
            f"Qwen usage (this run, including reservations): {report['run_usage']['input']} input / {report['run_usage']['output']} output; {report['run_usage']['requests']} requests",
-           (f"Explicit run caps: {cfg['run_input_budget']} input / {cfg['run_output_budget']} output; historical benchmark usage: {report['benchmark_quota']['total']} (legacy combined cap not applied to this run)"
+           (f"Explicit run caps: {cfg['run_input_budget']} input / {cfg['run_output_budget']} output; spending is scoped to this run"
             if cfg.get("run_input_budget") else f"All benchmark runs combined: {report['benchmark_quota']['total']} / {report['benchmark_quota']['limit']} tokens; left: {report['benchmark_quota']['left']}"),
            "", "[Compact audit](audit.md) · [Structured metrics](audit.json)",
            "", "## Tool usage","", "| Origin / tool | Calls |","|---|---:|"]
@@ -1376,6 +1378,9 @@ def execute(root,tasks,cfg,quota,*,wall_seconds=3600,chat=None,notify=print):
     root=Path(root)
     if cfg.get("version")!=2:
         raise ValueError("execution requires a version 2 plan; version-1 plans cannot be resumed by this executor")
+    if cfg.get("run_input_budget") and quota.run_budget!=(
+            scope_root(root),cfg["run_input_budget"],cfg["run_output_budget"]):
+        raise ValueError("explicit run budget differs from the benchmark plan")
     old_plan=root/"benchmark-plan.json"
     if old_plan.is_file() and json.loads(old_plan.read_text()).get("version")!=2:
         raise ValueError("version-1 plan cannot be resumed by the version-2 executor; use the original commit for report/export or explicitly reverify into a new run directory")
@@ -1555,8 +1560,8 @@ def cli(argv=None):
         a.add_argument("--output-budget",type=int,default=200000)
         a.add_argument("--quota-file",help="existing persistent quota ledger; never change it to reset spent tokens")
         if name in ("plan","run"):
-            a.add_argument("--run-input-budget",type=int,default=0,help="explicit new input allowance for this benchmark; shared hourly limits remain")
-            a.add_argument("--run-output-budget",type=int,default=0,help="explicit new output allowance for this benchmark; shared hourly limits remain")
+            a.add_argument("--run-input-budget",type=int,default=0,help="input token limit scoped to this run directory")
+            a.add_argument("--run-output-budget",type=int,default=0,help="output token limit scoped to this run directory")
             a.add_argument("tasks",nargs="*")
             for key,default in DEFAULTS.items():
                 if type(default) is int:
@@ -1602,8 +1607,8 @@ def cli(argv=None):
         if a.cmd in ("report","export") and (root/"benchmark-plan.json").exists():
             stored=json.loads((root/"benchmark-plan.json").read_text())
             limits=(stored.get("run_input_budget",0),stored.get("run_output_budget",0))
-        if any(limits) and not (1<=limits[0]<=450000 and 1<=limits[1]<=500000):
-            p.error("specify both explicit run budgets (input 1..450000, output 1..500000)")
+        if any(limits) and not all(cap>0 for cap in limits):
+            p.error("specify both explicit run budgets as positive integers")
         qopts={"output_limit":a.output_budget,"run_budget":(scope_root(root),*limits) if all(limits) else None}
         quota=Quota(ledger_path,**qopts) if ledger_path else Quota(**qopts)
     if a.cmd in ("plan","run"):
@@ -1613,8 +1618,8 @@ def cli(argv=None):
         if a.closed_contest:
             opts["closed_contest"]=True
         if a.run_input_budget or a.run_output_budget:
-            if not (1<=a.run_input_budget<=450000 and 1<=a.run_output_budget<=500000):
-                p.error("specify both explicit run budgets (input 1..450000, output 1..500000)")
+            if not (a.run_input_budget>0 and a.run_output_budget>0):
+                p.error("specify both explicit run budgets as positive integers")
             opts.update(run_input_budget=a.run_input_budget,run_output_budget=a.run_output_budget)
         cfg=config_for(tasks,a.tasks,a.manifest,a.trust_manifest_judge,**opts)
         if a.cmd=="plan":

@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
-# Run from any directory. No API calls unless the "run" subcommand is chosen.
+# Run from any directory. Contest and benchmark run can call the model.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 module=agent.launch
 if [[ "${1:-}" == benchmark ]]; then
     module=agent.bench
+    shift
+elif [[ "${1:-}" == contest ]]; then
+    module=agent.contest_run
     shift
 fi
 if [[ -n "${AVITOHACK_PYTHON:-}" ]]; then

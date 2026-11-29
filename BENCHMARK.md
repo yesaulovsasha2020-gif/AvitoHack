@@ -78,7 +78,7 @@ Benchmark запрашивает API response_format={"type":"json_object"}; э�
 | Лимит активной работы tools на решение | 240 с |
 | Лимит проверок / вызовов tools на решение | 192 / 40 |
 
-Жёсткие квоты резервируются перед API-запросом и включают неизвестный расход при ошибке API. Настройки на задачу и решение не сбрасываются при resume. Общая квота включает прежние Night-запросы; не является достоверной квотой всей команды. Часовая входная квота и консервативная оценка запроса могут остановить прогон раньше выходной. Автоматические тесты ограничиваются временем, доступными допустимыми входами и уже закрытыми решениями; числа в таблице не гарантируют столько запусков. Время является мягким пределом для уже начатой операции sandbox. Параметры можно поменять для нового прогона; посмотреть все опции: ./run-night benchmark run --help.
+Жёсткие квоты резервируются перед API-запросом и включают неизвестный расход при ошибке API. Настройки на задачу и решение не сбрасываются при resume. При запуске без явного бюджета действуют исторические лимиты Night. При заданных --run-input-budget и --run-output-budget расход ограничивается текущим прогоном и его параметрами. Серверная квота действует отдельно. Автоматические тесты ограничиваются временем, доступными допустимыми входами и уже закрытыми решениями; числа в таблице не гарантируют столько запусков. Время является мягким пределом для уже начатой операции sandbox. Параметры можно поменять для нового прогона; посмотреть все опции: ./run-night benchmark run --help.
 
 ## Старые планы, fingerprints и явная перепроверка
 
@@ -175,25 +175,13 @@ xdg-open results/benchmark-final/timeline.md
 
 Команды report/export для внешнего набора используют те же --manifest и --trust-manifest-judge. Нельзя автоматически считать оценку тренировочного набора оценкой скрытых задач.
 
-### Профиль закрытого этапа и текущие enforcement limits
+### Бюджет бенчмарка
 
-Командная цель закрытого этапа — 500000 input + 500000 output. Она не настроена как разрешённая квота этого harness. Существующие ограничения сохраняются:
-
-| Уровень | Текущий лимит | Область действия |
-|---|---:|---|
-| task_total | 35000 combined | одна задача в одном run directory |
-| task_input | 60000 input | одна задача/run; фактически дополнительно ограничен task_total |
-| task_output | 20000 output | одна задача/run |
-| Development output | 200000 output | накопительно в persistent quota ledger |
-| Benchmark combined | 400000 input + output | накопительно по benchmark-scoped запросам в том же ledger |
-| Global input | 1997645 input | persistent quota ledger |
-| Hourly input / output | 450000 / 500000 | скользящий локальный час |
-
-task_total — дополнительный per-task cap, а не командная сумма. Per-task scope адресуется run directory и при создании нового каталога начинается заново; global development/benchmark quota не сбрасываются. Локальный ledger не видит трафик других участников и не заменяет серверную квоту. Preflight показывает текущие enforcement и командную цель отдельно. Не повышать лимиты и не удалять quota history без отдельного согласования.
-
-### Общий бюджет benchmark
-
-Лимит 400000 входных + выходных токенов действует на все запуски task-oriented benchmark в одном постоянном журнале quota, в том числе предыдущие benchmark-запросы. По умолчанию --task-total 35000 на задачу в каждом прогоне. Это дополнительное ограничение, а не замена накопительного лимита 200000 выходных токенов разработки. Резерв перед запросом консервативный; локальная квота не учитывает активность других участников. Preflight показывает benchmark_quota. Не удалять quota для сброса.
+При указании обоих параметров --run-input-budget и --run-output-budget лимиты
+относятся к одному каталогу прогона. При продолжении этого прогона остаются
+учтёнными его прошлые запросы и резервы. Лимиты задач и решений задаются в CLI.
+Для запусков без явного бюджета действуют прежние ограничения разработки
+и накопительные и часовые лимиты. Сервер API применяет собственную квоту.
 
 ### Обновление harness
 
@@ -333,6 +321,21 @@ With `--parallel-llms 2` the deep generator factory now owns a separate asynchro
 To enable two actual concurrent checker lanes, add `--checker-workers 2` to sequential deep search with `--parallel-llms 2`. The primary agent and stress agent run in separate threads and independently lease containers from one shared two-worker sandbox. They share a synchronized RunStore; identical input checks are serialized and reuse existing results. Each lane owns its own session state, and generator proposals pass through a queue. The stress lane is joined before final verification/export. Containers persist within each task; the extra worker is released when returning to the one-worker default. The default `--checker-workers 1` preserves the earlier cooperative implementation for A/B comparisons. No new process or checker service is required.
 
 ## Закрытый этап с независимым стресс-поиском
+
+### Короткий запуск
+
+На ноутбуке подготовленный манифест лежит в `data/contest-manifest.json`.
+Для другого набора положите подготовленный манифест туда же или задайте
+`AVITOHACK_MANIFEST` с путём к нему.
+
+```bash
+./run-night contest 1000000 1000000 40
+```
+
+Аргументы задают входные токены, выходные токены и минуты. Каждый запуск получает
+новую папку в `results/`. Время на завершение и экспорт входит в общий предел.
+Явно заданный бюджет учитывает расход этого прогона. Ограничения API действуют отдельно.
+`./run-night benchmark run --help` показывает параметры для отладки.
 
 Подготовьте внешний манифест из распакованного конкурсного набора с эталонами.
 `--closed-contest` включает профиль для задач без предоставленных валидаторов.

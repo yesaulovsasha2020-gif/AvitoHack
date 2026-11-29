@@ -1,9 +1,10 @@
-"""Explicit benchmark allowances preserve historical and hourly accounting."""
+"""Explicit benchmark budgets apply to exactly one run."""
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from agent.contest_run import benchmark_command
 from agent.quota import Quota, QuotaExceeded
 
 class ExplicitRunQuotaTests(unittest.TestCase):
@@ -30,12 +31,28 @@ class ExplicitRunQuotaTests(unittest.TestCase):
                 self.assertEqual(resumed.summary()["requests"],3)
                 with self.assertRaises(QuotaExceeded):
                     resumed.reserve([],1,scopes={"benchmark:other":{}})
-    def test_explicit_budget_respects_hourly_accounting(self):
+    def test_explicit_million_token_budget_only_counts_its_own_reservations(self):
         with tempfile.TemporaryDirectory() as d:
             p=Path(d)/"quota.json"
-            q=Quota(p,clock=lambda:100)
-            k,_=q.reserve([],1)
-            q.settle(k,{"prompt_tokens":449600,"completion_tokens":1})
-            q=Quota(p,clock=lambda:100,run_budget=("benchmark:new",400000,200000))
+            earlier=Quota(p,clock=lambda:100)
+            k,_=earlier.reserve([],1)
+            earlier.settle(k,{"prompt_tokens":2_000_000,"completion_tokens":600_000})
             with self.assertRaises(QuotaExceeded):
-                q.reserve([],1,scopes={"benchmark:new":{}})
+                earlier.reserve([],1)
+
+            scope={"benchmark:new":{}}
+            q=Quota(p,clock=lambda:100,run_budget=("benchmark:new",1_000_000,1_000_000))
+            k,cap=q.reserve([],1_000_000,scopes=scope)
+            self.assertEqual(cap,1_000_000)
+            q.settle(k,{"prompt_tokens":999_600,"completion_tokens":800_000})
+            with self.assertRaisesRegex(QuotaExceeded,"run input"):
+                q.reserve([],1,scopes=scope)
+            self.assertEqual(q.scoped_summary("benchmark:new")["input"],999_600)
+            self.assertEqual(q.summary()["input"],2_999_600)
+
+    def test_short_command_preserves_the_token_and_wall_limits(self):
+        cmd=benchmark_command(1_000_000,1_000_000,40,Path("manifest.json"),Path("run"))
+        self.assertEqual(cmd[:6],["timeout","-s","INT","-k","15s","2385s"])
+        for flag,value in {"--run-input-budget":"1000000","--run-output-budget":"1000000",
+                           "--wall-seconds":"2280","--task-total":"2000000"}.items():
+            self.assertEqual(cmd[cmd.index(flag)+1],value)
