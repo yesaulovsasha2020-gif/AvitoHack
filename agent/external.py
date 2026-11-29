@@ -8,7 +8,7 @@ from coverage_engine import CoverageTracker, collect
 from evaluation.dataset import digest
 from evaluation.external import (source, verify_scripts, validity, check_external, prepare_evidence)
 from evaluation.storage import SCORING, atomic_bytes, short
-from .session import Session, ToolInputError, dump
+from .session import Session, ToolInputError, dump, trace_append
 from .check_feedback import annotate
 
 ACCEPTED_VALIDITY = {"official_sample","trusted_validator","provisional_validator"}
@@ -296,6 +296,9 @@ class ExternalSession(Session):
             proposed.extend(mixed_neighbors(seed,accept,allowance))
         if not proposed:
             return {"status":"unavailable","reason":"no new neighboring inputs"}
+        if getattr(self,"benchmark_stage",None)=="bootstrap":
+            trace_append(self.state_path.parent/"bootstrap-proposals.jsonl",
+                         {"inputs":[digest(text) for text in proposed]})
         return self._batch([{"stdin":x} for x in proposed],True,"neighbor_search",start)
 
     def _dispatch(self,name,args,start):

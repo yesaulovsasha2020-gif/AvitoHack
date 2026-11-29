@@ -160,9 +160,9 @@ def _hit_method(row,auto_rag,llm_rag,background):
                           if evidence else None)}
 
 
-def probe_funnel(records, rag_ids, background_rows):
+def probe_funnel(records, rag_ids, background_rows, bootstrap_ids=()):
     """Distinct exact inputs per method. Execution requires a recorded runner result."""
-    proposed = {"rag": set(rag_ids), "bootstrap": set(), "stress": set()}
+    proposed = {"rag": set(rag_ids), "bootstrap": set(bootstrap_ids), "stress": set()}
     for batch in background_rows:
         proposed["stress"].update(batch.get("inputs", []))
     judged = {name: {} for name in proposed}
@@ -220,6 +220,7 @@ def build(root,tasks,report,store,quota,scope_for,events):
         bg=_background(details)
         local_tools=defaultdict(_counter)
         auto_rag={};llm_rag={};round_metrics=Counter();calls_by_role=Counter()
+        bootstrap_ids=set()
         for sol in task.solutions:
             sid=sol["id"]
             for mode in ("qwen","manual"):
@@ -231,6 +232,8 @@ def build(root,tasks,report,store,quota,scope_for,events):
                         origin=str(tr.get("origin","manual"))
                         key=origin+":"+role+":"+name
                         _add_tool(local_tools[key],tr);_add_tool(tools[key],tr)
+                    for batch in rows(d/"bootstrap-proposals.jsonl"):
+                        bootstrap_ids.update(batch["inputs"])
                     for x in rows(d/"rag-provenance.jsonl"):
                         if x.get("target_input_id"):auto_rag.setdefault(x["target_input_id"],x)
                     for x in rows(d/"rag-llm-provenance.jsonl"):
@@ -276,7 +279,7 @@ def build(root,tasks,report,store,quota,scope_for,events):
             "stop_reason":details["state"].get("stop_reason"),"checks":len(recs),
             "unique_inputs":len({r.get("input_hash") for r in recs}),
             "stage_seconds":_time_by_stage(task_events[pid]),
-            "probe_funnel":probe_funnel(recs,auto_rag,rows(root/"tasks"/pid/"background.jsonl")),
+            "probe_funnel":probe_funnel(recs,auto_rag,rows(root/"tasks"/pid/"background.jsonl"),bootstrap_ids),
             "task_elapsed_seconds":details.get("parallel",{}).get("elapsed_s"),
             "usage_by_phase":phases,"adaptive_usage_subset":extra,
             "tools":_finish_tools(local_tools),"round_metrics":dict(round_metrics),
