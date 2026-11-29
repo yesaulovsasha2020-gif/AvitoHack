@@ -227,7 +227,8 @@ def session_replay(session,args,start):
     if trusted_local:
         samples=examples(task)
     else:
-        if "validator" not in task.supplied and "validator" not in session.generated:
+        if ("validator" not in task.supplied and "validator" not in session.generated
+                and not getattr(session,"closed_contest",False)):
             return {"status":"unavailable","reason":"install an input validator first"}
         samples=[row["stdin"] for row in task.samples]
         if not samples:

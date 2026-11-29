@@ -1,6 +1,7 @@
 """Opt-in long-lived generator factory. The controller still owns every judge call."""
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
+from threading import Thread
 
 from . import adaptive
 from .generator import MAX_CODE
@@ -19,9 +20,8 @@ def runner_for(ctx):
         runner=ctx.session(sid)
         if not runner.available():
             continue
-        if hasattr(runner,"generated") and not (
-            ctx.task.supplied.get("validator") or runner.generated.get("validator")
-        ):
+        if (hasattr(runner,"generated") and not ctx.cfg.get("closed_contest") and not
+                (ctx.task.supplied.get("validator") or runner.generated.get("validator"))):
             continue
         return runner
     return None
@@ -33,6 +33,8 @@ def cooldown(ctx):
 
 
 def allowed(ctx):
+    if ctx.cfg.get("closed_contest") and ctx.state.get("factory_requests",0)>=4:
+        return False
     return (ctx.deep and not ctx.api_error and not ctx.state.get("factory_api_error")
             and not ctx.state.get("factory_budget_blocked")
             and ctx.state["attempted"]<ctx.cfg["background_tests"]
@@ -69,7 +71,8 @@ def messages(ctx):
         "and count as batch length. Prefer many cheap small inputs, a tiny domain exhaustive enumeration, "
         "special structures, or boundary values on small inputs. Only stress profiles should be large. "
         "Follow every constraint, invariant and input format; do not generate output, reference code, validators, "
-        "or run external programs. No files or network. The existing validator and judge decide correctness. "
+        "or run external programs. No files or network. Input validity comes from the statement. "
+        "Include required empty rows and preserve counts and invariants for each complete stdin. "
         "Do not repeat already tried families. Return short complete executable code. "
         "Available modes: random, exhaustive, structured, boundary, stress. "
         "Optional preloaded helpers: stress.array(n,lo,hi,kind,seed), stress.permutation(n,kind,seed), "
@@ -88,6 +91,10 @@ def messages(ctx):
         row["profiles"]+=1
         row["valid"]+=p.get("counts",{}).get("valid",0)
         row["hits"]+=len(p.get("hits",[]))
+        if ctx.cfg.get("closed_contest"):
+            row["unknown"]=row.get("unknown",0)+p.get("counts",{}).get("unknown",0)
+            row["distinct_observations"]=row.get("distinct_observations",0)+p.get("novel_observations",0)
+            row["elapsed_s"]=round(row.get("elapsed_s",0)+p.get("elapsed_s",0),2)
     # Later requests may focus on one unresolved program, but never include oracle source.
     n=ctx.state.get("factory_requests",0)
     residual=[s for s in ctx.task.solutions if s["id"] in ctx.remaining()]
@@ -129,10 +136,23 @@ def start(ctx,request):
                  "messages":msgs,"max_tokens":cap})
     ctx.notify(f"[{ctx.task.id}] background generator request {number} (max {cap} output tokens)")
     request_end=min(ctx.deadline,time.monotonic()+(90 if model.provider()=="ollama" else 45))
-    pool=getattr(ctx,"_factory_pool",None)
-    if pool is None:
-        pool=ctx._factory_pool=ThreadPoolExecutor(max_workers=1,thread_name_prefix="stress-llm")
-    future=pool.submit(request,msgs,max_tokens=cap,stream=False,_deadline=request_end)
+    if ctx.cfg.get("closed_contest"):
+        future=Future()
+        def ask():
+            if not future.set_running_or_notify_cancel():
+                return
+            try:
+                result=request(msgs,max_tokens=cap,stream=False,_deadline=request_end)
+            except BaseException as exc:
+                future.set_exception(exc)
+            else:
+                future.set_result(result)
+        Thread(target=ask,name="contest-generator-llm",daemon=True).start()
+    else:
+        pool=getattr(ctx,"_factory_pool",None)
+        if pool is None:
+            pool=ctx._factory_pool=ThreadPoolExecutor(max_workers=1,thread_name_prefix="stress-llm")
+        future=pool.submit(request,msgs,max_tokens=cap,stream=False,_deadline=request_end)
     ctx._factory_job=(future,q,key,number)
     return True
 
@@ -212,6 +232,18 @@ def close(ctx):
         if pool is not None:
             pool.shutdown(wait=True)
             ctx._factory_pool=None
+
+
+def end_contest_request(ctx):
+    """Finish accounting without waiting for an in-flight network request."""
+    job=getattr(ctx,"_factory_job",None)
+    if job is None or collect(ctx,accept=False):
+        return
+    future,quota,key,number=job
+    future.cancel()
+    quota.settle(key)
+    ctx._factory_job=None
+    ctx._record_event("factory_usage_uncertain",request=number)
 
 
 def tail(ctx,request=None):

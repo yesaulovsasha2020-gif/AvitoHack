@@ -131,6 +131,19 @@ def deep_stop_reason(profile):
         return "duplicate_only" if all(x["duplicate"]==x["checked"] for x in w[-4:]) else "no_valid_progress"
     return None
 
+def contest_stop(profile):
+    """Unknown validity is expected on closed tasks. Bound unproductive families."""
+    recent=profile.get("window",[])
+    if len(recent)>=2 and all(x["checked"] and x["invalid"]==x["checked"] for x in recent[-2:]):
+        return "invalid_or_error"
+    if len(recent)>=3 and all(x["checked"] and x["duplicate"]>=x["checked"] for x in recent[-3:]):
+        return "duplicate_only"
+    limit=256 if profile.get("hits") or profile.get("novel_observations") else 96
+    if profile.get("checked",0)>=limit:
+        return "profile_budget"
+    return None
+
+
 DEEP_WEIGHTS={"random":35,"exhaustive":25,"structured":20,"boundary":15,"stress":5}
 
 def deep_priority(item,active):
@@ -142,3 +155,9 @@ def deep_priority(item,active):
     # and rotate within each family, giving useful profiles a modest advantage.
     return (p.get("steps",0)>0,work/DEEP_WEIGHTS.get(mode,35),
             p.get("elapsed_s",0)/(1+min(2,len(p.get("hits",[])))*.25),p.get("steps",0),key)
+
+def contest_priority(item,active):
+    key,profile=item
+    explored,mode_time,profile_time,steps,_=deep_priority(item,active)
+    diversity=min(3,profile.get("novel_observations",0))
+    return explored,mode_time,profile_time/(1+diversity*.2),steps,key

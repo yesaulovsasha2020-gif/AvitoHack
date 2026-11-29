@@ -331,3 +331,32 @@ The controller retains up to 12 active sources and 8 queued sources, explores ne
 With `--parallel-llms 2` the deep generator factory now owns a separate asynchronous HTTP slot. Primary setup, shared triage and targeted calls poll the factory without joining it; a completed primary response returns even if the factory request is still in flight. CPU checks continue on the existing single controller whenever it is available. Outstanding factory calls are drained and accounted at task boundaries; late responses are not installed. With one slot the previous sequential request behavior remains. This is deliberately not a multi-process checker service or a concurrent Docker pool; no changes to judge trust, shared state, or primary prompts.
 
 To enable two actual concurrent checker lanes, add `--checker-workers 2` to sequential deep search with `--parallel-llms 2`. The primary agent and stress agent run in separate threads and independently lease containers from one shared two-worker sandbox. They share a synchronized RunStore; identical input checks are serialized and reuse existing results. Each lane owns its own session state, and generator proposals pass through a queue. The stress lane is joined before final verification/export. Containers persist within each task; the extra worker is released when returning to the one-worker default. The default `--checker-workers 1` preserves the earlier cooperative implementation for A/B comparisons. No new process or checker service is required.
+
+## Закрытый этап с независимым стресс-поиском
+
+Подготовьте внешний манифест из распакованного конкурсного набора с эталонами.
+`--closed-contest` включает профиль для задач без предоставленных валидаторов.
+Main выполняет глобальный проход по задачам и продолжает поиск при предварительных расхождениях.
+С двумя проверочными воркерами запускается адаптивный фон на весь прогон. Ноль процентов
+оставляет только CPU-поиск, положительное значение разрешает фоновые запросы в общей квоте.
+
+```bash
+./run-night prepare /path/to/unpacked /path/to/manifest.json --default-time 2 --default-memory 256 --include-reference
+./run-night benchmark run --run results/closed-run --manifest /path/to/manifest.json \
+  --trust-manifest-judge --closed-contest --checker-workers 2 --background-llm-percent 25 \
+  --performance-search --export --include-candidates
+```
+
+`--trust-manifest-judge` подходит для манифеста с эталонами или чекерами, которым вы доверяете.
+Код проверок и генераторов выполняется в Docker. Новый вход без подтверждённых ограничений
+остаётся предметом перепроверки. Если правило сравнения неизвестно, разница выводов попадёт в
+`pending_review` отчёта. После установки проверки агент повторяет ограниченную выборку находок.
+Запись в `candidates.zip` требует воспроизведения сбоя и входа, который прошёл хотя бы
+предварительную проверку валидатором. Строгий `submission.zip` требует статуса `verified`.
+Модуль `agent.audit` поддерживает независимую перепроверку с проверенным манифестом.
+
+`contest-background.json` содержит время фоновой работы, дубли и наблюдения по задачам.
+Использование квоты доступно в `report.json`. Незавершённый сетевой запрос при остановке
+учитывается как неопределённый. `--finalize-seconds` ограничивает время фонового поиска
+после окончания расписания Main. Для контрольного прогона используйте тот же манифест,
+снимок RAG и лимиты с `--checker-workers 1 --background-llm-percent 0`.

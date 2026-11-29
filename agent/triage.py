@@ -123,7 +123,8 @@ def run(root,task,cfg,state,quota,request,deadline,notify,parallel=None):
     triage=state.get("triage",{})
     if triage.get("status") in ("complete","skipped","invalid_response"):
         return "ok"
-    store=parallel.store if parallel else RunStore(root)
+    from .bench import current_store
+    store=parallel.store if parallel else current_store(root)
     ids=remaining(root,task,cfg,store)
     if triage.get("status")!="received":
         # A single remaining solution needs only its ordinary targeted request.

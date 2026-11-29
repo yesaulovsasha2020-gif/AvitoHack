@@ -85,7 +85,9 @@ class ExternalSession(Session):
         if "oracle2" in scripts and scripts["oracle2"]==scripts["oracle"]:
             raise ToolInputError("oracle implementations must differ")
         comparison="tokens" if self.task.judge["comparison"]=="tokens" else scripts.get("comparison","unknown")
-        checks=verify_scripts(self.task,scripts,comparison)
+        checks=verify_scripts(self.task,scripts,comparison,
+                              check_supplied_comparison=getattr(self,"closed_contest",False)
+                              and args.get("comparison")=="tokens" and self.task.judge["comparison"]!="tokens")
         if checks["status"]=="failed_samples":
             return dict(status="judge_rejected",sample_check=checks)
         rev=self.save_revision(scripts)
@@ -98,32 +100,30 @@ class ExternalSession(Session):
                     sample_check=checks,installed=sorted(scripts))
 
     def _valid(self,stdin):
-        return validity(self.task,stdin,self.generated)
+        return validity(self.task,stdin,self.generated,closed=getattr(self,"closed_contest",False))
 
     def _check(self,stdin,strategy):
-        with self.store.input_guard(self.task,stdin):
+        closed=getattr(self,"closed_contest",False)
+        with self.store.input_guard(self.task,stdin,blocking=not closed) as acquired:
+            if not acquired:
+                return {"status":"duplicate","reason":"input check already in progress",
+                        "input_id":digest(stdin),"verified_solutions":{},"in_flight":True}
             return self._check_locked(stdin,strategy)
 
     def _check_locked(self,stdin,strategy):
         generated=self.generated
         revision=self.state.get("judge_revision")
         previous=self.store.lookup(self.task,self.solution,stdin)
-        if previous and previous.get("evidence",{}).get("judge_revision")==revision:
-            ev=previous.get("evidence",{})
-            reusable=previous["status"] in ("passed","invalid","verified") or (
-                previous["status"]=="candidate" and (
-                    ev.get("validity")=="provisional_invalid" or ev.get("reproduced") or (
-                    previous.get("execution",{}).get("status")=="OK" and
-                    ev.get("validity") in ACCEPTED_VALIDITY and
-                    ev.get("expected_source") not in ("unknown","oracle_failed","oracle_disagreement"))))
-            if reusable:
-                return annotate({"status":"duplicate","previous_status":previous["status"],
-                        "verdict":previous.get("verdict"),"evidence":ev,
-                        "input_id":digest(stdin),"input_preview":short(stdin,350),
-                        "reason":"already checked with this judge revision",
-                        "verified_solutions":{}},previous,stdin)
+        closed=getattr(self,"closed_contest",False)
+        if reusable_check(previous,revision,closed):
+            return annotate({"status":"duplicate","previous_status":previous["status"],
+                    "verdict":previous.get("verdict"),"evidence":previous.get("evidence",{}),
+                    "input_id":digest(stdin),"input_preview":short(stdin,350),
+                    "reason":"already checked with this judge revision",
+                    "verified_solutions":{}},previous,stdin)
         self._consume_test()
         checked={}
+        observations=[]
         prepared=None
         detail={}
         solutions=self.task.solutions if self.state["config"]["share"] else [self.solution]
@@ -138,17 +138,29 @@ class ExternalSession(Session):
             if old and old["status"]=="verified":
                 checked[s["id"]]=old
                 continue
-            if (old and old["status"]=="passed" and
-                old.get("evidence",{}).get("judge_revision")==revision):
+            if ((closed and reusable_check(old,revision,True))
+                    or (old and old["status"]=="passed"
+                        and old.get("evidence",{}).get("judge_revision")==revision)):
                 checked[s["id"]]=old
                 continue
+            if closed and self._check_stopped():
+                checked[s["id"]]={"status":"deferred","input_hash":digest(stdin)}
+                continue
             if prepared is None:
-                prepared=prepare_evidence(self.task,stdin,generated,detail=detail)
-            result=check_external(self.task,s,stdin,generated,prepared=prepared,validation_detail=detail)
+                prepared=prepare_evidence(self.task,stdin,generated,detail=detail,closed=closed)
+            result=check_external(self.task,s,stdin,generated,prepared=prepared,
+                                  validation_detail=detail,closed=closed)
+            if closed and self._check_stopped() and result["status"]!="verified":
+                checked[s["id"]]={"status":"deferred","input_hash":digest(stdin)}
+                continue
             result.setdefault("evidence",{})["judge_revision"]=revision
             if result["evidence"].get("validity")=="provisional_validator":
                 result["evidence"]["sample_check"]=self.state.get("judge_sample_check")
             checked[s["id"]]=self.store.append(self.task,s,stdin,result,strategy=self.check_strategy(strategy))
+            if closed and result["status"] in ("candidate","verified"):
+                signal=result.get("verdict") or ("output_disagreement" if result["evidence"].get("output_disagreement") else None)
+                if signal:
+                    observations.append({"solution":s["id"],"signal":signal,"input_id":checked[s["id"]]["input_hash"]})
         target=checked[self.id]
         verdicts={sid:r.get("verdict") for sid,r in checked.items() if r["status"]=="verified"}
         return annotate({"status":target["status"],"verdict":target.get("verdict"),
@@ -157,7 +169,13 @@ class ExternalSession(Session):
                 "cpu_s":target.get("execution",{}).get("cpu_s"),
                 "stderr":short(target.get("execution",{}).get("stderr"),400),
                 "reason":target.get("reason"),"evidence":target.get("evidence"),
-                "verified_solutions":verdicts},target,stdin)
+                "verified_solutions":verdicts,
+                **({"contest_observations":observations} if observations else {})},target,stdin)
+
+    def _check_stopped(self):
+        cancel=getattr(self,"cancel_check",None)
+        return time.monotonic()>=getattr(self,"hard_deadline",float("inf")) or (
+            cancel is not None and cancel.is_set())
 
     @property
     def has_candidate(self):
@@ -216,7 +234,8 @@ class ExternalSession(Session):
         limit=args.get("limit",24)
         if set(args)-{"limit"} or type(limit) is not int or not 1<=limit<=64:
             raise ToolInputError("limit must be 1..64")
-        if "validator" not in self.task.supplied and "validator" not in self.generated:
+        if ("validator" not in self.task.supplied and "validator" not in self.generated
+                and not getattr(self,"closed_contest",False)):
             return {"status":"unavailable","reason":"install an input validator first"}
         revision=self.state.get("judge_revision")
         fp=self.task.fingerprint(self.solution)
@@ -244,6 +263,11 @@ class ExternalSession(Session):
             return {"status":"unavailable","reason":"no small accepted seed inputs"}
         limit=min(limit,self.budget()["tests_left"])
         proposed=[]
+        if getattr(self,"closed_contest",False) and limit:
+            from evaluation.external import empty_sequence_boundary
+            boundary=empty_sequence_boundary(self.task.statement)
+            if boundary and self.store.lookup(self.task,self.solution,boundary) is None:
+                proposed.append(boundary)
         for i,seed in enumerate(seeds):
             allowance=(limit-len(proposed))//(len(seeds)-i)
             if allowance<1:
@@ -284,6 +308,44 @@ class ExternalSession(Session):
                       "best_candidate":{k:candidates[0].get(k) for k in ("input_hash","verdict","evidence")}
                                        if candidates else None}
         return ctx
+
+
+def reusable_check(row,revision,closed):
+    if not row or row.get("evidence",{}).get("judge_revision")!=revision:
+        return False
+    if row["status"] in ("passed","invalid","verified"):
+        return True
+    if row["status"]!="candidate":
+        return False
+    ev=row.get("evidence",{})
+    if ev.get("validity")=="provisional_invalid" or ev.get("reproduced"):
+        return True
+    execution=row.get("execution",{}).get("status")
+    if closed and execution in ("RE","TLE") and ev.get("validity")=="unknown":
+        return True
+    return (execution=="OK" and (closed or ev.get("validity") in ACCEPTED_VALIDITY)
+            and ev.get("expected_source") not in ("unknown","oracle_failed","oracle_disagreement"))
+
+
+def review_rows(store,task,solution,limit=8):
+    """Recent disagreements that have yet to be confirmed by the judge."""
+    fingerprint=task.fingerprint(solution)
+    seen=set()
+    review=[]
+    for row in reversed(store.records):
+        if row["solution_id"]!=solution["id"] or row["fingerprint"]!=fingerprint:
+            continue
+        key=row["input_hash"]
+        if key in seen:
+            continue
+        seen.add(key)
+        ev=row.get("evidence",{})
+        if (row["status"]=="candidate" and ev.get("validity") not in ("invalid","provisional_invalid")
+                and (row.get("verdict") in SCORING or ev.get("output_disagreement"))):
+            review.append(row)
+            if len(review)>=limit:
+                break
+    return review
 
 
 def candidate_rank(record):

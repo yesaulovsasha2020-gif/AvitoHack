@@ -13,10 +13,23 @@ import threading
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from contextvars import ContextVar
 
 MAX_INPUT = 32 * 1024 * 1024
 MAX_REPLY = 210 * 1024 * 1024
 _IMAGE_LOCK = threading.Lock()
+_worker_scope = ContextVar("sandbox_worker_scope", default=None)
+
+
+@contextmanager
+def local_worker(pool, stop, deadline):
+    """Use a dedicated cancellable worker for operations in this thread."""
+    token = _worker_scope.set((pool, stop, deadline))
+    try:
+        yield
+    finally:
+        _worker_scope.reset(token)
 
 
 def _error(message, **extra):
@@ -80,17 +93,23 @@ class _Worker:
             raise RuntimeError("Docker worker exited")
         payload = memoryview((json.dumps(request, ensure_ascii=True) + "\n").encode())
         deadline = time.monotonic() + 120 + 3 * request["timeout_s"]
+        scope = _worker_scope.get()
+        if scope is not None:
+            _, stop, end = scope
+            deadline = min(deadline, end)
         infd, outfd = p.stdin.fileno(), p.stdout.fileno()
 
         def remaining():
             left = deadline - time.monotonic()
+            if scope is not None and stop.is_set():
+                raise TimeoutError("Background sandbox operation cancelled")
             if left <= 0:
                 raise TimeoutError("Worker protocol timed out")
-            return left
+            return min(left, .1) if scope is not None else left
 
         while payload:
             if not select.select([], [infd], [], remaining())[1]:
-                raise TimeoutError("Worker write timed out")
+                continue
             try:
                 payload = payload[os.write(infd, payload[:65536]):]
             except BlockingIOError:
@@ -98,7 +117,7 @@ class _Worker:
         chunks = bytearray()
         while True:
             if not select.select([outfd], [], [], remaining())[0]:
-                raise TimeoutError("Worker reply timed out")
+                continue
             try:
                 part = os.read(outfd, 65536)
             except BlockingIOError:
@@ -130,7 +149,10 @@ class _Worker:
                 except (OSError, subprocess.TimeoutExpired):
                     pass
                 p.kill()
-                p.wait()
+                try:
+                    p.wait(timeout=2)
+                except subprocess.TimeoutExpired:
+                    pass
             finally:
                 if p.stdout:
                     p.stdout.close()
@@ -169,6 +191,9 @@ class Sandbox:
             worker.close()
 
     def _request(self, request):
+        scope = _worker_scope.get()
+        if scope is not None and (scope[1].is_set() or time.monotonic() >= scope[2]):
+            return _error("Background sandbox operation cancelled")
         with self._condition:
             while self._active >= self.workers and not self._closed:
                 self._condition.wait()
@@ -266,9 +291,13 @@ atexit.register(_default.close)
 
 def run(code: str, language: str, stdin: str = "", *, timeout_s: float = 1.0,
         memory_mb: int = 256) -> dict:
-    return _default.run(code, language, stdin, timeout_s=timeout_s, memory_mb=memory_mb)
+    scope = _worker_scope.get()
+    pool = scope[0] if scope is not None else _default
+    return pool.run(code, language, stdin, timeout_s=timeout_s, memory_mb=memory_mb)
 
 
 def run_script(code: str, stdin: str = "", *, timeout_s: float = 10.0,
                memory_mb: int = 256) -> dict:
-    return _default.run_script(code, stdin, timeout_s=timeout_s, memory_mb=memory_mb)
+    scope = _worker_scope.get()
+    pool = scope[0] if scope is not None else _default
+    return pool.run_script(code, stdin, timeout_s=timeout_s, memory_mb=memory_mb)

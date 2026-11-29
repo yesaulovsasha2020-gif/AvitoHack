@@ -71,6 +71,8 @@ class ParallelTask:
             self.sessions[key]=session_for(self.root,self.task,sid,cfg,mode,self.deadline,
                                           store=self.store,role=role)
         s=self.sessions[key];s.store=self.store;s.hard_deadline=self.deadline;s.live_log=self.notify
+        if self.cfg.get("closed_contest"):
+            s.cancel_check=self.cancel
         if hasattr(s,'shared_path') and s.shared_path.exists():
             shared=json.loads(s.shared_path.read_text())
             if shared.get('judge_revision')!=s.state.get('judge_revision'):
@@ -252,7 +254,9 @@ class ParallelTask:
             started>=self.deadline or not self.remaining()):return False
         runner=next((self.session(sid) for sid in self.remaining() if self.session(sid).available()),None)
         if runner is None:return False
-        if hasattr(runner,'generated') and not (self.task.supplied.get('validator') or runner.generated.get('validator')):
+        closed=self.cfg.get("closed_contest",False)
+        if (hasattr(runner,'generated') and not closed and not
+                (self.task.supplied.get('validator') or runner.generated.get('validator'))):
             return False
         self.observe()
         active=[(k,p) for k,p in self.state['profiles'].items() if not p['stopped']]
@@ -268,7 +272,13 @@ class ParallelTask:
         elif active and (not finite_available or self.state['turn']%(5 if self.adaptive else 3)):
             # Explore distinct families and seeds; stop spending on fixed
             # prefixes while preserving the original per-task limits.
-            key,p=min(active,key=(lambda item:adaptive.deep_priority(item,active)) if self.deep else adaptive.priority if self.adaptive else lambda kv:(kv[1]['steps'],kv[0]))
+            if closed:
+                priority=lambda item:adaptive.contest_priority(item,active)
+            elif self.deep:
+                priority=lambda item:adaptive.deep_priority(item,active)
+            else:
+                priority=adaptive.priority if self.adaptive else lambda item:(item[1]['steps'],item[0])
+            key,p=min(active,key=priority)
             try:
                 source=(self.folder/'generators'/(p['source']+'.py')).read_text()
                 if digest(source)!=p['source']:raise ValueError('source corrupted')
@@ -290,6 +300,8 @@ class ParallelTask:
             count=min(count,self.cfg['background_tests']-self.state['attempted'],runner.budget()['tests_left'])
             seed=p['seed']
             cases,info=generate(source,seed,count,templates=p['templates'],**p['params'])
+            if closed and (self.cancel.is_set() or time.monotonic()>=self.deadline):
+                return False
             p['seed']=(seed+(max(1,count) if self.adaptive else 1))%(2**31)
             p['steps']+=1;family=p
             if cases is None:
@@ -314,8 +326,18 @@ class ParallelTask:
                 if self.cfg.get('structural_search'):
                     from .structural_search import bounded_families
                     from .exhaustive import Family
-                    structured=bounded_families(self.task.statement,task_samples(self.task),limit=64)
+                    structured=bounded_families(self.task.statement,task_samples(self.task),
+                                                limit=64,deadline=self.deadline if closed else None)
+                    if closed and self.cfg.get('performance_search'):
+                        large=bounded_families(self.task.statement,task_samples(self.task),
+                                               performance=True,limit=12,deadline=self.deadline)
+                        structured.extend(("large_"+name,size,text) for name,size,text in large)
                     groups={}
+                    if closed:
+                        from evaluation.external import empty_sequence_boundary
+                        boundary=empty_sequence_boundary(self.task.statement)
+                        if boundary:
+                            groups["empty_sequence"]=[boundary]
                     for name,size,stdin in structured:groups.setdefault(name,[]).append(stdin)
                     self.items=[Family(name,len(items),lambda rank,items=items:items[rank]) for name,items in groups.items()]+self.items
             skip={int(k) for k,v in self.state.get('finite_families',{}).items() if v.get('stopped')} if self.adaptive else set()
@@ -365,6 +387,16 @@ class ParallelTask:
         finally:
             runner.benchmark_stage=previous_stage
         counts=result.get('counts',{})
+        novel=0
+        if closed:
+            observed=self.state.setdefault("first_observations",{})
+            for row in result.get("contest_observations",()):
+                key=row["solution"]+":"+row["signal"]
+                if key not in observed:
+                    observed[key]=row["input_id"]
+                    novel+=1
+            if family:
+                family["novel_observations"]=family.get("novel_observations",0)+novel
         checked=min(len(cases),result.get('checked',0))
         self.state['attempted']+=checked;self.state['steps']+=1
         total=Counter(self.state['counts']);total.update(counts);self.state['counts']=dict(total)
@@ -386,7 +418,8 @@ class ParallelTask:
                     family['stopped']='invalid_or_error'
                 elif checked:
                     family['smoke']=min(2,family['smoke']+1)
-                    family['stopped']=(adaptive.deep_stop_reason(family) if self.deep else adaptive.stop_reason(family))
+                    family['stopped']=(adaptive.contest_stop(family) if closed else
+                                       adaptive.deep_stop_reason(family) if self.deep else adaptive.stop_reason(family))
                 related=[p for p in self.state['profiles'].values() if p['source']==family['source']]
                 if not self.deep and adaptive.source_stopped(progress,related):
                     for row in related:
@@ -412,7 +445,8 @@ class ParallelTask:
             finite=self.state['finite_families'].setdefault(pending['finite_slot'],{})
             c=Counter(finite.get('counts',{}));c.update(counts);finite['counts']=dict(c)
             adaptive.record(finite,counts,checked,time.monotonic()-started,hits)
-            finite['stopped']=(('finite_family_cap' if finite.get('checked',0)>=128 else adaptive.deep_stop_reason(finite))
+            finite['stopped']=(adaptive.contest_stop(finite) if closed else
+                               ('finite_family_cap' if finite.get('checked',0)>=128 else adaptive.deep_stop_reason(finite))
                                if self.deep else adaptive.finite_stop(finite))
             if self.state['finite_attempted']>=self.finite_limit:
                 self.state['finite_complete']=True
@@ -424,7 +458,8 @@ class ParallelTask:
             self.state.pop('pending',None)
         trace_append(self.folder/'background.jsonl',{'family':label,'origin':'auto',
             'inputs':[digest(s) for s in cases],'status':result['status'],'counts':counts,
-            **({'elapsed_s':round(time.monotonic()-started,3),'hits':hits} if self.adaptive else {})})
+            **({'elapsed_s':round(time.monotonic()-started,3),'hits':hits} if self.adaptive else {}),
+            **({'distinct_observations':novel} if closed else {})})
         # No console line per candidate. Full background/trace/check journals
         # still exist; print a compact delta every 16 checks, 10 seconds or hit.
         now=time.monotonic()

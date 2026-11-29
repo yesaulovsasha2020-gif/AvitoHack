@@ -55,7 +55,8 @@ def manifest_from_folder(root,default_time,default_memory,*,include_reference=Fa
             raise ValueError(f"{pid}: no numbered solutions")
         # Recognize the explicit limit header used by the local files, rather
         # than incorrectly applying the default to a 0.5-second task.
-        header=re.search(r"(?m)^Лимиты первого этапа:\s*(\d+(?:[,.]\d+)?)\s+секунд[аы]?\s+CPU,\s*(\d+)\s+МиБ памяти\.",statement)
+        header=re.search(r"(?m)^Лимиты (?:первого этапа|соревнования):\s*"
+                         r"(\d+(?:[,.]\d+)?)\s+секунд[аы]?\s+CPU,\s*(\d+)\s+МиБ памяти\.",statement)
         time_limit=float(header[1].replace(",",".")) if header else default_time
         memory_limit=int(header[2]) if header else default_memory
         rows.append(dict(id=pid,statement=statement,solutions=solutions,samples=samples,

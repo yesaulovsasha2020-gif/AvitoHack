@@ -79,16 +79,18 @@ class RunStore:
                             self._index(json.loads(line))
 
     @contextmanager
-    def input_guard(self,task,stdin):
+    def input_guard(self,task,stdin,*,blocking=True):
         """Serialize identical input checks, not independent inputs."""
         key=(task.id,digest(stdin))
         with self._lock:
             entry=self._inputs.setdefault(key,[threading.RLock(),0])
             entry[1]+=1
+        acquired=entry[0].acquire(blocking=blocking)
         try:
-            with entry[0]:
-                yield
+            yield acquired
         finally:
+            if acquired:
+                entry[0].release()
             with self._lock:
                 entry[1]-=1
                 if not entry[1]:
