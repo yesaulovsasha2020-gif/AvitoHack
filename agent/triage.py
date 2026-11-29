@@ -159,8 +159,11 @@ def run(root,task,cfg,state,quota,request,deadline,notify,parallel=None):
             key,cap=sq.reserve(msgs,min(4096,cfg["max_tokens"]))
         except QuotaExceeded:
             # Individual requests may still fit a local scope.
-            if sq.blocked and sq.blocked.startswith("scope "):
-                state["triage"]={"status":"skipped","reason":"scope_budget"}
+            local_scope = (sq.blocked or "").startswith("scope ")
+            smaller_request_may_fit = (cfg.get("closed_contest") and
+                                      sq.blocked=="run input quota exhausted")
+            if local_scope or smaller_request_may_fit:
+                state["triage"]={"status":"skipped","reason":"scope_budget" if local_scope else "shared_prompt_budget"}
                 save_state(root,pid,state)
                 return "ok"
             return "quota_exceeded"
