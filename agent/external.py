@@ -68,7 +68,8 @@ class ExternalSession(Session):
     def _install(self,args):
         if not args or set(args)-{"validator","oracle","oracle2","checker","comparison"}:
             raise ToolInputError("invalid judge arguments")
-        scripts=dict(self.generated)
+        previous=self.generated
+        scripts=dict(previous)
         for key,value in args.items():
             if key=="comparison":
                 if value not in ("unknown","tokens"):
@@ -88,8 +89,20 @@ class ExternalSession(Session):
         checks=verify_scripts(self.task,scripts,comparison,
                               check_supplied_comparison=getattr(self,"closed_contest",False)
                               and args.get("comparison")=="tokens" and self.task.judge["comparison"]!="tokens")
+        rejected=[]
         if checks["status"]=="failed_samples":
-            return dict(status="judge_rejected",sample_check=checks)
+            failed={row["script"] for row in checks["checks"] if not row["passed"]}
+            if not (getattr(self,"closed_contest",False) and failed <= args.keys() and args.keys()-failed):
+                return dict(status="judge_rejected",sample_check=checks)
+            rejected=sorted(failed)
+            for key in rejected:
+                if key in previous:
+                    scripts[key]=previous[key]
+                else:
+                    scripts.pop(key,None)
+            accepted=[row for row in checks["checks"] if row["script"] not in failed]
+            checks={"status":"passed_samples" if accepted else "unavailable","checks":accepted,
+                    "rejected_checks":[row for row in checks["checks"] if row["script"] in failed]}
         rev=self.save_revision(scripts)
         self.state["judge_revision"]=rev
         self.state["judge_sample_check"]=checks["status"]
@@ -97,7 +110,8 @@ class ExternalSession(Session):
         if self.state["config"]["share"]:
             atomic_bytes(self.shared_path,dump({"judge_revision":rev,"judge_sample_check":checks["status"]}).encode("utf-8"))
         return dict(status="judge_installed",revision=rev,provisional=True,
-                    sample_check=checks,installed=sorted(scripts))
+                    sample_check=checks,installed=sorted(scripts),
+                    **({"rejected":rejected} if rejected else {}))
 
     def _valid(self,stdin):
         return validity(self.task,stdin,self.generated,closed=getattr(self,"closed_contest",False))

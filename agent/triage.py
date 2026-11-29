@@ -113,8 +113,7 @@ def parse_adaptations(raw,allowed,ordinary):
 def run(root,task,cfg,state,quota,request,deadline,notify,parallel=None):
     """A received common answer is persisted before checks and is never paid twice."""
     from .bench import (remaining, folder, save_state, quota_for, task_samples,
-                        session_for, event)
-    from evaluation.storage import RunStore
+                        session_for, event, current_store)
     pid=task.id
     root=Path(root)
     if not cfg.get("shared_triage",False):
@@ -123,7 +122,6 @@ def run(root,task,cfg,state,quota,request,deadline,notify,parallel=None):
     triage=state.get("triage",{})
     if triage.get("status") in ("complete","skipped","invalid_response"):
         return "ok"
-    from .bench import current_store
     store=parallel.store if parallel else current_store(root)
     ids=remaining(root,task,cfg,store)
     if triage.get("status")!="received":

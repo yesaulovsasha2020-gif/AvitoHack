@@ -17,7 +17,6 @@ from evaluation.storage import RunStore
 
 
 STATEMENT = r"""Read N ($0 \leq N \leq 10^6$).
-На второй строке элемента нет.
 Во второй строке содержатся $N$ целых чисел.
 Print the numbers in sorted order."""
 
@@ -66,6 +65,19 @@ class ClosedContestTests(unittest.TestCase):
             self.assertEqual(result["status"],"judge_installed")
             self.assertEqual(result["sample_check"]["checks"],
                              [{"sample":1,"script":"comparison","passed":True}])
+
+    def test_failing_validator_does_not_discard_usable_comparison(self):
+        with TemporaryDirectory() as d:
+            _,tasks=manifest(d)
+            session=ExternalSession(Path(d)/"run","1-1",task=tasks["1"])
+            session.closed_contest=True
+            def run(src,stdin,**kwargs):
+                return {"status":"OK","stdout":"1\n" if src["code"]=="reference" else "INVALID"}
+            with patch("evaluation.external.execute",side_effect=run):
+                result=session._install({"validator":"print('INVALID')","comparison":"tokens"})
+            self.assertEqual(result["status"],"judge_installed")
+            self.assertEqual(result["installed"],["comparison"])
+            self.assertEqual(result["rejected"],["validator"])
 
     def test_shared_setup_has_budget_after_free_pass_and_keeps_validator(self):
         with TemporaryDirectory() as d:

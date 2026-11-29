@@ -591,12 +591,19 @@ def setup(root,task,cfg,state,quota,request,deadline,notify=print,*,parallel=Non
             break
         msgs=setup_prompt(task,s,need_validator,need_generator,need_comparison,state.get("setup_feedback"))
         if closed:
-            msgs[0]["content"]+=(
-                " Validator and generator are optional. Prioritize classifying the output: use tokens only "
-                "when the statement requires one exact token sequence, not when multiple answers or "
-                "numeric tolerance are permitted. The comparison field accepts exactly 'tokens' or 'unknown'. "
-                "Omit comparison if a semantic checker is supplied. Give explicit format or boundary mistakes in "
-                "the validator via VALIDATOR_REASON on stderr. Empty rows required by the statement must be preserved.")
+            msgs[0]["content"]=(
+                "Prepare judge metadata for an unseen programming contest task. Return one compact JSON object. "
+                "The organizer reference is already installed. When requested, prioritize an executable Python "
+                "validator as the 'validator' string. Read the complete stdin and check its format, field counts, "
+                "bounds, and input invariants against the statement and samples. Preserve explicitly required "
+                "empty rows and report VALID or INVALID on stdout. You may explain a rejection on a stderr line "
+                "starting VALIDATOR_REASON:. A validator must check input rather than run the problem solution. "
+                "For the requested 'comparison' field choose exactly 'tokens' for a unique exact token sequence, "
+                "or 'unknown' if there may be multiple answers or numerical tolerance. For semantic output, "
+                "you may provide a Python 'checker' reading JSON with stdin, actual, and expected and printing "
+                "ACCEPT or REJECT. If a generator is requested, provide a Python 'generator' defining "
+                "generate(seed,count) returning complete stdin strings. Omit components you cannot implement. "
+                "Do not include an oracle, ready inputs, explanations, or markdown.")
         sq=quota_for(root,pid,cfg,quota,"setup")
         try:
             key,cap=sq.reserve(msgs,min(4096,cfg["setup_output"]))
@@ -773,7 +780,11 @@ def _process_task(root,task,cfg,quota,request,deadline,notify,*,round_ceiling=No
                 ids=remaining(root,task,cfg)
                 s=session_for(root,task,ids[0],cfg,"manual",deadline,role="setup") if ids else None
                 if s is not None and s.state.get("judge_revision") and s.available():
+                    from evaluation.external import empty_sequence_boundary
+                    boundary=empty_sequence_boundary(task.statement)
                     inputs={}
+                    if boundary:
+                        inputs[s.store.save_input(task.id,boundary)]=None
                     for solution in task.solutions:
                         for row in review_rows(s.store,task,solution,limit=2):
                             if row.get("evidence",{}).get("judge_revision")!=s.state["judge_revision"]:
