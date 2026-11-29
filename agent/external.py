@@ -101,6 +101,10 @@ class ExternalSession(Session):
         return validity(self.task,stdin,self.generated)
 
     def _check(self,stdin,strategy):
+        with self.store.input_guard(self.task,stdin):
+            return self._check_locked(stdin,strategy)
+
+    def _check_locked(self,stdin,strategy):
         generated=self.generated
         revision=self.state.get("judge_revision")
         previous=self.store.lookup(self.task,self.solution,stdin)

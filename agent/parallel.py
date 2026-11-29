@@ -1,7 +1,7 @@
-"""Opt-in task-local background search. Only HTTP calls use worker threads.
+"""Task-local background search with optional independent stress lane.
 
-All Session/RunStore mutations and Docker judge calls stay on the controller.
-No second judge, framework or replacement model/tool protocol is introduced.
+The default mode keeps one controller; two-worker deep search shares a
+thread-safe store and persistent sandbox while separating session state.
 """
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
@@ -28,6 +28,7 @@ class ParallelTask:
             'counts':{},'turn':0,'finalized':False}
         self.store=store if store is not None else RunStore(root)
         self.sessions={};self.items=None;self.api_error=False;self.deadline=0
+        self._lane=None;self._stress_owner=False
         self.adaptive=cfg.get('adaptive_search',True)
         self.deep=bool(self.adaptive and cfg.get('background_llm_percent',0))
         self.source_limit=12 if self.deep else adaptive.MAX_ACTIVE_SOURCES
@@ -43,6 +44,7 @@ class ParallelTask:
         atomic_bytes(self.path,(dump(self.state)+'\n').encode())
 
     def sync(self):
+        if self._lane is not None:return
         # Slice boundaries only; never reread the growing journal per test.
         self.store=RunStore(self.root)
         for s in self.sessions.values():s.store=self.store
@@ -62,6 +64,7 @@ class ParallelTask:
 
     def session(self,sid,mode='manual',role=None):
         from .bench import session_for
+        if self._stress_owner and mode=='manual':role='stress'
         key=(sid,mode,role)
         if key not in self.sessions:
             cfg=dict(self.cfg)
@@ -89,6 +92,9 @@ class ParallelTask:
             reasons=sorted({p.get('stopped') or 'replaced' for p in rows.values()}))
 
     def register(self,source,templates=True,schedule=None,*,author=None,seed=0):
+        if self._lane is not None:
+            self._lane.submit(source,templates,schedule,author,seed)
+            return True
         h=digest(source);changed=False
         specs=profiles(schedule) or [{}]
         if self.adaptive and h in self.state['retired']:
@@ -131,6 +137,7 @@ class ParallelTask:
         return changed
 
     def _promote(self):
+        if self._lane is not None:return
         if not self.adaptive or not self.state['queued']:return
         if len(self.state['sources'])>=self.source_limit and not adaptive.source_victim(self.state):
             return
@@ -181,6 +188,9 @@ class ParallelTask:
         self._promote()
 
     def summary(self):
+        if self._lane is not None:
+            from copy import deepcopy
+            return deepcopy(self._lane.snapshot)
         if not self.adaptive:
             return {'attempted':self.state['attempted'],'counts':self.state['counts'],
                 'last_issue':self.state.get('last_issue'),
@@ -235,6 +245,7 @@ class ParallelTask:
             self.state['last_issue']=issue
 
     def step(self):
+        if self._lane is not None:return False
         from .bench import task_samples
         started=time.monotonic()
         if (self.state['attempted']>=self.cfg['background_tests'] or
@@ -446,18 +457,33 @@ class ParallelTask:
                 adaptive.refresh_reason(self.state) is not None)
 
     def refresh_background(self,request):
+        if self._lane is not None:return False
         from . import background
         if not self.deep:return False
         return (background.pump(self,request) if self.cfg['parallel_llms']>=2
                 else background.refresh(self,request))
 
+    def start_lane(self,request):
+        if self.deep and self.cfg.get('checker_workers',1)==2:
+            from .stress_lane import StressLane
+            self._lane=StressLane(self,request)
+
+    def finish_lane(self,*,allow_requests=True,abort=False):
+        lane=self._lane
+        if lane is not None:
+            self.state=lane.finish(allow_requests=allow_requests,abort=abort)
+            self._lane=None
+
     def close_background(self):
+        self.finish_lane(allow_requests=False,abort=True)
         if self.deep:
             from .background import close
             close(self)
 
     def overlap(self,request,msgs,**kw):
         """One primary request, one independent factory slot, one judge owner."""
+        if self._lane is not None:
+            return request(msgs,**kw)
         if not self.deep:
             return overlap_chat(request,msgs,work=self.safe_step,**kw)
         from .background import collect,pump
@@ -477,6 +503,8 @@ class ParallelTask:
         return response
 
     def tail(self,request=None):
+        if self._lane is not None:
+            return self.finish_lane(allow_requests=request is not None)
         if self.deep:
             from .background import tail
             return tail(self,request)

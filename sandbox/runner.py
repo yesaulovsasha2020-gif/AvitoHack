@@ -245,6 +245,22 @@ class Workspace(Sandbox):
 
 
 _default = Sandbox()
+
+def resize_default(workers):
+    """Resize the shared persistent pool only at idle task boundaries."""
+    if type(workers) is not int or not 1<=workers<=32:
+        raise ValueError("invalid worker count")
+    with _default._condition:
+        if _default._active:
+            raise RuntimeError("cannot resize active sandbox")
+        previous=_default.workers
+        _default.workers=workers
+        excess=_default._idle[workers:]
+        del _default._idle[workers:]
+    for worker in excess:
+        worker.close()
+    return previous
+
 atexit.register(_default.close)
 
 

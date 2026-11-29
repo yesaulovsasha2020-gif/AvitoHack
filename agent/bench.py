@@ -35,7 +35,7 @@ DEFAULTS=dict(task_output=TASK_OUTPUT_DEFAULT,task_input=TASK_INPUT_DEFAULT,task
               solution_output=6000,setup_rounds=2,first_rounds=1,max_rounds=6,
               max_tokens=1600,random_tests=128,batch=32,bootstrap_tests=24,
               rag_tests=24,auto_seconds=180,max_tests=192,max_calls=40,
-              max_time=240,parallel_search=False,parallel_llms=2,task_seconds=360,finalize_seconds=30,background_tests=5000,background_batch=4,rag=True,coverage=True,diagnostics=True,json_mode=True,compact_tools=False,stop_on_candidate=True,shared_triage=True,adaptive_search=True,rag_guidance=True,structural_search=False,performance_search=False,smart_controller=False,task_schedule="auto",background_llm_percent=0)
+              max_time=240,parallel_search=False,parallel_llms=2,task_seconds=360,finalize_seconds=30,background_tests=5000,background_batch=4,rag=True,coverage=True,diagnostics=True,json_mode=True,compact_tools=False,stop_on_candidate=True,shared_triage=True,adaptive_search=True,rag_guidance=True,structural_search=False,performance_search=False,smart_controller=False,task_schedule="auto",background_llm_percent=0,checker_workers=1)
 
 STRESS_TOOL=REUSE_TOOL
 
@@ -52,6 +52,11 @@ def config_for(tasks,targets,manifest,trust,**opts):
         raise ValueError("background_llm_percent must be 0..30")
     if cfg["background_llm_percent"] and not (cfg["parallel_search"] and cfg["adaptive_search"]):
         raise ValueError("deep background requires parallel and adaptive search")
+    if type(cfg["checker_workers"]) is not int or cfg["checker_workers"] not in (1,2):
+        raise ValueError("checker_workers must be 1 or 2")
+    if cfg["checker_workers"]==2 and not (cfg["background_llm_percent"] and
+            cfg["parallel_llms"]==2 and cfg["task_schedule"]=="sequential"):
+        raise ValueError("two checker workers require sequential deep search and two LLM slots")
     ids=targets or list(tasks)
     if len(set(ids))!=len(ids) or any(pid not in tasks for pid in ids):
         raise ValueError("benchmark selectors must be distinct task IDs, not solution IDs")
@@ -902,6 +907,8 @@ def process_task(root,task,cfg,quota,request,deadline,notify,*,round_ceiling=Non
         kw["_deadline"]=min(kw.get("_deadline",parallel.deadline),parallel.deadline)
         return request(msgs,**kw)
     try:
+        if not auto_prepass and parallel.deadline>time.monotonic():
+            parallel.start_lane(bounded)
         result=_process_task(root,task,cfg,quota,bounded,parallel.deadline,notify,
                              round_ceiling=round_ceiling,auto_prepass=auto_prepass,parallel=parallel)
         state=read_state(root,task.id)
@@ -974,7 +981,7 @@ def write_transcript(root,tasks,cfg):
             sid=sol["id"]
             for mode in ("manual","qwen"):
                 for d in session_folders(root,mode,sid):
-                    role="quick" if d.parent.name=="roles" else mode
+                    role=d.name if d.parent.name=="roles" else mode
                     for row in rows_from(d/"rounds.jsonl"):
                         events.append((row.get("at",0),f"{sid} | {role} | model round {row.get('round')}",
                                        {k:v for k,v in row.items() if k not in ("at","reservation_id","round")}))

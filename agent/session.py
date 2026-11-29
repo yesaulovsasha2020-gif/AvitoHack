@@ -99,7 +99,7 @@ class Session:
         self.solution = next(s for s in self.task.solutions if s["id"]==solution_id)
         self.id = solution_id
         self.mode = mode
-        if role not in (None,"quick"):
+        if role not in (None,"quick","stress"):
             raise ValueError("invalid session role")
         self.role=role
         self.store = store if store is not None else RunStore(run_dir)
@@ -335,6 +335,10 @@ class Session:
         return self.mode+":"+strategy+suffix
 
     def _check(self,stdin,strategy):
+        with self.store.input_guard(self.task,stdin):
+            return self._check_locked(stdin,strategy)
+
+    def _check_locked(self,stdin,strategy):
         previous=self.store.lookup(self.task,self.solution,stdin)
         if previous is not None and previous["status"] in ("passed","invalid"):
             return annotate({"status":"duplicate","previous_status":previous["status"],

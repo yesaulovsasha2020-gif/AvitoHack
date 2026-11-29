@@ -3,12 +3,23 @@ import json
 import os
 import re
 import tempfile
+import threading
+from contextlib import contextmanager
 from pathlib import Path
 from datetime import datetime, timezone
 
 from .dataset import digest
 
 SCORING = {"WA","RE","TLE"}
+
+# All store instances for a run share the journal lock; only the live
+# shared instance is used for concurrent writes.
+_LOCKS={}
+_LOCKS_GUARD=threading.Lock()
+
+def _run_lock(root):
+    with _LOCKS_GUARD:
+        return _LOCKS.setdefault(str(root.resolve()),threading.RLock())
 
 
 def atomic_bytes(path,data):
@@ -55,14 +66,33 @@ class RunStore:
         self.root = Path(root)
         self.root.mkdir(parents=True,exist_ok=True)
         self.journal = self.root/"checks.jsonl"
+        self._lock=_run_lock(self.root)
+        self._inputs={}
         self.records = []
         self.cache = {}
         self.hits = {}
-        if self.journal.exists():
-            with self.journal.open(encoding="utf-8") as file:
-                for line in file:
-                    if line.strip():
-                        self._index(json.loads(line))
+        with self._lock:
+            if self.journal.exists():
+                with self.journal.open(encoding="utf-8") as file:
+                    for line in file:
+                        if line.strip():
+                            self._index(json.loads(line))
+
+    @contextmanager
+    def input_guard(self,task,stdin):
+        """Serialize identical input checks, not independent inputs."""
+        key=(task.id,digest(stdin))
+        with self._lock:
+            entry=self._inputs.setdefault(key,[threading.RLock(),0])
+            entry[1]+=1
+        try:
+            with entry[0]:
+                yield
+        finally:
+            with self._lock:
+                entry[1]-=1
+                if not entry[1]:
+                    del self._inputs[key]
 
     def _index(self,record):
         self.records.append(record)
@@ -116,20 +146,23 @@ class RunStore:
                       fingerprint=task.fingerprint(solution),input_hash=input_hash,
                       input_bytes=input_bytes,strategy=strategy,
                       timestamp=datetime.now(timezone.utc).isoformat(),**compact(result))
-        with self.journal.open("a",encoding="utf-8") as file:
-            file.write(json.dumps(record,ensure_ascii=False)+"\n")
-            file.flush()
-            os.fsync(file.fileno())
-        self._index(record)
+        with self._lock:
+            with self.journal.open("a",encoding="utf-8") as file:
+                file.write(json.dumps(record,ensure_ascii=False)+"\n")
+                file.flush()
+                os.fsync(file.fileno())
+            self._index(record)
         return record
 
     def lookup(self,task,solution,stdin):
-        return self.cache.get((solution["id"],task.fingerprint(solution),digest(stdin)))
+        with self._lock:
+            return self.cache.get((solution["id"],task.fingerprint(solution),digest(stdin)))
 
     def verified(self,task,solution):
         fingerprint = task.fingerprint(solution)
         # Last result for an input governs eligibility; earlier results are retained.
-        rows = list(self.hits.get((solution["id"],fingerprint),{}).values())
+        with self._lock:
+            rows = list(self.hits.get((solution["id"],fingerprint),{}).values())
         def priority(record):
             verdict = record["verdict"]
             stderr = record.get("execution",{}).get("stderr","") or ""

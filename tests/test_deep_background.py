@@ -13,6 +13,7 @@ from agent.bench import config_for, execute, scope_for, scope_root
 from agent.parallel import ParallelTask
 from agent.quota import Quota, QuotaExceeded
 from evaluation.dataset import digest
+from evaluation.storage import RunStore
 from test_parallel_search import task, config, reply, runner
 
 
@@ -163,6 +164,50 @@ class DeepBackgroundTests(unittest.TestCase):
             self.assertEqual(ctx.quota.summary()["uncertain"],0)
             self.assertIsNone(ctx._factory_job)
             self.assertIsNone(ctx._factory_pool)
+
+    @unittest.skipUnless(os.environ.get("AVITOHACK_TEST_PARALLEL_DOCKER")=="1","opt-in Docker")
+    def test_two_independent_lanes_use_two_real_docker_workers(self):
+        from sandbox.runner import _Worker
+        from agent.bench import session_for
+        from test_parallel_search import A
+        with TemporaryDirectory() as d:
+            root=Path(d)
+            t=task(two=True)
+            cfg=config(t,background_llm_percent=25,parallel_llms=2,checker_workers=2,
+                       background_tests=64,task_seconds=60,rag=False)
+            ctx=ParallelTask(root,t,cfg,Quota(root/"quota.json"),lambda _:None)
+            ctx.deadline=time.monotonic()+35
+            ctx.state["finite_complete"]=True
+            ctx.register("def generate(seed,count): return ['2\\n']")
+            ctx.save()
+            gate=threading.Barrier(2,timeout=12)
+            mutex=threading.Lock()
+            seen={}
+            original=_Worker.request
+            def wrapped(worker,req):
+                text=req.get("stdin")
+                if req.get("code")==A and text in ("2\n","3\n"):
+                    with mutex:
+                        first=text not in seen
+                        seen.setdefault(text,worker.name)
+                    if first:gate.wait()
+                return original(worker,req)
+            try:
+                with patch.object(_Worker,"request",wrapped):
+                    ctx.start_lane(None)
+                    main=session_for(root,t,"979-2",cfg,"qwen",ctx.deadline,store=ctx.store)
+                    result=main.call("try_tests",{"inputs":[{"stdin":"3\n"}]},origin="model")
+                    ctx.tail()
+                self.assertEqual(len(seen),2)
+                self.assertEqual(len(set(seen.values())),2)
+                self.assertEqual(ctx.remaining(),[])
+                self.assertEqual(result["status"],"verified")
+                self.assertEqual(ctx.state["hit_solutions"],["979-1"])
+                rows=ctx.store.records
+                self.assertEqual(len({(r["solution_id"],r["input_hash"]) for r in rows}),len(rows))
+                self.assertEqual(len(rows),len(RunStore(root).records))
+            finally:
+                ctx.close_background()
 
     def test_deadline_and_solved_targets_prevent_paid_requests(self):
         with TemporaryDirectory() as d:
