@@ -87,9 +87,9 @@ def execute(req):
         work.mkdir()
         os.chown(work, UID, UID)
         if mode == "compile":
-            source = root / "main.cpp"
+            source = root / "solution.cpp"
             source.write_text(req["code"], encoding="utf-8")
-            cmd = ["g++", "-std=c++17", "-O2", "-pipe", str(source), "-o", str(work / "program")]
+            cmd = ["g++", "-std=c++17", "-O2", "-pipe", "-fmax-errors=3", str(source), "-o", str(work / "program")]
             if diagnostic:
                 sanitizers = "address,undefined" if diagnostic == "asan" else "undefined"
                 cmd += ["-O1", "-g", "-Wall", "-Wextra", "-fno-omit-frame-pointer",
@@ -100,11 +100,11 @@ def execute(req):
             program.chmod(0o555)
             cmd = [str(program)]
         elif mode == "python":
-            source = root / "main.py"
+            source = root / "solution.py"
             source.write_text(req["code"], encoding="utf-8")
-            cmd = ["python3", "-I", "-B", str(source)]
+            cmd = ["/usr/bin/python3", "-B", str(source)]
             if diagnostic == "python_dev":
-                cmd = ["python3", "-I", "-B", "-X", "dev", "-X", "faulthandler",
+                cmd = ["/usr/bin/python3", "-I", "-B", "-X", "int_max_str_digits=0", "-X", "dev", "-X", "faulthandler",
                        "/opt/sandbox/python_diagnostic.py", str(source), str(limit)]
         else:
             raise ValueError("unknown mode")
@@ -124,7 +124,7 @@ def execute(req):
             inp.write(req.get("stdin", "").encode("utf-8"))
             inp.seek(0)
             env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": str(work),
-                   "LANG": "C.UTF-8", "TMPDIR": str(work)}
+                   "LANG": "C.UTF-8", "PYTHONINTMAXSTRDIGITS": "0", "TMPDIR": str(work)}
             if diagnostic:
                 env.update(UBSAN_OPTIONS="halt_on_error=1:print_stacktrace=1",
                            ASAN_OPTIONS="detect_leaks=0:halt_on_error=1:allocator_may_return_null=1")

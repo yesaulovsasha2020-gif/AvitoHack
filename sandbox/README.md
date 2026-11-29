@@ -1,5 +1,20 @@
 # Sandbox
 
+## Обычный запуск: параметры организаторов
+
+- C++: g++ -std=c++17 -O2 -pipe -fmax-errors=3 solution.cpp -o program;
+  бинарник без аргументов.
+- Python: CPython 3.12.3 (зафиксированный multi-arch Docker image),
+  /usr/bin/python3 -B solution.py, LANG=C.UTF-8, PYTHONINTMAXSTRDIGITS=0.
+  В обычном режиме нет -I, иначе Python игнорировал бы PYTHON*.
+- Supervisor остаётся в изолированном режиме; UID/GID, сеть, filesystem,
+  лимиты и очистка дочерних процессов не изменены. Диагностические режимы
+  advisory; Python dev использует -I и явный -X int_max_str_digits=0.
+
+Версия g++ и архитектура CPU жюри не опубликованы: время/память и особенности
+ABI могут отличаться. После обновления runtime нужен новый benchmark; старые
+fingerprint не совместимы. См. [README_MAC.md](../README_MAC.md).
+
 ## Диагностический режим
 
 `from sandbox.diagnostics import diagnose, inspect_python` предоставляет отдельные
