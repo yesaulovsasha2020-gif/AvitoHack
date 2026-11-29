@@ -35,7 +35,7 @@ DEFAULTS=dict(task_output=TASK_OUTPUT_DEFAULT,task_input=TASK_INPUT_DEFAULT,task
               solution_output=6000,setup_rounds=2,first_rounds=1,max_rounds=6,
               max_tokens=1600,random_tests=128,batch=32,bootstrap_tests=24,
               rag_tests=24,auto_seconds=180,max_tests=192,max_calls=40,
-              max_time=240,parallel_search=False,parallel_llms=2,task_seconds=360,finalize_seconds=30,background_tests=5000,background_batch=4,rag=True,coverage=True,diagnostics=True,json_mode=True,compact_tools=False,stop_on_candidate=True,shared_triage=True,adaptive_search=True,rag_guidance=True,structural_search=False,performance_search=False)
+              max_time=240,parallel_search=False,parallel_llms=2,task_seconds=360,finalize_seconds=30,background_tests=5000,background_batch=4,rag=True,coverage=True,diagnostics=True,json_mode=True,compact_tools=False,stop_on_candidate=True,shared_triage=True,adaptive_search=True,rag_guidance=True,structural_search=False,performance_search=False,smart_controller=False)
 
 STRESS_TOOL=REUSE_TOOL
 
@@ -223,6 +223,7 @@ def session_for(root,task,sid,cfg,mode,deadline,*,store=None,role=None):
     s.adaptive_enabled=s.parallel_enabled and cfg.get("adaptive_search",True)
     s.rag_guidance_enabled=bool(cfg.get("rag") and cfg.get("rag_guidance",True))
     s.compact_tools=cfg.get("compact_tools",False)
+    s.smart_controller=cfg.get("smart_controller",False)
     s.skip_candidates=cfg["stop_on_candidate"]
     s.hard_deadline=deadline
     task_state=read_state(root,task.id)
@@ -1353,6 +1354,7 @@ def cli(argv=None):
             for key,default in DEFAULTS.items():
                 if type(default) is int:
                     a.add_argument("--"+key.replace("_","-"),type=int,default=default)
+            a.add_argument("--smart-controller",action="store_true")
             a.add_argument("--structural-search",action="store_true")
             a.add_argument("--performance-search",action="store_true")
             a.add_argument("--no-rag",action="store_true")
@@ -1394,7 +1396,7 @@ def cli(argv=None):
     if a.cmd in ("plan","run"):
         opts={k:getattr(a,k) for k,v in DEFAULTS.items() if type(v) is int}
         opts.update(rag=not a.no_rag,coverage=not a.no_coverage,diagnostics=not a.no_diagnostics,
-                    json_mode=not a.text_protocol,compact_tools=a.compact_tools,parallel_search=a.parallel_search,stop_on_candidate=not a.strict_only,shared_triage=not a.no_shared_triage,adaptive_search=not a.no_adaptive_search,rag_guidance=not a.no_rag_guidance,structural_search=a.structural_search,performance_search=a.performance_search)
+                    json_mode=not a.text_protocol,compact_tools=a.compact_tools,parallel_search=a.parallel_search,stop_on_candidate=not a.strict_only,shared_triage=not a.no_shared_triage,adaptive_search=not a.no_adaptive_search,rag_guidance=not a.no_rag_guidance,structural_search=a.structural_search,performance_search=a.performance_search,smart_controller=a.smart_controller)
         if a.run_input_budget or a.run_output_budget:
             if not (1<=a.run_input_budget<=450000 and 1<=a.run_output_budget<=500000):
                 p.error("specify both explicit run budgets (input 1..450000, output 1..500000)")

@@ -62,6 +62,15 @@ def adapt(text, samples):
             if 0<len(tokens)<=1000*w and len(tokens)%w==0:
                 n=len(tokens)//w
                 variants.append(reflow([str(n)]+tokens,[1]+[w]*n))
+    # A counted homogeneous body can be reshaped from historical records
+    # even when the historical input used a different leading record count.
+    for sample in samples[:4]:
+        shape=shapes(sample)
+        if len(shape)>2 and shape[0]==1 and len(set(shape[1:]))==1:
+            width=shape[1]
+            if tokens[0].isdigit() and 0<len(tokens)-1<=1000*width and (len(tokens)-1)%width==0:
+                count=(len(tokens)-1)//width
+                variants.append(reflow([str(count)]+tokens[1:],[1]+[width]*count))
     for value in variants:
         if value is not None and value not in seen:
             seen.add(value)

@@ -356,6 +356,9 @@ class Session:
                 "actual":short(target.get("actual"),700),
                 "expected":short(target.get("expected"),700),
                 "cpu_s":target.get("execution",{}).get("cpu_s"),
+                "memory_mb":target.get("execution",{}).get("memory_mb"),
+                "group_cpu_s":max((r.get("execution",{}).get("cpu_s") or 0 for r in rows.values()),default=0),
+                "group_memory_mb":max((r.get("execution",{}).get("memory_mb") or 0 for r in rows.values()),default=0),
                 "stderr":short(target.get("execution",{}).get("stderr"),400),
                 "reason":target.get("reason"),
                 "verified_solutions":verdicts},target,stdin,local=True,
@@ -416,7 +419,10 @@ class Session:
         if timed:
             slowest=max(timed,key=lambda r:r["cpu_s"])
             timing={"timing":{"max_cpu_s":slowest["cpu_s"],"input_id":slowest["input_id"],
-                              "time_limit_s":self.problem["time_limit_s"],"advisory":True}}
+                              "time_limit_s":self.problem["time_limit_s"],"advisory":True,
+                              "group_max_cpu_s":max((r.get("group_cpu_s",0) for r in timed),default=0),
+                              "max_memory_mb":max((r.get("group_memory_mb",0) or r.get("memory_mb",0) or 0 for r in timed),default=0),
+                              "memory_limit_mb":self.problem.get("memory_limit_mb",256)}}
         return {"status":"verified" if any(r["status"]=="verified" and
                     r["verdict"] in SCORING for r in results) else "checked",
                 "checked":len(results),

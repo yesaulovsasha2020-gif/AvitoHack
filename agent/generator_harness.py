@@ -67,6 +67,17 @@ class Capture(io.StringIO):
 
 def main(request):
     code, normalization = source_text(request["code"])
+    # A standalone solver often reads input at module scope. Generator stdin
+    # is intentionally empty. Detect this specific misuse before execution.
+    tree=ast.parse(code)
+    def top_reads(node):
+        if isinstance(node,(ast.FunctionDef,ast.AsyncFunctionDef,ast.ClassDef,ast.Lambda)):
+            return False
+        if isinstance(node,ast.Call) and isinstance(node.func,ast.Name) and node.func.id=="input":
+            return True
+        return any(top_reads(ch) for ch in ast.iter_child_nodes(node))
+    if top_reads(tree):
+        raise ValueError("generator reads stdin at module scope; return a list of complete stdin strings from generate(seed,count), not the solution")
     if request.get("mode") == "inspect":
         return {"status": "source_ok", "source": code, "normalization": normalization}
     seed, count = request["seed"], request["count"]

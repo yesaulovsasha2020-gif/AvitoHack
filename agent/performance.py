@@ -15,7 +15,9 @@ def search(cases,check,*,limit=24,deadline=None):
         rows=groups[family];size,stdin=rows.pop();used.add(family)
         result=check(family,size,stdin);attempted+=1
         timing=result.get('timing',{})
-        scores[family]=max(scores[family],float(timing.get('max_cpu_s') or 0))
+        cpu=max(float(timing.get('max_cpu_s') or 0),float(timing.get('group_max_cpu_s') or 0))
+        mem=float(timing.get('max_memory_mb') or 0)
+        scores[family]=max(scores[family],cpu/max(0.001,float(timing.get('time_limit_s') or 1)),mem/max(1,float(timing.get('memory_limit_mb') or 256)))
         counts=result.get('counts',{})
         if counts.get('invalid',0) and not counts.get('valid',0):invalid[family]+=1
         if not rows or invalid[family]>=3:del groups[family]

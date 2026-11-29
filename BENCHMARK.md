@@ -291,3 +291,13 @@ To explicitly select an alternative local OpenRouter credential file, set `AVITO
 ## Local Ollama backend
 
 Use `AVITOHACK_API_PROVIDER=ollama`. This uses only 127.0.0.1:11434, the local alias `avitohack-qwen35:4b`, no external API credential, and one local inference worker. Create the alias from qwen3.5:4b-q4_K_M with num_ctx 32768. Run `python -m agent.playground --once 'Return a JSON object with status OK' --json` for preflight; use a new benchmark directory and the separate local ledger. Local HTTP bypasses environment proxies only for the loopback endpoint.
+
+## Benchmark hardening experiment (three stages)
+
+Use a fresh run directory and the original persistent quota ledger. The opt-in `--structural-search --performance-search --smart-controller` profile adds free, validator-checked structural families after bootstrap/RAG, timing- and memory-ranked boundary probes, structured background families, bounded coverage-guided seed mutations, smaller shared triage and advisory context, and generator preflight. Existing sample/RAG results are not injected. The local final export freshly checks all discovered tests even on interruption; external deadline-limited export retains the existing strict policy. New search proposals are not correctness proofs.
+
+```bash
+./run-night benchmark run --run results/hardening-v1 --parallel-search --structural-search --performance-search --smart-controller --export
+```
+
+The recognizers are heuristic, not general statement parsers. Unsupported input formats fall back to existing tools; math parameters must be verified before use. GPU schema support is backend-specific; local action grammar applies to main tool calls only.

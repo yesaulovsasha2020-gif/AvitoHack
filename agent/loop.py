@@ -123,6 +123,14 @@ def messages(session,feedback=None,*,allow_rag=True,allow_coverage=True,allow_di
     def artifact_for(i, tool):
         # Persist the actual trace output, not a second, incomplete projection.
         return session._artifact(tool,rows[i]["result"])
+    if getattr(session,"smart_controller",False):
+        from .controller_policy import compact_context
+        content=compact_context(content)
+        if session.state.get("static_routing_hints"):
+            content["static_routing_hints"]=session.state["static_routing_hints"]
+        if session.state.get("math_review_required"):
+            content["math_review"]="Check exact equality after hashing before proposing collisions. Use mathematical tools only with verified parameters."
+        system+="\nPrefer a single concrete try_tests call when possible. A generator must generate stdin, not solve or read stdin. Do not finish an unsolved task; change the hypothesis."
     payload=compact_prompt_feedback(content,artifact_for=artifact_for if hasattr(session,"_artifact") else None)
     return [{"role":"system","content":system},{"role":"user","content":dump(payload)}]
 
@@ -193,6 +201,12 @@ def run_loop(session,*,quota=None,chat=None,max_rounds=10,max_tokens=1200,
             if deadline is not None and time.monotonic()>=deadline:
                 status="deadline"
                 break
+        if getattr(session,"smart_controller",False):
+            from .controller_policy import route
+            route(session,allow_coverage=allow_coverage,allow_rag=allow_rag,deadline=deadline)
+            if done():break
+            if not session.available():
+                status="budget_exceeded";break
         if hasattr(session,"benchmark_context") and hasattr(quota,"remaining"):
             session.benchmark_context["token_budgets"]=quota.remaining()
         if session.state.get("last_api_error",{}).get("retry_at",0)>time.time():

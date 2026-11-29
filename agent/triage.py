@@ -138,6 +138,13 @@ def run(root,task,cfg,state,quota,request,deadline,notify,parallel=None):
             from .rag_guidance import prepare
             hints=prepare(root,task,store)
         msgs=messages(task,ids,[x[:1600] for x in task_samples(task)[:4]],hints)
+        if cfg.get("smart_controller") and msgs is not None:
+            # Keep all source text intact, but defer long groups to individual
+            # requests. Small groups still share the common statement.
+            from . import model
+            cap=10000 if model.provider()=="ollama" else 24000
+            if len(msgs[1]["content"])>cap or (model.provider()=="ollama" and len(ids)>3):
+                msgs=None
         if msgs is None:
             state["triage"]={"status":"skipped","reason":"shared_context_too_large"}
             save_state(root,pid,state)

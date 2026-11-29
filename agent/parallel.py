@@ -292,7 +292,15 @@ class ParallelTask:
             label=key[:12]
             pending={'label':label,'profile':key}
         elif finite_available:
-            if self.items is None:self.items=families(task_samples(self.task))
+            if self.items is None:
+                self.items=families(task_samples(self.task))
+                if self.cfg.get('structural_search'):
+                    from .structural_search import bounded_families
+                    from .exhaustive import Family
+                    structured=bounded_families(self.task.statement,task_samples(self.task),limit=64)
+                    groups={}
+                    for name,size,stdin in structured:groups.setdefault(name,[]).append(stdin)
+                    self.items=[Family(name,len(items),lambda rank,items=items:items[rank]) for name,items in groups.items()]+self.items
             skip={int(k) for k,v in self.state.get('finite_families',{}).items() if v.get('stopped')} if self.adaptive else set()
             found,end,complete=next_cases(self.items,self.state['finite_cursor'],1,skip_slots=skip)
             if not found:
