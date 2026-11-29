@@ -70,6 +70,12 @@ def summarize(results, *, requested, produced, unique):
     from collections import Counter
     counts=Counter(r["status"] for r in results)
     checked=[r for r in results if r["status"]!="duplicate"]
+    in_flight=sum(bool(r.get("in_flight")) for r in results)
+    disagreements=sum(bool((r.get("evidence") or {}).get("output_disagreement")) for r in checked)
+    if in_flight:
+        counts["in_flight"]=in_flight
+    if disagreements:
+        counts["output_disagreement"]=disagreements
     counts["valid"]=sum(r.get("validation_status")=="valid" for r in checked)
     counts["invalid"]=sum(r.get("validation_status")=="invalid" for r in checked)
     counts["unknown"]=sum(r.get("validation_status")=="unknown" for r in checked)

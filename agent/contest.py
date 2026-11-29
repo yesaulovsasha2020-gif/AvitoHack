@@ -51,6 +51,8 @@ def summarize(tasks,store):
 
 def export(tasks,store,output,include_candidates=False,*,deadline=None):
     data=io.BytesIO()
+    plan=store.root/"benchmark-plan.json"
+    closed=plan.is_file() and json.loads(plan.read_text(encoding="utf-8")).get("closed_contest",False)
     entries={}
     failed_rechecks=[]
     skipped=[]
@@ -83,7 +85,7 @@ def export(tasks,store,output,include_candidates=False,*,deadline=None):
                         if digest(raw)!=rev:
                             raise ValueError("judge revision corrupted")
                         generated=json.loads(raw)
-                    result=check_external(task,s,stdin,generated)
+                    result=check_external(task,s,stdin,generated,closed=closed)
                     result.setdefault("evidence",{})["judge_revision"]=rev
                     if result["evidence"].get("validity")=="provisional_validator":
                         result["evidence"]["sample_check"]=row.get("evidence",{}).get("sample_check")

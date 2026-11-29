@@ -1,0 +1,204 @@
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from threading import Event, Thread
+import time
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+from agent import background, bench
+from agent.adaptive import contest_stop, record
+from agent.external import ExternalSession, review_rows
+from agent.parallel import ParallelTask
+from agent.quota import Quota
+from evaluation.external import check_external, empty_sequence_boundary, load_manifest
+from evaluation.storage import RunStore
+
+
+STATEMENT = r"""Read N ($0 \leq N \leq 10^6$).
+Во второй строке содержатся $N$ целых чисел.
+Print the numbers in sorted order."""
+
+
+def manifest(directory, *, count=1, comparison="unknown"):
+    path = Path(directory)/"manifest.json"
+    path.write_text(json.dumps({"problems": [
+        {"id":str(i),"statement":STATEMENT,"comparison":comparison,
+         "samples":[{"stdin":"1\n1\n","stdout":"1\n"}],
+         "solutions":[{"id":f"{i}-1","language":"python","code":"solution"}],
+         "oracle":{"language":"python","code":"reference"}}
+        for i in range(1,count+1)]}))
+    return path, load_manifest(path,True)
+
+
+class ClosedContestTests(unittest.TestCase):
+    def test_empty_row_and_unknown_comparison(self):
+        with TemporaryDirectory() as d:
+            _,tasks=manifest(d)
+            task=tasks["1"]
+            generated={"validator":{"language":"python","code":"validator"}}
+            def run(src,stdin,**kwargs):
+                return {"status":"OK","stdout":{"validator":"VALID","reference":"","solution":"0\n"}[src["code"]]}
+            with patch("evaluation.external.execute",side_effect=run) as execute:
+                bad=check_external(task,task.solutions[0],"0\n",generated,closed=True)
+                self.assertEqual(bad["evidence"]["validity"],"provisional_invalid")
+                execute.assert_not_called()
+                boundary=empty_sequence_boundary(task.statement)
+                self.assertEqual(boundary,"0\n\n")
+                diff=check_external(task,task.solutions[0],boundary,{},closed=True)
+                self.assertEqual(diff["status"],"candidate")
+                self.assertTrue(diff["evidence"]["output_disagreement"])
+                self.assertIsNone(diff.get("verdict"))
+                known=check_external(task,task.solutions[0],boundary,dict(generated,comparison="tokens"),closed=True)
+                self.assertEqual((known["status"],known["verdict"]),("candidate","WA"))
+                self.assertTrue(known["evidence"]["reproduced"])
+
+    def test_can_install_comparison_without_a_validator(self):
+        with TemporaryDirectory() as d:
+            _,tasks=manifest(d)
+            task=tasks["1"]
+            session=ExternalSession(Path(d)/"run","1-1",task=task)
+            session.closed_contest=True
+            with patch("evaluation.external.execute",return_value={"status":"OK","stdout":"1\n"}):
+                result=session._install({"comparison":"tokens"})
+            self.assertEqual(result["status"],"judge_installed")
+            self.assertEqual(result["sample_check"]["checks"],
+                             [{"sample":1,"script":"comparison","passed":True}])
+
+    def test_failing_validator_does_not_discard_usable_comparison(self):
+        with TemporaryDirectory() as d:
+            _,tasks=manifest(d)
+            session=ExternalSession(Path(d)/"run","1-1",task=tasks["1"])
+            session.closed_contest=True
+            def run(src,stdin,**kwargs):
+                return {"status":"OK","stdout":"1\n" if src["code"]=="reference" else "INVALID"}
+            with patch("evaluation.external.execute",side_effect=run):
+                result=session._install({"validator":"print('INVALID')","comparison":"tokens"})
+            self.assertEqual(result["status"],"judge_installed")
+            self.assertEqual(result["installed"],["comparison"])
+            self.assertEqual(result["rejected"],["validator"])
+
+    def test_shared_setup_has_budget_after_free_pass_and_keeps_validator(self):
+        with TemporaryDirectory() as d:
+            path,tasks=manifest(d)
+            task=tasks["1"]
+            root=Path(d)/"run"
+            cfg=bench.config_for(tasks,["1"],path,True,closed_contest=True,rag=False,
+                                 auto_seconds=1,random_tests=0)
+            deadline=time.monotonic()+30
+            auto=bench.session_for(root,task,"1-1",cfg,"manual",deadline)
+            auto.state["active_s"]=1.5
+            auto.save()
+            content=json.dumps({"comparison":"invalid-enum","validator":"print('VALID')"})
+            choice=SimpleNamespace(finish_reason="stop",message=SimpleNamespace(content=content))
+            response=SimpleNamespace(usage=None,choices=[choice])
+            with patch("evaluation.external.execute",return_value={"status":"OK","stdout":"VALID"}):
+                status=bench.setup(root,task,cfg,bench.read_state(root,"1"),Quota(Path(d)/"quota.json"),
+                                  lambda *args,**kwargs:response,deadline,lambda _:None)
+            self.assertEqual(status,"ok")
+            session=bench.session_for(root,task,"1-1",cfg,"manual",deadline)
+            self.assertIn("validator",session.generated)
+            self.assertNotIn("comparison",session.generated)
+
+    def test_identical_job_does_not_block_main(self):
+        with TemporaryDirectory() as d:
+            _,tasks=manifest(d)
+            task=tasks["1"]
+            store=RunStore(Path(d)/"run")
+            session=ExternalSession(store.root,"1-1",task=task,store=store)
+            session.closed_contest=True
+            entered,release=Event(),Event()
+            def hold():
+                with store.input_guard(task,"0\n\n"):
+                    entered.set()
+                    release.wait(4)
+            thread=Thread(target=hold)
+            thread.start()
+            try:
+                self.assertTrue(entered.wait(2))
+                result=session._check("0\n\n","try_test")
+                self.assertTrue(result["in_flight"])
+                self.assertFalse(release.is_set())
+                self.assertEqual(len(store.records),0)
+            finally:
+                release.set()
+                thread.join()
+
+    def test_main_starts_next_task_with_cpu_and_model_in_flight(self):
+        with TemporaryDirectory() as d:
+            path,tasks=manifest(d,count=2)
+            root=Path(d)/"run"
+            cfg=bench.config_for(tasks,list(tasks),path,True,closed_contest=True,
+                                 rag=False,checker_workers=2,background_llm_percent=25,
+                                 first_rounds=1,max_rounds=1,finalize_seconds=1)
+            cpu_ready,model_ready,release,next_task=Event(),Event(),Event(),Event()
+            calls=[]
+            def step(ctx):
+                if ctx.task.id=="1":
+                    cpu_ready.set()
+                    release.wait(5)
+                return False
+            def chat(*args,**kw):
+                model_ready.set()
+                release.wait(5)
+                raise RuntimeError("simulated network error")
+            def process(root,task,cfg,quota,request,deadline,notify,**options):
+                phase="free" if options.get("auto_prepass") else "paid"
+                calls.append((phase,task.id))
+                if phase=="free":
+                    return "prepass_complete"
+                if task.id=="1":
+                    self.assertTrue(cpu_ready.wait(3))
+                    self.assertTrue(model_ready.wait(3))
+                else:
+                    self.assertFalse(release.is_set())
+                    next_task.set()
+                    release.set()
+                state=bench.read_state(root,task.id)
+                state.update(stage="done",finished=True)
+                bench.save_state(root,task.id,state)
+                return "complete"
+            try:
+                with patch.object(ParallelTask,"safe_step",step),patch.object(bench,"process_task",process),patch.object(
+                        bench,"make_report",side_effect=lambda root,tasks,cfg,q,stop:stop):
+                    q=Quota(Path(d)/"quota.json")
+                    result=bench.execute(root,tasks,cfg,q,wall_seconds=65,chat=chat,notify=lambda _:None)
+                self.assertEqual(result,"complete")
+                self.assertTrue(next_task.is_set())
+                self.assertEqual(calls,[("free","1"),("free","2"),("paid","1"),("paid","2")])
+                self.assertGreaterEqual(q.scoped_summary(bench.scope_root(root)+":background")["requests"],1)
+            finally:
+                release.set()
+
+    def test_closed_worker_can_test_without_a_validator_and_record_evidence(self):
+        with TemporaryDirectory() as d:
+            path,tasks=manifest(d,comparison="tokens")
+            task=tasks["1"]
+            root=Path(d)/"run"
+            cfg=bench.config_for(tasks,list(tasks),path,True,closed_contest=True,rag=False,
+                                 checker_workers=2,background_tests=4)
+            cfg.update(parallel_search=True,structural_search=True)
+            ctx=ParallelTask(root,task,cfg,Quota(Path(d)/"quota.json"),lambda _:None)
+            ctx.deadline=time.monotonic()+90
+            ctx.cancel=Event()
+            ctx._stress_owner=True
+            def run(src,stdin,**kwargs):
+                return {"status":"OK","stdout":"0\n" if src["code"]=="solution" else ""}
+            with patch("evaluation.external.execute",side_effect=run):
+                self.assertIsNotNone(background.runner_for(ctx))
+                self.assertTrue(ctx.step())
+            self.assertEqual(ctx.state["attempted"],1)
+            pending=review_rows(ctx.store,task,task.solutions[0])
+            self.assertEqual(pending[0]["verdict"],"WA")
+            self.assertEqual(ctx.store.read_input("1",pending[0]["input_hash"]),"0\n\n")
+            self.assertFalse(bench.solved_or_candidate(ctx.store,task,task.solutions[0],cfg))
+
+    def test_unknown_input_yield_is_distinct_from_rejection(self):
+        p={}
+        for _ in range(4):
+            record(p,{"unknown":4},4,.1)
+        self.assertIsNone(contest_stop(p))
+        for _ in range(3):
+            record(p,{"duplicate":4},4,.05)
+        self.assertEqual(contest_stop(p),"duplicate_only")

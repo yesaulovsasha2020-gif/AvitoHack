@@ -99,7 +99,7 @@ class Session:
         self.solution = next(s for s in self.task.solutions if s["id"]==solution_id)
         self.id = solution_id
         self.mode = mode
-        if role not in (None,"quick"):
+        if role not in (None,"quick","stress","setup"):
             raise ValueError("invalid session role")
         self.role=role
         self.store = store if store is not None else RunStore(run_dir)
@@ -335,6 +335,10 @@ class Session:
         return self.mode+":"+strategy+suffix
 
     def _check(self,stdin,strategy):
+        with self.store.input_guard(self.task,stdin):
+            return self._check_locked(stdin,strategy)
+
+    def _check_locked(self,stdin,strategy):
         previous=self.store.lookup(self.task,self.solution,stdin)
         if previous is not None and previous["status"] in ("passed","invalid"):
             return annotate({"status":"duplicate","previous_status":previous["status"],
@@ -356,6 +360,9 @@ class Session:
                 "actual":short(target.get("actual"),700),
                 "expected":short(target.get("expected"),700),
                 "cpu_s":target.get("execution",{}).get("cpu_s"),
+                "memory_mb":target.get("execution",{}).get("memory_mb"),
+                "group_cpu_s":max((r.get("execution",{}).get("cpu_s") or 0 for r in rows.values()),default=0),
+                "group_memory_mb":max((r.get("execution",{}).get("memory_mb") or 0 for r in rows.values()),default=0),
                 "stderr":short(target.get("execution",{}).get("stderr"),400),
                 "reason":target.get("reason"),
                 "verified_solutions":verdicts},target,stdin,local=True,
@@ -383,6 +390,8 @@ class Session:
                 from .rag_guidance import provenance
                 provenance(self,stdin,strategy)
             result=self._check(stdin,strategy)
+            if result["status"]=="deferred":
+                break
             results.append(result)
             # A background batch is resumable. If its runner is now solved,
             # leave the suffix for a fresh unsolved runner rather than recording
@@ -398,8 +407,9 @@ class Session:
                                  -len(r["verified_solutions"])))
         # Do not let numerous invalid samples crowd out hits or duplicate the
         # single dedicated rejection example.
-        visible=hits[:3]+[r for r in candidates if "invalid_example" not in r][:2]+[
-            r for r in results if not r["verified_solutions"] and r not in candidates
+        disagreements=[r for r in results if (r.get("evidence") or {}).get("output_disagreement")]
+        visible=hits[:3]+[r for r in candidates if "invalid_example" not in r][:2]+disagreements[:1]+[
+            r for r in results if not r["verified_solutions"] and r not in candidates and r not in disagreements
             and "invalid_example" not in r][:2]
         unique=len(set(texts))
         requested=produced=len(texts)
@@ -416,12 +426,16 @@ class Session:
         if timed:
             slowest=max(timed,key=lambda r:r["cpu_s"])
             timing={"timing":{"max_cpu_s":slowest["cpu_s"],"input_id":slowest["input_id"],
-                              "time_limit_s":self.problem["time_limit_s"],"advisory":True}}
+                              "time_limit_s":self.problem["time_limit_s"],"advisory":True,
+                              "group_max_cpu_s":max((r.get("group_cpu_s",0) for r in timed),default=0),
+                              "max_memory_mb":max((r.get("group_memory_mb",0) or r.get("memory_mb",0) or 0 for r in timed),default=0),
+                              "memory_limit_mb":self.problem.get("memory_limit_mb",256)}}
+        observations=[item for row in results for item in row.get("contest_observations",())]
         return {"status":"verified" if any(r["status"]=="verified" and
                     r["verdict"] in SCORING for r in results) else "checked",
                 "checked":len(results),
                 **summarize(results,requested=requested,produced=produced,unique=unique),
-                **timing,
+                **timing,**({"contest_observations":observations[:16]} if observations else {}),
                 "hit_count":len(hits),"candidate_count":len(candidates),
                 "all_verified_solutions":sorted({sid for r in hits for sid in r["verified_solutions"]}),
                 "hits":[{"input_id":r["input_id"],"solutions":r["verified_solutions"]} for r in hits[:12]],
@@ -452,6 +466,8 @@ class Session:
             return {"status":"unavailable","reason":"coverage input exceeds 1 MiB"}
         if len(texts)>self.budget()["tests_left"]:
             raise ToolInputError("test budget exhausted")
+        if getattr(self,"smart_controller",False) and getattr(self,"hard_deadline",float("inf"))-time.monotonic()<min(120,35+9*len(texts))+2:
+            return {"status":"unavailable","reason":"insufficient remaining time for coverage"}
         for _ in texts:
             self._consume_test()
         report=collect(self.problem["code"],self.problem["language"],texts)
@@ -642,7 +658,8 @@ class Session:
             info=dict(info,requested=args.get("count",64))
             result=self._batch([{"stdin":s} for s in generated],args.get("stop_on_hit",True),name,start,generation=info)
             result["generation"]={k:v for k,v in info.items() if k!="normalized_source"}
-            if getattr(self,"adaptive_enabled",False):
+            background_submit=getattr(self,"background_submit",None)
+            if getattr(self,"adaptive_enabled",False) or background_submit:
                 # Translate legacy explicit size requests into the same pool.
                 # Preserve current profile and every distinct requested size,
                 # ahead of optional profiles, under the existing eight cap.
@@ -661,7 +678,9 @@ class Session:
                 schedule=specs[:8] or [{}]
                 replay_sizes=[]
             self._remember_generator(code,info,result,templates,args.get("seed",0),args.get("size"),replay_sizes,schedule,args.get("mode"))
-            if getattr(self,"adaptive_enabled",False) and result.get("counts",{}).get("valid"):
+            counts=result.get("counts",{})
+            if ((getattr(self,"adaptive_enabled",False) and counts.get("valid"))
+                    or (background_submit and (counts.get("valid") or counts.get("unknown")))):
                 source=info.get("normalized_source",code)
                 proposal={"source":source,"templates":templates,"schedule":schedule,
                           "seed":(args.get("seed",0)+max(1,args.get("count",64)))%(2**31)}
@@ -670,8 +689,11 @@ class Session:
                 # A partially valid batch may still be a promising new
                 # family. Only the adaptive pool sees it; reusable-generator
                 # trust and the ordinary judge remain unchanged.
-                pending=getattr(self,"background_proposals",[])
-                self.background_proposals=(pending+[proposal])[-3:]
+                if background_submit:
+                    background_submit(proposal)
+                else:
+                    pending=getattr(self,"background_proposals",[])
+                    self.background_proposals=(pending+[proposal])[-3:]
             return result
         if name=="run_solution":
             return self._run_solution(self._input(args))

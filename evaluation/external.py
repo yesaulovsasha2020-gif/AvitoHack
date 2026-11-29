@@ -147,12 +147,18 @@ def semantic_result(src,stdin,actual,expected=None):
     return True if token=="ACCEPT" else False if token=="REJECT" else None
 
 
-def verify_scripts(task,scripts,comparison):
+def verify_scripts(task,scripts,comparison,*,check_supplied_comparison=False):
     """Smoke test proposed judges against official samples; not a proof."""
     if not task.samples:
         return {"status":"unavailable","reason":"no official samples"}
     checks=[]
     for i,sample in enumerate(task.samples[:20]):
+        if (check_supplied_comparison and comparison=="tokens"
+                and "oracle" in task.supplied and sample["stdout"] is not None):
+            ref=execute(task.supplied["oracle"],sample["stdin"],
+                        timeout=max(8,task.judge["time_limit_s"]),memory=task.judge["memory_limit_mb"])
+            checks.append(dict(sample=i+1,script="comparison",
+                               passed=ref["status"]=="OK" and token_equal(ref["stdout"],sample["stdout"])))
         for key,src in scripts.items():
             if key=="comparison":
                 continue
@@ -168,11 +174,29 @@ def verify_scripts(task,scripts,comparison):
                 if ok and sample["stdout"] is not None and comparison=="tokens":
                     ok=token_equal(r["stdout"],sample["stdout"])
             checks.append(dict(sample=i+1,script=key,passed=ok))
+    if check_supplied_comparison and not checks:
+        return {"status":"unavailable","reason":"no applicable sample check"}
     return {"status":"passed_samples" if checks and all(c["passed"] for c in checks) else "failed_samples",
             "checks":checks}
 
 
-def validity(task,stdin,generated,*,detail=None):
+# Only reject a missing, explicitly required second line for a zero-length
+# numeric sequence. Samples alone cannot establish a format requirement.
+def counted_input_has_second_line(statement):
+    return bool(re.search(
+        r"(?:во второй строке|(?:on|in) the second line|the second line (?:contains|has))"
+        r"[^.\n]{0,100}\bn\b[^.\n]{0,80}(?:целых чисел|integers)",statement.lower()
+    ))
+
+
+def empty_sequence_boundary(statement):
+    if (counted_input_has_second_line(statement) and
+            re.search(r"(?<![\d-])0\s*(?:\\leq|\\le|≤|<=)\s*n\b",statement,re.I)):
+        return "0\n\n"
+    return None
+
+
+def validity(task,stdin,generated,*,detail=None,closed=False):
     def validate(src):
         if detail is None:
             return validator_result(src,stdin)
@@ -189,6 +213,10 @@ def validity(task,stdin,generated,*,detail=None):
         if r is True:
             return "trusted_validator" if task.trusted else "provisional_validator"
         return "unknown"
+    if closed and stdin.splitlines()==["0"] and counted_input_has_second_line(task.statement):
+        if detail is not None:
+            detail["validator_reason"]="Statement requires a second input line, including for an empty sequence."
+        return "provisional_invalid"
     if "validator" in generated:
         r=validate(generated["validator"])
         return "provisional_validator" if r is True else "provisional_invalid" if r is False else "unknown"
@@ -220,18 +248,18 @@ def expected_output(task,stdin,generated):
     return a["stdout"],"provisional_oracle"
 
 
-def prepare_evidence(task,stdin,generated,*,detail=None):
+def prepare_evidence(task,stdin,generated,*,detail=None,closed=False):
     """Reuse validator/oracle runs across all solutions of one task/input."""
-    valid=validity(task,stdin,generated,detail=detail)
+    valid=validity(task,stdin,generated,detail=detail,closed=closed)
     if valid in ("invalid","provisional_invalid"):
         return valid,None,"unknown"
     expected,origin=expected_output(task,stdin,generated)
     return valid,expected,origin
 
 
-def check_external(task,solution,stdin,generated,*,prepared=None,validation_detail=None):
+def check_external(task,solution,stdin,generated,*,prepared=None,validation_detail=None,closed=False):
     detail={} if validation_detail is None else validation_detail
-    valid,expected,origin=prepared if prepared is not None else prepare_evidence(task,stdin,generated,detail=detail)
+    valid,expected,origin=prepared if prepared is not None else prepare_evidence(task,stdin,generated,detail=detail,closed=closed)
     ev={"validity":valid,"expected_source":origin}
     if valid in ("invalid","provisional_invalid"):
         result=dict(status="invalid" if valid=="invalid" else "candidate",
@@ -265,6 +293,10 @@ def check_external(task,solution,stdin,generated,*,prepared=None,validation_deta
     accepted=semantic_result(checker,stdin,first.get("stdout",""),expected) if checker and first["status"]=="OK" else None
     v=("WA" if accepted is False else None) if checker and first["status"]=="OK" else verdict(first)
     result=dict(actual=first.get("stdout",""),expected=expected,execution=first,evidence=ev)
+    if (closed and not checker and comparison=="unknown" and not inferred
+            and first["status"]=="OK" and expected is not None
+            and not token_equal(first["stdout"],expected)):
+        ev["output_disagreement"]=True
     if first.get("stage")=="compile" or first["status"] in ("ERROR","CE"):
         return dict(result,status="error",reason="runner or compile failure")
     if v is None:
@@ -274,7 +306,11 @@ def check_external(task,solution,stdin,generated,*,prepared=None,validation_deta
                       comparison=="tokens" and expected is not None and
                       origin in ("official_sample","trusted_oracle"))
         return dict(result,status="passed" if first["status"]=="OK" and known_valid and known_answer else "candidate",
-                    reason="no confirmed difference")
+                    reason=("token outputs differ; output comparison is unknown"
+                            if ev.get("output_disagreement") else "no confirmed difference"))
+    if closed and valid=="unknown":
+        return dict(result,status="candidate",verdict=v,
+                    reason="input validity is unknown; recheck before use")
     repeat=run()
     result["repeat_execution"]=repeat
     consistent=verdict(repeat)==v

@@ -123,7 +123,18 @@ def messages(session,feedback=None,*,allow_rag=True,allow_coverage=True,allow_di
     def artifact_for(i, tool):
         # Persist the actual trace output, not a second, incomplete projection.
         return session._artifact(tool,rows[i]["result"])
+    if getattr(session,"smart_controller",False):
+        from .controller_policy import compact_context
+        content=compact_context(content)
+        if session.state.get("static_routing_hints"):
+            content["static_routing_hints"]=session.state["static_routing_hints"]
+        if session.state.get("math_review_required"):
+            content["math_review"]="Check exact equality after hashing before proposing collisions. Use mathematical tools only with verified parameters."
+        system+="\nReturn one short action, preferably one concrete try_tests call. Omit optional metadata unless useful. A generator returns complete stdin strings, never solves or reads stdin. Keep generator code short. Change hypothesis if no progress."
     payload=compact_prompt_feedback(content,artifact_for=artifact_for if hasattr(session,"_artifact") else None)
+    if getattr(session,"smart_controller",False):
+        from .controller_policy import bound_auxiliary
+        payload=bound_auxiliary(payload)
     return [{"role":"system","content":system},{"role":"user","content":dump(payload)}]
 
 
@@ -193,6 +204,12 @@ def run_loop(session,*,quota=None,chat=None,max_rounds=10,max_tokens=1200,
             if deadline is not None and time.monotonic()>=deadline:
                 status="deadline"
                 break
+        if getattr(session,"smart_controller",False):
+            from .controller_policy import route
+            route(session,allow_coverage=allow_coverage,allow_rag=allow_rag,deadline=deadline)
+            if done():break
+            if not session.available():
+                status="budget_exceeded";break
         if hasattr(session,"benchmark_context") and hasattr(quota,"remaining"):
             session.benchmark_context["token_budgets"]=quota.remaining()
         if session.state.get("last_api_error",{}).get("retry_at",0)>time.time():
@@ -221,7 +238,7 @@ def run_loop(session,*,quota=None,chat=None,max_rounds=10,max_tokens=1200,
             response=chat(request,max_tokens=cap,stream=False)
         except Exception as exc:
             quota.settle(key)
-            status="api_error"
+            status="deadline" if deadline is not None and time.monotonic()>=deadline else "api_error"
             session.state["last_api_error"]=error_info(exc)
             session.save()
             trace_append(session.state_path.parent/"rounds.jsonl",{
@@ -250,7 +267,7 @@ def run_loop(session,*,quota=None,chat=None,max_rounds=10,max_tokens=1200,
         try:
             if finish_reason=="length":
                 raise ValueError("output token limit reached; return a shorter complete JSON action")
-            action=parse_action(raw_content)
+            action=parse_action(raw_content, recover=getattr(session,"smart_controller",False))
         except (ValueError,TypeError,AttributeError,IndexError) as exc:
             feedback="Protocol error: "+str(exc)[:240]+". Use output_contract exactly; keep the next action short."
             if hasattr(session,"live_log"):
@@ -275,6 +292,13 @@ def run_loop(session,*,quota=None,chat=None,max_rounds=10,max_tokens=1200,
             session.live_log(f"[{session.id}] hypothesis: {session.state['last_hypothesis']}")
         session.save()
         if action.get("finish") is True:
+            if getattr(session,"smart_controller",False) and not done():
+                session.state["hypothesis_exhausted"]=session.state.get("hypothesis_exhausted",0)+1
+                session.state["stalled_rounds"]=session.state.get("stalled_rounds",0)+1
+                feedback="Previous hypothesis exhausted, not the task. Try a different legal family or a size boundary; provide an executable tool call."
+                session.state["protocol_feedback"]=feedback
+                session.save()
+                continue
             session.state["finished"]=True
             session.save()
             break
@@ -305,7 +329,7 @@ def run_loop(session,*,quota=None,chat=None,max_rounds=10,max_tokens=1200,
                 finally:
                     del session.model_enabled_tools
                 if c["tool"]=="generate_and_test" and result.get("status") in ("generator_error","invalid_tool_call") and (result.get("status")=="invalid_tool_call" or result.get("error_type") in
-                            ("SyntaxError","TypeError","ValueError","NameError","UnboundLocalError","AssertionError")):
+                            ("SyntaxError","TypeError","ValueError","NameError","UnboundLocalError","AssertionError","EOFError")):
                     failures[key]={k:result[k] for k in ("status","reason","error_type","line") if k in result}
                     session.state["failed_tool_calls"]=dict(list(failures.items())[-12:])
             outcomes.append(observation(c["tool"],result))

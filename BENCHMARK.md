@@ -78,7 +78,7 @@ Benchmark запрашивает API response_format={"type":"json_object"}; э�
 | Лимит активной работы tools на решение | 240 с |
 | Лимит проверок / вызовов tools на решение | 192 / 40 |
 
-Жёсткие квоты резервируются перед API-запросом и включают неизвестный расход при ошибке API. Настройки на задачу и решение не сбрасываются при resume. Общая квота включает прежние Night-запросы; не является достоверной квотой всей команды. Часовая входная квота и консервативная оценка запроса могут остановить прогон раньше выходной. Автоматические тесты ограничиваются временем, доступными допустимыми входами и уже закрытыми решениями; числа в таблице не гарантируют столько запусков. Время является мягким пределом для уже начатой операции sandbox. Параметры можно поменять для нового прогона; посмотреть все опции: ./run-night benchmark run --help.
+Жёсткие квоты резервируются перед API-запросом и включают неизвестный расход при ошибке API. Настройки на задачу и решение не сбрасываются при resume. При запуске без явного бюджета действуют исторические лимиты Night. При заданных --run-input-budget и --run-output-budget расход ограничивается текущим прогоном и его параметрами. Серверная квота действует отдельно. Автоматические тесты ограничиваются временем, доступными допустимыми входами и уже закрытыми решениями; числа в таблице не гарантируют столько запусков. Время является мягким пределом для уже начатой операции sandbox. Параметры можно поменять для нового прогона; посмотреть все опции: ./run-night benchmark run --help.
 
 ## Старые планы, fingerprints и явная перепроверка
 
@@ -175,25 +175,13 @@ xdg-open results/benchmark-final/timeline.md
 
 Команды report/export для внешнего набора используют те же --manifest и --trust-manifest-judge. Нельзя автоматически считать оценку тренировочного набора оценкой скрытых задач.
 
-### Профиль закрытого этапа и текущие enforcement limits
+### Бюджет бенчмарка
 
-Командная цель закрытого этапа — 500000 input + 500000 output. Она не настроена как разрешённая квота этого harness. Существующие ограничения сохраняются:
-
-| Уровень | Текущий лимит | Область действия |
-|---|---:|---|
-| task_total | 35000 combined | одна задача в одном run directory |
-| task_input | 60000 input | одна задача/run; фактически дополнительно ограничен task_total |
-| task_output | 20000 output | одна задача/run |
-| Development output | 200000 output | накопительно в persistent quota ledger |
-| Benchmark combined | 400000 input + output | накопительно по benchmark-scoped запросам в том же ledger |
-| Global input | 1997645 input | persistent quota ledger |
-| Hourly input / output | 450000 / 500000 | скользящий локальный час |
-
-task_total — дополнительный per-task cap, а не командная сумма. Per-task scope адресуется run directory и при создании нового каталога начинается заново; global development/benchmark quota не сбрасываются. Локальный ledger не видит трафик других участников и не заменяет серверную квоту. Preflight показывает текущие enforcement и командную цель отдельно. Не повышать лимиты и не удалять quota history без отдельного согласования.
-
-### Общий бюджет benchmark
-
-Лимит 400000 входных + выходных токенов действует на все запуски task-oriented benchmark в одном постоянном журнале quota, в том числе предыдущие benchmark-запросы. По умолчанию --task-total 35000 на задачу в каждом прогоне. Это дополнительное ограничение, а не замена накопительного лимита 200000 выходных токенов разработки. Резерв перед запросом консервативный; локальная квота не учитывает активность других участников. Preflight показывает benchmark_quota. Не удалять quota для сброса.
+При указании обоих параметров --run-input-budget и --run-output-budget лимиты
+относятся к одному каталогу прогона. При продолжении этого прогона остаются
+учтёнными его прошлые запросы и резервы. Лимиты задач и решений задаются в CLI.
+Для запусков без явного бюджета действуют прежние ограничения разработки
+и накопительные и часовые лимиты. Сервер API применяет собственную квоту.
 
 ### Обновление harness
 
@@ -280,3 +268,98 @@ In adaptive parallel mode, the pool exclusively owns automatic generator replay.
 The contest API remains the default. For permitted local experiments, select Groq with `export AVITOHACK_API_PROVIDER=groq`. This uses `openai/gpt-oss-120b` through the OpenAI-compatible Groq API, low reasoning effort and the same judge/tools. Read `GROQ_API_KEY` from the environment or `~/.config/avitohack/groq_api_key` (mode 0600). Never commit API keys. Run `python -m agent.model` to test the selected backend (one API request). A Groq benchmark records its backend in the saved plan; use a new run directory rather than switching models in an existing run. Always use a separate persistent quota ledger, e.g. `--quota-file ~/.local/state/avitohack/groq-quota.json`, for every Groq benchmark. Unset `AVITOHACK_API_PROVIDER` to return to the contest API.
 
 Groq free-tier rate limits are provider-side and may be lower than local benchmark caps. The agent does not implement Groq-specific rate pacing; an HTTP 429 stops the run, retaining the existing results. Resume with identical flags, backend, index, quota ledger and run directory after the rate limit clears. Check the actual account limits before running. A separate ledger is for separating providers, never for resetting spent quota.
+
+
+## Optional OpenRouter free backend (local experiments)
+
+Select `export AVITOHACK_API_PROVIDER=openrouter`. Default model: `particle-ai/particle-1:free`. Override with `AVITOHACK_OPENROUTER_MODEL` (only IDs ending in `:free` or `openrouter/free` are accepted; a fixed ID is preferable for repeatable experiments). The adapter reads `OPENROUTER_API_KEY`, then `~/.config/avitohack/openrouter_api_key`, or the ignored local `router-api.txt`. Prefer the private configuration file and mode 0600. Never commit credentials. Use `python -m agent.model` to check connectivity, a new run directory, and a separate persistent ledger (`--quota-file ~/.local/state/avitohack/openrouter-quota.json`). The saved plan records the selected model. Free-provider rate limits remain provider-side; the agent stops on API errors and can resume the same run with identical settings after limits clear.
+
+To explicitly select an alternative local OpenRouter credential file, set `AVITOHACK_OPENROUTER_KEY_FILE=api2.txt` (relative to the working directory) and unset `OPENROUTER_API_KEY` if it is set. Both local filenames are ignored by Git. There is no automatic key rotation or rate-limit bypass.
+
+## Local Ollama backend
+
+Use `AVITOHACK_API_PROVIDER=ollama`. This uses only 127.0.0.1:11434, the local alias `avitohack-qwen35:4b`, no external API credential, and one local inference worker. Create the alias from qwen3.5:4b-q4_K_M with num_ctx 32768. Run `python -m agent.playground --once 'Return a JSON object with status OK' --json` for preflight; use a new benchmark directory and the separate local ledger. Local HTTP bypasses environment proxies only for the loopback endpoint.
+
+## Benchmark hardening experiment (three stages)
+
+Use a fresh run directory and the original persistent quota ledger. The opt-in `--structural-search --performance-search --smart-controller` profile adds free, validator-checked structural families after bootstrap/RAG, timing- and memory-ranked boundary probes, structured background families, bounded coverage-guided seed mutations, smaller shared triage and advisory context, and generator preflight. Existing sample/RAG results are not injected. The local final export freshly checks all discovered tests even on interruption; external deadline-limited export retains the existing strict policy. New search proposals are not correctness proofs.
+
+```bash
+./run-night benchmark run --run results/hardening-v1 --parallel-search --structural-search --performance-search --smart-controller --export
+```
+
+The recognizers are heuristic, not general statement parsers. Unsupported input formats fall back to existing tools; math parameters must be verified before use. GPU schema support is backend-specific; local action grammar applies to main tool calls only.
+
+### Stage 2 search validation
+
+`--structural-search` runs bounded format-aware families after sample/bootstrap/RAG; `--performance-search` probes large legal sizes and prioritizes families by observed CPU/RAM ratios. With both enabled the structural pass receives at most 45% of the remaining automatic-search time, leaving a separate opportunity for performance probes. Local validators filter candidate pools before executing solutions; external/generated validators remain sandbox-only. Candidate pools are capped at 96 inputs and 24 MB retained data, individual inputs at 2 MB. Per-family probes and timings are recorded in `events.jsonl`. No expected answers or historical public solutions are built into the families. Use a fresh run directory.
+
+Families cover count-dependent strings and queries, connected graphs with optional terminals, tournament scores constructed from matches, parallel numeric arrays, time intervals, fixed-width numeric vectors, counted scalar records, and simple convex/concave polygons. These are sample-shape hypotheses, not a complete grammar or guarantee of validity for arbitrary tasks. The ordinary judge remains authoritative.
+
+### V2 reliability and efficiency
+
+The smart controller is opt-in. Legacy finish semantics and collected parallel export are preserved without the new mode. Use `--fresh-export` only for an explicitly requested local full recheck outside the search deadline; this is not available for external tasks. Reports distinguish the current run budget from the historical combined quota. Deadline-related API failures are classified by the elapsed deadline.
+
+The local background finite search prescreens known duplicate and invalid inputs, records skip counts, and keeps its persistent cursor. Coverage requires remaining time for its bounded sandbox call; mutations require observed novelty. Optional context is bounded without truncating full statements, source code, tool definitions or pending evidence. Local optional generator preparation uses a shorter prompt and a larger minimum time allowance. These changes do not guarantee a higher score.
+
+## Sequential task scheduling
+
+With `--parallel-search`, new plans default to `--task-schedule sequential`: one complete task at a time (free probes, setup, targeted rounds, background tail, finalization). The remaining wall time is divided among remaining tasks; `--task-seconds` remains an independent hard cap including time already spent on that task. Early completion increases the following shares. No global paid/free prepass or repeated global round passes are scheduled in this mode. Prompt/context, generators, judges, and token quotas are unchanged. Existing non-parallel runs default to the legacy scheduler; use `--task-schedule passes` with parallel search for A/B comparisons. Create a fresh run directory for changed plans.
+
+## Deep Background Stress (experimental A/B switch)
+
+Enable with `--parallel-search --task-schedule sequential --background-llm-percent 25`. Zero (default) retains the legacy adaptive policy. The percentage must be 0..30; nonzero requires adaptive parallel search. Each task remains bounded by its sequential share, `--task-seconds`, and the existing run quota. For a one-hour, ten-task run, `--wall-seconds 3600 --task-seconds 360` gives approximately six minutes per task, including export reserve. Set a higher task cap only if you explicitly want early completion to free time for longer subsequent tasks.
+
+The dedicated generator factory uses the existing quota ledger, with both task-level and run-level caps of the chosen percentage of configured budgets; it does not reserve tokens away from the main agent. This caps factory spending relative to configured budgets, not the percentage of actual consumption if the run finishes early. Optional legacy generator setup and quick-role requests are replaced in this mode. Mandatory judge preparation, primary prompts and tools, validation, judge and export trust rules are unchanged. The factory can run with one model slot between primary requests and after primary completion, or overlap a primary request with two slots. Its errors do not stop useful CPU search. Model responses are never executed on the host.
+
+The controller retains up to 12 active sources and 8 queued sources, explores new profiles and weights CPU time across random/exhaustive/structured/boundary/stress (35/25/20/15/5). It grows cheap batches to 16, limits expensive stress batches to one, raises the built-in finite search limit to 512 (128 per family), and does not retire valid sources just because they have no hits. Exhaustive generators should interpret seed as the starting rank; generated data remains subject to ordinary validation. Bad/duplicate-only profiles can still be stopped. A new generator can be requested every 45 seconds, or 10 seconds when no active source remains. The search tail keeps working until the search deadline, solved targets, test/session cap, or no remaining useful/affordable work. The original controller is the sole judge and journal writer, not a second concurrent CPU judge. Deadline enforcement is cooperative at sandbox/request boundaries.
+
+`report.json` / `report.md` include dedicated factory usage, `tasks/<id>/factory-requests.jsonl` and `factory-responses.jsonl` retain the request/response evidence, and `background.jsonl` / `parallel.json` record profile activity and provenance. Use independent run directories with the same model, dataset, retrieval snapshot, wall time and token caps when comparing 0% and 25%.
+
+With `--parallel-llms 2` the deep generator factory now owns a separate asynchronous HTTP slot. Primary setup, shared triage and targeted calls poll the factory without joining it; a completed primary response returns even if the factory request is still in flight. CPU checks continue on the existing single controller whenever it is available. Outstanding factory calls are drained and accounted at task boundaries; late responses are not installed. With one slot the previous sequential request behavior remains. This is deliberately not a multi-process checker service or a concurrent Docker pool; no changes to judge trust, shared state, or primary prompts.
+
+To enable two actual concurrent checker lanes, add `--checker-workers 2` to sequential deep search with `--parallel-llms 2`. The primary agent and stress agent run in separate threads and independently lease containers from one shared two-worker sandbox. They share a synchronized RunStore; identical input checks are serialized and reuse existing results. Each lane owns its own session state, and generator proposals pass through a queue. The stress lane is joined before final verification/export. Containers persist within each task; the extra worker is released when returning to the one-worker default. The default `--checker-workers 1` preserves the earlier cooperative implementation for A/B comparisons. No new process or checker service is required.
+
+## Закрытый этап с независимым стресс-поиском
+
+### Короткий запуск
+
+На ноутбуке подготовленный манифест лежит в `data/contest-manifest.json`.
+Для другого набора положите подготовленный манифест туда же или задайте
+`AVITOHACK_MANIFEST` с путём к нему.
+
+```bash
+./run-night contest 1000000 1000000 40
+```
+
+Аргументы задают входные токены, выходные токены и минуты. Каждый запуск получает
+новую папку в `results/`. Время на завершение и экспорт входит в общий предел.
+Явно заданный бюджет учитывает расход этого прогона. Ограничения API действуют отдельно.
+`./run-night benchmark run --help` показывает параметры для отладки.
+
+Подготовьте внешний манифест из распакованного конкурсного набора с эталонами.
+`--closed-contest` включает профиль для задач без предоставленных валидаторов.
+Main выполняет глобальный проход по задачам и продолжает поиск при предварительных расхождениях.
+С двумя проверочными воркерами запускается адаптивный фон на весь прогон. Ноль процентов
+оставляет только CPU-поиск, положительное значение разрешает фоновые запросы в общей квоте.
+
+```bash
+./run-night prepare /path/to/unpacked /path/to/manifest.json --default-time 2 --default-memory 256 --include-reference
+./run-night benchmark run --run results/closed-run --manifest /path/to/manifest.json \
+  --trust-manifest-judge --closed-contest --checker-workers 2 --background-llm-percent 25 \
+  --performance-search --export --include-candidates
+```
+
+`--trust-manifest-judge` подходит для манифеста с эталонами или чекерами, которым вы доверяете.
+Код проверок и генераторов выполняется в Docker. Новый вход без подтверждённых ограничений
+остаётся предметом перепроверки. Если правило сравнения неизвестно, разница выводов попадёт в
+`pending_review` отчёта. После установки проверки агент повторяет ограниченную выборку находок.
+Запись в `candidates.zip` требует воспроизведения сбоя и входа, который прошёл хотя бы
+предварительную проверку валидатором. Строгий `submission.zip` требует статуса `verified`.
+Модуль `agent.audit` поддерживает независимую перепроверку с проверенным манифестом.
+
+`contest-background.json` содержит время фоновой работы, дубли и наблюдения по задачам.
+Использование квоты доступно в `report.json`. Незавершённый сетевой запрос при остановке
+учитывается как неопределённый. `--finalize-seconds` ограничивает время фонового поиска
+после окончания расписания Main. Для контрольного прогона используйте тот же манифест,
+снимок RAG и лимиты с `--checker-workers 1 --background-llm-percent 0`.

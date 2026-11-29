@@ -9,3 +9,7 @@ data/*
 !data/.gitkeep
 !data/problems.zip
 !data/problems/
+
+# Local API credentials (never commit)
+/router-api.txt
+/api2.txt

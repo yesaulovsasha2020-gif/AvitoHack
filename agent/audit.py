@@ -9,7 +9,7 @@ from pathlib import Path
 
 from evaluation.external import load_manifest, check_external, prepare_evidence
 from evaluation.storage import RunStore, atomic_bytes, SCORING
-from .external import candidate_rows
+from .external import candidate_rows, review_rows
 from .contest import export, summarize
 from .night import run_lock
 
@@ -52,6 +52,8 @@ def audit(source_tasks, trusted_tasks, source_dir, output_dir, limit=0):
         if (output_dir/"checks.jsonl").exists():
             raise ValueError("use a fresh directory for an independent audit")
         source_store=RunStore(source_dir)
+        plan=source_dir/"benchmark-plan.json"
+        closed=plan.is_file() and json.loads(plan.read_text(encoding="utf-8")).get("closed_contest",False)
         out=RunStore(output_dir)
         report={"source_run":str(source_dir),"solutions":{},
                 "tested":0,"confirmed":0,"disproved":0,"inconclusive":0}
@@ -62,6 +64,8 @@ def audit(source_tasks, trusted_tasks, source_dir, output_dir, limit=0):
                 sid=s["id"]
                 reviewed=next(x for x in task.solutions if x["id"]==sid)
                 rows=source_store.verified(original,s)+candidate_rows(source_store,original,s)
+                if closed:
+                    rows+=review_rows(source_store,original,s,limit=limit or 8)
                 seen=set()
                 results=[]
                 for row in rows:

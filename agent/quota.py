@@ -41,8 +41,9 @@ def budget_profile():
         },
         "team_target_enforced_by_this_harness": False,
         "quota_history_reset": False,
-        "note": ("Team targets are not local enforcement limits. Existing conservative "
-                 "development and benchmark caps remain in force; other team traffic is not visible."),
+        "note": ("The listed historical caps apply to development and benchmark runs without explicit budgets. "
+                 "Explicit benchmark budgets use only that run and its configured scopes. "
+                 "Provider limits and traffic from other team members are outside this accounting."),
     }
 
 
@@ -69,7 +70,8 @@ class Quota:
         self.run_budget=run_budget
         if run_budget is not None:
             scope,inp,out=run_budget
-            if not scope.startswith("benchmark:") or not (1<=inp<=INPUT_HOUR and 1<=out<=OUTPUT_HOUR):
+            if (not scope.startswith("benchmark:") or
+                    any(type(cap) is not int or cap<1 for cap in (inp,out))):
                 raise ValueError("invalid explicit run budget")
 
     @contextmanager
@@ -106,25 +108,25 @@ class Quota:
         # framing margin. Actual usage replaces this estimate when available.
         size=len(json.dumps(messages,ensure_ascii=False).encode("utf-8"))
         estimate=size+512
-        # The global cap still reserves a conservative byte bound. For a task
+        # Run-wide reservations use the full byte bound. For a task
         # scope use a deliberately padded estimate calibrated against actual
         # prompt usage (historical max observed ~0.306 tokens per byte).
         # Actual provider usage, not the estimate, is charged after settling.
         task_estimate=min(estimate,(55*size+99)//100+768)
         with self._locked() as state:
-            totals=self._totals(state)
-            if estimate>min(INPUT_LIMIT-totals["input"],INPUT_HOUR-totals["input_hour"]):
-                raise QuotaExceeded("input quota reservation would exceed limit")
-            explicit=self.run_budget is not None and self.run_budget[0] in (scopes or {})
-            if self.run_budget is not None and not explicit:
-                raise QuotaExceeded("explicit run budget requires matching benchmark scope")
+            explicit=self.run_budget is not None
             if explicit:
                 scope,inp,out=self.run_budget
+                if scope not in (scopes or {}):
+                    raise QuotaExceeded("explicit run budget requires matching benchmark scope")
                 rows=[r for r in state["requests"] if scope in r.get("scopes",[])]
                 if estimate>inp-sum(r["input"] for r in rows):
                     raise QuotaExceeded("run input quota exhausted")
-                cap=min(max_tokens,out-sum(r["output"] for r in rows),OUTPUT_HOUR-totals["output_hour"])
+                cap=min(max_tokens,out-sum(r["output"] for r in rows))
             else:
+                totals=self._totals(state)
+                if estimate>min(INPUT_LIMIT-totals["input"],INPUT_HOUR-totals["input_hour"]):
+                    raise QuotaExceeded("input quota reservation would exceed limit")
                 cap=min(max_tokens,self.output_limit-totals["output"],OUTPUT_HOUR-totals["output_hour"])
             if cap<1:
                 raise QuotaExceeded("output quota exhausted")

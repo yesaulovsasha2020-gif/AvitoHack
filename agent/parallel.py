@@ -1,7 +1,7 @@
-"""Opt-in task-local background search. Only HTTP calls use worker threads.
+"""Task-local background search with optional independent stress lane.
 
-All Session/RunStore mutations and Docker judge calls stay on the controller.
-No second judge, framework or replacement model/tool protocol is introduced.
+The default mode keeps one controller; two-worker deep search shares a
+thread-safe store and persistent sandbox while separating session state.
 """
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
@@ -28,7 +28,12 @@ class ParallelTask:
             'counts':{},'turn':0,'finalized':False}
         self.store=store if store is not None else RunStore(root)
         self.sessions={};self.items=None;self.api_error=False;self.deadline=0
+        self._lane=None;self._stress_owner=False
         self.adaptive=cfg.get('adaptive_search',True)
+        self.deep=bool(self.adaptive and cfg.get('background_llm_percent',0))
+        self.source_limit=12 if self.deep else adaptive.MAX_ACTIVE_SOURCES
+        self.queue_limit=8 if self.deep else adaptive.MAX_QUEUED_SOURCES
+        self.finite_limit=512 if self.deep else adaptive.FINITE_LIMIT
         if self.adaptive:
             for k,v in (('source_meta',{}),('retired',{}),('queued',[]),('finite_families',{}),
                         ('finite_attempted',0),('refresh_requests',0),('last_refresh_at',0),
@@ -39,6 +44,7 @@ class ParallelTask:
         atomic_bytes(self.path,(dump(self.state)+'\n').encode())
 
     def sync(self):
+        if self._lane is not None:return
         # Slice boundaries only; never reread the growing journal per test.
         self.store=RunStore(self.root)
         for s in self.sessions.values():s.store=self.store
@@ -58,12 +64,15 @@ class ParallelTask:
 
     def session(self,sid,mode='manual',role=None):
         from .bench import session_for
+        if self._stress_owner and mode=='manual':role='stress'
         key=(sid,mode,role)
         if key not in self.sessions:
             cfg=dict(self.cfg)
             self.sessions[key]=session_for(self.root,self.task,sid,cfg,mode,self.deadline,
                                           store=self.store,role=role)
         s=self.sessions[key];s.store=self.store;s.hard_deadline=self.deadline;s.live_log=self.notify
+        if self.cfg.get("closed_contest"):
+            s.cancel_check=self.cancel
         if hasattr(s,'shared_path') and s.shared_path.exists():
             shared=json.loads(s.shared_path.read_text())
             if shared.get('judge_revision')!=s.state.get('judge_revision'):
@@ -85,6 +94,9 @@ class ParallelTask:
             reasons=sorted({p.get('stopped') or 'replaced' for p in rows.values()}))
 
     def register(self,source,templates=True,schedule=None,*,author=None,seed=0):
+        if self._lane is not None:
+            self._lane.submit(source,templates,schedule,author,seed)
+            return True
         h=digest(source);changed=False
         specs=profiles(schedule) or [{}]
         if self.adaptive and h in self.state['retired']:
@@ -94,7 +106,7 @@ class ParallelTask:
             specs=[spec for spec in specs if digest(dump([h,spec,templates])) not in spent]
             if not specs:return False
         if h not in self.state['sources']:
-            if len(self.state['sources'])>=adaptive.MAX_ACTIVE_SOURCES:
+            if len(self.state['sources'])>=self.source_limit:
                 if not self.adaptive:return False
                 victim=adaptive.source_victim(self.state)
                 if victim is None:
@@ -103,7 +115,7 @@ class ParallelTask:
                         queue=self.state['queued']
                         queue.append({'source':h,'templates':templates,'schedule':specs,
                                       'author':author or {},'seed':seed})
-                        self.state['queued']=queue[-adaptive.MAX_QUEUED_SOURCES:]
+                        self.state['queued']=queue[-self.queue_limit:]
                         self._record_event('generator_queued',source=h,author=author or {})
                         self.save()
                     return False
@@ -127,8 +139,9 @@ class ParallelTask:
         return changed
 
     def _promote(self):
+        if self._lane is not None:return
         if not self.adaptive or not self.state['queued']:return
-        if len(self.state['sources'])>=adaptive.MAX_ACTIVE_SOURCES and not adaptive.source_victim(self.state):
+        if len(self.state['sources'])>=self.source_limit and not adaptive.source_victim(self.state):
             return
         item=self.state['queued'][0];h=item['source']
         try:
@@ -177,6 +190,9 @@ class ParallelTask:
         self._promote()
 
     def summary(self):
+        if self._lane is not None:
+            from copy import deepcopy
+            return deepcopy(self._lane.snapshot)
         if not self.adaptive:
             return {'attempted':self.state['attempted'],'counts':self.state['counts'],
                 'last_issue':self.state.get('last_issue'),
@@ -231,13 +247,16 @@ class ParallelTask:
             self.state['last_issue']=issue
 
     def step(self):
+        if self._lane is not None:return False
         from .bench import task_samples
         started=time.monotonic()
         if (self.state['attempted']>=self.cfg['background_tests'] or
             started>=self.deadline or not self.remaining()):return False
         runner=next((self.session(sid) for sid in self.remaining() if self.session(sid).available()),None)
         if runner is None:return False
-        if hasattr(runner,'generated') and not (self.task.supplied.get('validator') or runner.generated.get('validator')):
+        closed=self.cfg.get("closed_contest",False)
+        if (hasattr(runner,'generated') and not closed and not
+                (self.task.supplied.get('validator') or runner.generated.get('validator'))):
             return False
         self.observe()
         active=[(k,p) for k,p in self.state['profiles'].items() if not p['stopped']]
@@ -245,7 +264,7 @@ class ParallelTask:
         family=None
         pending=self.state.get('pending')
         finite_available=not self.state.get('finite_complete') and (
-            not self.adaptive or self.state['finite_attempted']<adaptive.FINITE_LIMIT)
+            not self.adaptive or self.state['finite_attempted']<self.finite_limit)
         if pending:
             label=pending['label']
             family=self.state['profiles'].get(pending.get('profile'))
@@ -253,7 +272,13 @@ class ParallelTask:
         elif active and (not finite_available or self.state['turn']%(5 if self.adaptive else 3)):
             # Explore distinct families and seeds; stop spending on fixed
             # prefixes while preserving the original per-task limits.
-            key,p=min(active,key=adaptive.priority if self.adaptive else lambda kv:(kv[1]['steps'],kv[0]))
+            if closed:
+                priority=lambda item:adaptive.contest_priority(item,active)
+            elif self.deep:
+                priority=lambda item:adaptive.deep_priority(item,active)
+            else:
+                priority=adaptive.priority if self.adaptive else lambda item:(item[1]['steps'],item[0])
+            key,p=min(active,key=priority)
             try:
                 source=(self.folder/'generators'/(p['source']+'.py')).read_text()
                 if digest(source)!=p['source']:raise ValueError('source corrupted')
@@ -266,6 +291,8 @@ class ParallelTask:
                 self.save();return True
             if self.adaptive:
                 count=1 if p['params'].get('mode')=='stress' else min(self.cfg['background_batch'],4) if p['smoke']<2 else self.cfg['background_batch']
+                if self.deep and p['smoke']>=2 and p['params'].get('mode')!='stress':
+                    count=max(count,16)
                 if p.get('checked') and p.get('elapsed_s',0)/p['checked']>2:count=min(count,2)
                 if self.deadline-time.monotonic()<10:count=min(count,1)
             else:
@@ -273,6 +300,8 @@ class ParallelTask:
             count=min(count,self.cfg['background_tests']-self.state['attempted'],runner.budget()['tests_left'])
             seed=p['seed']
             cases,info=generate(source,seed,count,templates=p['templates'],**p['params'])
+            if closed and (self.cancel.is_set() or time.monotonic()>=self.deadline):
+                return False
             p['seed']=(seed+(max(1,count) if self.adaptive else 1))%(2**31)
             p['steps']+=1;family=p
             if cases is None:
@@ -292,9 +321,44 @@ class ParallelTask:
             label=key[:12]
             pending={'label':label,'profile':key}
         elif finite_available:
-            if self.items is None:self.items=families(task_samples(self.task))
+            if self.items is None:
+                self.items=families(task_samples(self.task))
+                if self.cfg.get('structural_search'):
+                    from .structural_search import bounded_families
+                    from .exhaustive import Family
+                    structured=bounded_families(self.task.statement,task_samples(self.task),
+                                                limit=64,deadline=self.deadline if closed else None)
+                    if closed and self.cfg.get('performance_search'):
+                        large=bounded_families(self.task.statement,task_samples(self.task),
+                                               performance=True,limit=12,deadline=self.deadline)
+                        structured.extend(("large_"+name,size,text) for name,size,text in large)
+                    groups={}
+                    if closed:
+                        from evaluation.external import empty_sequence_boundary
+                        boundary=empty_sequence_boundary(self.task.statement)
+                        if boundary:
+                            groups["empty_sequence"]=[boundary]
+                    for name,size,stdin in structured:groups.setdefault(name,[]).append(stdin)
+                    self.items=[Family(name,len(items),lambda rank,items=items:items[rank]) for name,items in groups.items()]+self.items
             skip={int(k) for k,v in self.state.get('finite_families',{}).items() if v.get('stopped')} if self.adaptive else set()
-            found,end,complete=next_cases(self.items,self.state['finite_cursor'],1,skip_slots=skip)
+            cursor=self.state['finite_cursor']
+            screened=Counter()
+            prescreen=self.cfg.get('smart_controller') and not hasattr(self.task,'supplied')
+            for _ in range(12 if prescreen else 1):
+                found,end,complete=next_cases(self.items,cursor,1,skip_slots=skip)
+                if not found or not prescreen:break
+                from .controller_policy import finite_precheck
+                reason=finite_precheck(self.task,self.store,runner.solution,found[0][1])
+                if not reason:break
+                screened[reason]+=1;cursor=end;found=[]
+                if complete or time.monotonic()>=self.deadline:break
+            if screened:
+                self.state['finite_cursor']=cursor
+                totals=Counter(self.state.get('prescreen_counts',{}));totals.update(screened)
+                self.state['prescreen_counts']=dict(totals)
+                self._record_event('finite_prescreen',counts=dict(screened))
+                if not found and not complete:
+                    self.save();return time.monotonic()<self.deadline
             if not found:
                 self.state['finite_cursor']=end;self.state['finite_complete']=complete
                 self.save()
@@ -323,6 +387,16 @@ class ParallelTask:
         finally:
             runner.benchmark_stage=previous_stage
         counts=result.get('counts',{})
+        novel=0
+        if closed:
+            observed=self.state.setdefault("first_observations",{})
+            for row in result.get("contest_observations",()):
+                key=row["solution"]+":"+row["signal"]
+                if key not in observed:
+                    observed[key]=row["input_id"]
+                    novel+=1
+            if family:
+                family["novel_observations"]=family.get("novel_observations",0)+novel
         checked=min(len(cases),result.get('checked',0))
         self.state['attempted']+=checked;self.state['steps']+=1
         total=Counter(self.state['counts']);total.update(counts);self.state['counts']=dict(total)
@@ -344,9 +418,10 @@ class ParallelTask:
                     family['stopped']='invalid_or_error'
                 elif checked:
                     family['smoke']=min(2,family['smoke']+1)
-                    family['stopped']=adaptive.stop_reason(family)
+                    family['stopped']=(adaptive.contest_stop(family) if closed else
+                                       adaptive.deep_stop_reason(family) if self.deep else adaptive.stop_reason(family))
                 related=[p for p in self.state['profiles'].values() if p['source']==family['source']]
-                if adaptive.source_stopped(progress,related):
+                if not self.deep and adaptive.source_stopped(progress,related):
                     for row in related:
                         if not row.get('stopped'):row['stopped']='source_stagnation'
                 if invalid or result['status'] in ('tool_error','invalid_tool_call'):
@@ -370,8 +445,10 @@ class ParallelTask:
             finite=self.state['finite_families'].setdefault(pending['finite_slot'],{})
             c=Counter(finite.get('counts',{}));c.update(counts);finite['counts']=dict(c)
             adaptive.record(finite,counts,checked,time.monotonic()-started,hits)
-            finite['stopped']=adaptive.finite_stop(finite)
-            if self.state['finite_attempted']>=adaptive.FINITE_LIMIT:
+            finite['stopped']=(adaptive.contest_stop(finite) if closed else
+                               ('finite_family_cap' if finite.get('checked',0)>=128 else adaptive.deep_stop_reason(finite))
+                               if self.deep else adaptive.finite_stop(finite))
+            if self.state['finite_attempted']>=self.finite_limit:
                 self.state['finite_complete']=True
         pending['inputs']=pending['inputs'][checked:]
         if not pending['inputs'] or (family and family['stopped']):
@@ -381,7 +458,8 @@ class ParallelTask:
             self.state.pop('pending',None)
         trace_append(self.folder/'background.jsonl',{'family':label,'origin':'auto',
             'inputs':[digest(s) for s in cases],'status':result['status'],'counts':counts,
-            **({'elapsed_s':round(time.monotonic()-started,3),'hits':hits} if self.adaptive else {})})
+            **({'elapsed_s':round(time.monotonic()-started,3),'hits':hits} if self.adaptive else {}),
+            **({'distinct_observations':novel} if closed else {})})
         # No console line per candidate. Full background/trace/check journals
         # still exist; print a compact delta every 16 checks, 10 seconds or hit.
         now=time.monotonic()
@@ -396,7 +474,7 @@ class ParallelTask:
                         f"duplicates {totals.get('duplicate',0)} | hits {hits or '-'}")
             self._last_console=(now,self.state['attempted'])
         self.save()
-        return result.get('checked',0)>0
+        return result.get('checked',0)>0 or bool(self.deep and family and family.get('stopped'))
 
     def safe_step(self):
         try:return self.step()
@@ -413,7 +491,58 @@ class ParallelTask:
                 time.time()-self.state['last_refresh_at']>=20 and
                 adaptive.refresh_reason(self.state) is not None)
 
+    def refresh_background(self,request):
+        if self._lane is not None:return False
+        from . import background
+        if not self.deep:return False
+        return (background.pump(self,request) if self.cfg['parallel_llms']>=2
+                else background.refresh(self,request))
+
+    def start_lane(self,request):
+        if self.deep and self.cfg.get('checker_workers',1)==2:
+            from .stress_lane import StressLane
+            self._lane=StressLane(self,request)
+
+    def finish_lane(self,*,allow_requests=True,abort=False):
+        lane=self._lane
+        if lane is not None:
+            self.state=lane.finish(allow_requests=allow_requests,abort=abort)
+            self._lane=None
+
+    def close_background(self):
+        self.finish_lane(allow_requests=False,abort=True)
+        if self.deep:
+            from .background import close
+            close(self)
+
+    def overlap(self,request,msgs,**kw):
+        """One primary request, one independent factory slot, one judge owner."""
+        if self._lane is not None:
+            return request(msgs,**kw)
+        if not self.deep:
+            return overlap_chat(request,msgs,work=self.safe_step,**kw)
+        from .background import collect,pump
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            future=pool.submit(request,msgs,**kw)
+            while not future.done():
+                if self.cfg['parallel_llms']>=2:
+                    pump(self,request)
+                if future.done():
+                    break
+                if not self.safe_step():
+                    # Poll without joining the other HTTP request.
+                    time.sleep(.02)
+            response=future.result()
+        if self.cfg['parallel_llms']>=2:
+            collect(self)
+        return response
+
     def tail(self,request=None):
+        if self._lane is not None:
+            return self.finish_lane(allow_requests=request is not None)
+        if self.deep:
+            from .background import tail
+            return tail(self,request)
         while time.monotonic()<self.deadline and self.safe_step():pass
         # A final chance only for an idle but still affordable target. Do not
         # run a new model request after global failure or a task deadline.
@@ -511,15 +640,18 @@ class ParallelTask:
     def wrap(self,request,session):
         session.stop_paid=lambda:self.api_error
         def chat(msgs,**kw):
-            # Model responses are immutable snapshots. Only HTTP runs off-thread.
-            with ThreadPoolExecutor(max_workers=1) as pool:
-                future=pool.submit(request,msgs,**kw)
-                try:
-                    if not future.done():self.quick(request,session)
-                except Exception as exc:
-                    trace_append(self.folder/'background.jsonl',{'quick_error':type(exc).__name__})
-                while not future.done() and self.safe_step():pass
-                response=future.result()
+            if self.deep:
+                response=self.overlap(request,msgs,**kw)
+            else:
+                # Model responses are immutable snapshots. Only HTTP runs off-thread.
+                with ThreadPoolExecutor(max_workers=1) as pool:
+                    future=pool.submit(request,msgs,**kw)
+                    try:
+                        if not future.done():self.quick(request,session)
+                    except Exception as exc:
+                        trace_append(self.folder/'background.jsonl',{'quick_error':type(exc).__name__})
+                    while not future.done() and self.safe_step():pass
+                    response=future.result()
             self.observe(session)
             from .bench import task_context,read_state
             session.benchmark_context.update(task_context(self.root,self.task,self.cfg,

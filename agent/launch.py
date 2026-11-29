@@ -55,7 +55,8 @@ def manifest_from_folder(root,default_time,default_memory,*,include_reference=Fa
             raise ValueError(f"{pid}: no numbered solutions")
         # Recognize the explicit limit header used by the local files, rather
         # than incorrectly applying the default to a 0.5-second task.
-        header=re.search(r"(?m)^Лимиты первого этапа:\s*(\d+(?:[,.]\d+)?)\s+секунд[аы]?\s+CPU,\s*(\d+)\s+МиБ памяти\.",statement)
+        header=re.search(r"(?m)^Лимиты (?:первого этапа|соревнования):\s*"
+                         r"(\d+(?:[,.]\d+)?)\s+секунд[аы]?\s+CPU,\s*(\d+)\s+МиБ памяти\.",statement)
         time_limit=float(header[1].replace(",",".")) if header else default_time
         memory_limit=int(header[2]) if header else default_memory
         rows.append(dict(id=pid,statement=statement,solutions=solutions,samples=samples,
@@ -202,12 +203,12 @@ def execute(root,tasks,config,quota,*,wall_seconds=1800,chat=None,report=print):
         return snapshot(root,tasks,config,quota,results,stop)
 
 
-def export_run(root,tasks,kind,include_candidates=False):
+def export_run(root,tasks,kind,include_candidates=False,*,fresh=False):
     with run_lock(root):
         store=RunStore(root)
         plan_path=root/"benchmark-plan.json"
         plan=json.loads(plan_path.read_text()) if plan_path.exists() else {}
-        if not include_candidates and plan.get("parallel_search"):
+        if not include_candidates and plan.get("parallel_search") and not (fresh and kind=="local"):
             from .parallel import export_collected
             selected={pid:tasks[pid] for pid in plan['targets']}
             result=export_collected(root,selected,store,root/"submission.zip")

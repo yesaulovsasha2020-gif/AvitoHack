@@ -113,8 +113,7 @@ def parse_adaptations(raw,allowed,ordinary):
 def run(root,task,cfg,state,quota,request,deadline,notify,parallel=None):
     """A received common answer is persisted before checks and is never paid twice."""
     from .bench import (remaining, folder, save_state, quota_for, task_samples,
-                        session_for, event)
-    from evaluation.storage import RunStore
+                        session_for, event, current_store)
     pid=task.id
     root=Path(root)
     if not cfg.get("shared_triage",False):
@@ -123,7 +122,7 @@ def run(root,task,cfg,state,quota,request,deadline,notify,parallel=None):
     triage=state.get("triage",{})
     if triage.get("status") in ("complete","skipped","invalid_response"):
         return "ok"
-    store=parallel.store if parallel else RunStore(root)
+    store=parallel.store if parallel else current_store(root)
     ids=remaining(root,task,cfg,store)
     if triage.get("status")!="received":
         # A single remaining solution needs only its ordinary targeted request.
@@ -138,6 +137,13 @@ def run(root,task,cfg,state,quota,request,deadline,notify,parallel=None):
             from .rag_guidance import prepare
             hints=prepare(root,task,store)
         msgs=messages(task,ids,[x[:1600] for x in task_samples(task)[:4]],hints)
+        if cfg.get("smart_controller") and msgs is not None:
+            # Keep all source text intact, but defer long groups to individual
+            # requests. Small groups still share the common statement.
+            from . import model
+            cap=10000 if model.provider()=="ollama" else 24000
+            if len(msgs[1]["content"])>cap or (model.provider()=="ollama" and len(ids)>3):
+                msgs=None
         if msgs is None:
             state["triage"]={"status":"skipped","reason":"shared_context_too_large"}
             save_state(root,pid,state)
@@ -159,15 +165,14 @@ def run(root,task,cfg,state,quota,request,deadline,notify,parallel=None):
         notify(f"[{pid}] shared Qwen first look: {len(ids)} targets")
         try:
             if parallel:
-                from .exhaustive import overlap_chat
-                response=overlap_chat(request,msgs,work=parallel.safe_step,max_tokens=cap,stream=False)
+                response=parallel.overlap(request,msgs,max_tokens=cap,stream=False)
             else:
                 response=request(msgs,max_tokens=cap,stream=False)
         except Exception as exc:
             sq.settle(key)
             trace_append(directory/"triage-responses.jsonl",{"reservation_id":key,"api_error":error_info(exc)})
             event(root,pid,"triage_api_error",**error_info(exc))
-            return "api_error"
+            return "deadline" if time.monotonic()>=deadline else "api_error"
         usage=getattr(response,"usage",None)
         sq.settle(key,usage)
         raw,finish=completion_content(response)
