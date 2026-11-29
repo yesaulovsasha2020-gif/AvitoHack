@@ -5,7 +5,6 @@ from queue import Empty, Full, Queue
 from threading import Event, Thread
 import time
 
-from evaluation.storage import RunStore
 from sandbox.runner import Sandbox, local_worker
 from . import background
 from .parallel import ParallelTask
@@ -13,9 +12,9 @@ from .session import trace_append
 
 
 class ContestBackground:
-    def __init__(self, root, tasks, cfg, quota, request, deadline, notify):
+    def __init__(self, root, tasks, cfg, quota, request, deadline, notify, *, store):
         self.root = Path(root)
-        self.store = RunStore(root)
+        self.store = store
         self.request = request
         self.deadline = deadline
         self.notify = notify

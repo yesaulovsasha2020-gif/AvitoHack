@@ -40,11 +40,11 @@ DEFAULTS=dict(task_output=TASK_OUTPUT_DEFAULT,task_input=TASK_INPUT_DEFAULT,task
 
 STRESS_TOOL=REUSE_TOOL
 _contest_worker=ContextVar("benchmark_contest_worker",default=None)
+_contest_store=ContextVar("benchmark_contest_store",default=None)
 
 
 def current_store(root):
-    worker=_contest_worker.get()
-    return worker.store if worker else RunStore(root)
+    return _contest_store.get() or RunStore(root)
 
 
 def config_for(tasks,targets,manifest,trust,**opts):
@@ -246,8 +246,8 @@ def session_for(root,task,sid,cfg,mode,deadline,*,store=None,role=None):
     background=cfg["background_tests"] if cfg.get("parallel_search") else 0
     extra_probes=32*bool(cfg.get("structural_search"))+24*bool(cfg.get("performance_search"))
     independent=_contest_worker.get()
-    if store is None and independent:
-        store=independent.store
+    if store is None:
+        store=_contest_store.get()
     auto_time=max(cfg["auto_seconds"],cfg["task_seconds"]) if background else cfg["auto_seconds"]
     if role=="setup":
         auto_time=max(auto_time,15)
@@ -1401,7 +1401,8 @@ def make_report(root,tasks,cfg,quota,stop):
     return report
 
 
-def execute(root,tasks,cfg,quota,*,wall_seconds=3600,chat=None,notify=print):
+def execute(root,tasks,cfg,quota,*,wall_seconds=3600,chat=None,notify=print,
+            checkpoint_candidates=False):
     root=Path(root)
     if cfg.get("version")!=2:
         raise ValueError("execution requires a version 2 plan; version-1 plans cannot be resumed by this executor")
@@ -1480,14 +1481,20 @@ def execute(root,tasks,cfg,quota,*,wall_seconds=3600,chat=None,notify=print):
             from .parallel import ParallelTask
             shared=RunStore(root)
             controllers={pid:ParallelTask(root,tasks[pid],cfg,quota,notify,store=shared) for pid in cfg["targets"]}
+        live_store=None
+        if cfg.get("closed_contest"):
+            from .contest_output import ContestOutput
+            chosen={pid:tasks[pid] for pid in cfg["targets"]}
+            live_store=ContestOutput(root,chosen,include_candidates=checkpoint_candidates).store
         independent=None
-        if cfg.get("closed_contest") and cfg["checker_workers"]==2:
+        if live_store is not None and cfg["checker_workers"]==2:
             from .contest_background import ContestBackground
-            independent=ContestBackground(root,tasks,cfg,quota,request,deadline,notify)
+            independent=ContestBackground(root,tasks,cfg,quota,request,deadline,notify,store=live_store)
         def dispatch(pid,**options):
             if pid in controllers:
                 options["parallel"]=controllers[pid]
             token=_contest_worker.set(independent) if independent else None
+            store_token=_contest_store.set(live_store) if live_store else None
             started=time.monotonic()
             if cfg.get("closed_contest"):
                 event(root,pid,"main_slice_started",auto=bool(options.get("auto_prepass")),
@@ -1509,6 +1516,8 @@ def execute(root,tasks,cfg,quota,*,wall_seconds=3600,chat=None,notify=print):
             finally:
                 if token is not None:
                     _contest_worker.reset(token)
+                if store_token is not None:
+                    _contest_store.reset(store_token)
                 if cfg.get("closed_contest"):
                     event(root,pid,"main_slice_finished",seconds=round(time.monotonic()-started,3),
                           auto=bool(options.get("auto_prepass")),ceiling=options.get("round_ceiling"))
@@ -1689,7 +1698,8 @@ def cli(argv=None):
             return
         if a.wall_seconds<1:
             p.error("wall-seconds must be positive")
-        result=execute(root,tasks,cfg,quota,wall_seconds=a.wall_seconds,notify=lambda x:print(x,flush=True))
+        result=execute(root,tasks,cfg,quota,wall_seconds=a.wall_seconds,
+                       checkpoint_candidates=a.include_candidates,notify=lambda x:print(x,flush=True))
         print("STOP:",result["stop_reason"],"SCORE:",result["score"],"REPORT:",root/"report.md",flush=True)
         if not a.export:
             return

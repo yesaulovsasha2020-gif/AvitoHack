@@ -6,9 +6,11 @@ import time
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
+from zipfile import ZipFile
 
 from agent import background, bench
 from agent.adaptive import contest_stop, record
+from agent.contest_output import ContestOutput
 from agent.external import ExternalSession, review_rows
 from agent.parallel import ParallelTask
 from agent.quota import Quota
@@ -56,6 +58,56 @@ class ClosedContestTests(unittest.TestCase):
                          executed_inputs=1, verified_solutions=0))
         self.assertEqual(result["rag"]["observed_inputs"], 1)
         self.assertEqual(result["stress"]["executed_inputs"], 0)
+    def test_contest_archives_exist_before_final_export_on_api_error(self):
+        for workers in (1,2):
+            with self.subTest(workers=workers), TemporaryDirectory() as d:
+                manifest_path,tasks=manifest(d,count=2)
+                root=Path(d)/"run"
+                cfg=bench.config_for(tasks,list(tasks),manifest_path,True,closed_contest=True,
+                                     rag=False,checker_workers=workers)
+                judge_results=[
+                    ("1","0\n\n",{"status":"verified","verdict":"WA"}),
+                    ("2","1\n1\n",{"status":"candidate","verdict":"RE",
+                     "evidence":{"reproduced":True,"validity":"provisional_validator"}}),
+                ]
+
+                def stop_on_api_error(root,task,cfg,quota,request,deadline,notify,**options):
+                    session=bench.session_for(root,task,task.solutions[0]["id"],cfg,"manual",deadline)
+                    for tid,stdin,result in judge_results:
+                        session.store.append(tasks[tid],tasks[tid].solutions[0],stdin,result,strategy="fixture")
+                    with ZipFile(root/"submission.zip") as archive:
+                        self.assertEqual(archive.namelist(),["1-1.in"])
+                        self.assertEqual(archive.read("1-1.in"),b"0\n\n")
+                    with ZipFile(root/"candidates.zip") as archive:
+                        self.assertEqual(archive.read("2-1.in"),b"1\n1\n")
+                    return "api_error"
+
+                q=Quota(Path(d)/"quota.json")
+                with patch.object(bench,"process_task",side_effect=stop_on_api_error), patch(
+                        "agent.parallel.ParallelTask.safe_step",return_value=False):
+                    report=bench.execute(root,tasks,cfg,q,wall_seconds=30,checkpoint_candidates=True,
+                                         notify=lambda _:None)
+                self.assertEqual(report["stop_reason"],"api_error")
+
+    def test_archive_recovery_uses_complete_records_and_removes_revoked_hit(self):
+        with TemporaryDirectory() as d:
+            _,tasks=manifest(d)
+            root=Path(d)/"run"
+            task=tasks["1"]
+            sol=task.solutions[0]
+            store=RunStore(root)
+            store.append(task,sol,"0\n\n",{"status":"verified","verdict":"WA"},strategy="fixture")
+            with store.journal.open("ab") as file:
+                file.write(b'{"incomplete":"\xd0')
+            output=ContestOutput(root,tasks,include_candidates=True)
+            with ZipFile(root/"submission.zip") as archive:
+                self.assertEqual(archive.read("1-1.in"),b"0\n\n")
+            output.store.append(task,sol,"0\n\n",{"status":"passed"},strategy="export_recheck")
+            with ZipFile(root/"submission.zip") as archive:
+                self.assertEqual(archive.namelist(),[])
+            with ZipFile(root/"candidates.zip") as archive:
+                self.assertEqual(archive.namelist(),[])
+            self.assertEqual(len(RunStore(root).records),2)
 
     def test_empty_row_and_unknown_comparison(self):
         with TemporaryDirectory() as d:
