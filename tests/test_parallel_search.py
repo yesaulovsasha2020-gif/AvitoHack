@@ -48,6 +48,60 @@ def runner(code,language,stdin,**kw):
 
 
 class ParallelSearch(unittest.TestCase):
+    def test_sequential_scheduler_full_task_then_next_and_reuses_time(self):
+        from agent.bench import save_state,read_state
+        with TemporaryDirectory() as d:
+            root=Path(d)/'run';a=task();b=task();b.id='980'
+            b.solutions=[dict(b.solutions[0],id='980-1')]
+            tasks={a.id:a,b.id:b}
+            cfg=config_for(tasks,list(tasks),None,False,rag=False,parallel_search=True)
+            self.assertEqual(cfg['task_schedule'],'sequential')
+            calls=[]
+            def dispatch(root,t,cfg,quota,request,deadline,notify,**kw):
+                self.assertNotIn('round_ceiling',kw)
+                self.assertNotIn('auto_prepass',kw)
+                calls.append((t.id,kw['slice_deadline']-time.monotonic()))
+                state=read_state(root,t.id);state.update(stage='done',finished=True)
+                save_state(root,t.id,state)
+                kw['parallel'].state['finalized']=True
+                return 'complete'
+            with patch('agent.bench.process_task',side_effect=dispatch),patch('agent.bench.make_report',return_value={}):
+                execute(root,tasks,cfg,Quota(Path(d)/'quota.json'),wall_seconds=120,notify=lambda _:None)
+            self.assertEqual([x[0] for x in calls],['979','980'])
+            self.assertAlmostEqual(calls[0][1],60,delta=2)
+            self.assertAlmostEqual(calls[1][1],120,delta=2)
+
+    def test_sequential_api_error_does_not_dispatch_other_tasks(self):
+        with TemporaryDirectory() as d:
+            root=Path(d)/'run';a=task();b=task();b.id='980'
+            b.solutions=[dict(b.solutions[0],id='980-1')]
+            tasks={a.id:a,b.id:b}
+            cfg=config_for(tasks,list(tasks),None,False,rag=False,parallel_search=True)
+            calls=[]
+            def dispatch(root,t,cfg,quota,request,deadline,notify,**kw):
+                calls.append(t.id)
+                kw['parallel'].state['finalized']=True
+                return 'api_error'
+            with patch('agent.bench.process_task',side_effect=dispatch),patch('agent.bench.make_report',return_value={}),patch.object(ParallelTask,'tail') as tail:
+                execute(root,tasks,cfg,Quota(Path(d)/'quota.json'),wall_seconds=120,notify=lambda _:None)
+                tail.assert_not_called()
+            self.assertEqual(calls,['979'])
+
+    def test_sequential_slice_deadline_is_task_local(self):
+        from agent.bench import read_state
+        with TemporaryDirectory() as d:
+            root=Path(d)/'run';t=task();cfg=config(t)
+            q=Quota(Path(d)/'quota.json')
+            ctx=ParallelTask(root,t,cfg,q,lambda _:None)
+            slice_end=time.monotonic()+35
+            with patch('agent.bench._process_task',return_value='deadline') as work,patch.object(ctx,'tail') as tail,patch.object(ctx,'finalize') as finalize:
+                result=process_task(root,t,cfg,q,lambda *a,**k:None,time.monotonic()+120,lambda _:None,parallel=ctx,slice_deadline=slice_end)
+            self.assertEqual(result,'complete')
+            self.assertLess(work.call_args.args[5],slice_end)
+            tail.assert_called_once_with(request=None)
+            finalize.assert_called_once_with(slice_end)
+            self.assertEqual(read_state(root,t.id)['stop_reason'],'task_deadline')
+
     def test_two_http_roles_one_writer_and_stale_actions_discarded(self):
         with TemporaryDirectory() as d:
             root=Path(d);t=task(two=True);cfg=config(t);q=Quota(root/'quota.json')

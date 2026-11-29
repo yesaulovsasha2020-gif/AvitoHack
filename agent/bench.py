@@ -35,13 +35,19 @@ DEFAULTS=dict(task_output=TASK_OUTPUT_DEFAULT,task_input=TASK_INPUT_DEFAULT,task
               solution_output=6000,setup_rounds=2,first_rounds=1,max_rounds=6,
               max_tokens=1600,random_tests=128,batch=32,bootstrap_tests=24,
               rag_tests=24,auto_seconds=180,max_tests=192,max_calls=40,
-              max_time=240,parallel_search=False,parallel_llms=2,task_seconds=360,finalize_seconds=30,background_tests=5000,background_batch=4,rag=True,coverage=True,diagnostics=True,json_mode=True,compact_tools=False,stop_on_candidate=True,shared_triage=True,adaptive_search=True,rag_guidance=True,structural_search=False,performance_search=False,smart_controller=False)
+              max_time=240,parallel_search=False,parallel_llms=2,task_seconds=360,finalize_seconds=30,background_tests=5000,background_batch=4,rag=True,coverage=True,diagnostics=True,json_mode=True,compact_tools=False,stop_on_candidate=True,shared_triage=True,adaptive_search=True,rag_guidance=True,structural_search=False,performance_search=False,smart_controller=False,task_schedule="auto")
 
 STRESS_TOOL=REUSE_TOOL
 
 
 def config_for(tasks,targets,manifest,trust,**opts):
     cfg=dict(DEFAULTS,**opts)
+    if cfg["task_schedule"]=="auto":
+        cfg["task_schedule"]="sequential" if cfg["parallel_search"] else "passes"
+    if cfg["task_schedule"] not in ("sequential","passes"):
+        raise ValueError("invalid task_schedule")
+    if cfg["task_schedule"]=="sequential" and not cfg["parallel_search"]:
+        raise ValueError("sequential task scheduling requires parallel_search")
     ids=targets or list(tasks)
     if len(set(ids))!=len(ids) or any(pid not in tasks for pid in ids):
         raise ValueError("benchmark selectors must be distinct task IDs, not solution IDs")
@@ -868,7 +874,7 @@ def _process_task(root,task,cfg,quota,request,deadline,notify,*,round_ceiling=No
     return "complete"
 
 
-def process_task(root,task,cfg,quota,request,deadline,notify,*,round_ceiling=None,auto_prepass=False,parallel=None):
+def process_task(root,task,cfg,quota,request,deadline,notify,*,round_ceiling=None,auto_prepass=False,parallel=None,slice_deadline=None):
     if not cfg.get("parallel_search"):
         return _process_task(root,task,cfg,quota,request,deadline,notify,round_ceiling=round_ceiling,auto_prepass=auto_prepass)
     from .parallel import ParallelTask
@@ -877,7 +883,8 @@ def process_task(root,task,cfg,quota,request,deadline,notify,*,round_ceiling=Non
     start=time.monotonic()
     used=parallel.state.get("elapsed_s",0.0)
     before=len(parallel.remaining())
-    end=min(deadline,start+max(0,cfg["task_seconds"]-used))
+    end=min(deadline,start+max(0,cfg["task_seconds"]-used),
+            slice_deadline if slice_deadline is not None else deadline)
     parallel.deadline=parallel.search_deadline(start,end)
     if not auto_prepass and parallel.deadline-start>15 and not read_state(root,task.id)["finished"]:
         parallel.state["finalized"]=False
@@ -1294,42 +1301,67 @@ def execute(root,tasks,cfg,quota,*,wall_seconds=3600,chat=None,notify=print):
                 options["parallel"]=controllers[pid]
             return process_task(root,tasks[pid],cfg,quota,request,deadline,notify,**options)
         stop="complete"
+        sequential=cfg.get("task_schedule","passes")=="sequential"
+        entered=set()
+        slice_limits={}
+        def pending_task(pid):
+            return not read_state(root,pid)["finished"] or not controllers[pid].state.get("finalized")
         try:
-            # Cover every task with available free probes before any paid work.
-            # Missing external judges stop here and are prepared in the paid pass.
-            for pid in cfg["targets"]:
-                result=dispatch(pid,auto_prepass=True)
-                if result not in ("complete","prepass_complete"):
-                    return make_report(root,tasks,cfg,quota,result)
-            # A short pass over every task precedes any deeper paid search.
-            # Each task retains its own state; resume reuses received rounds.
-            ceilings=[cfg["first_rounds"]]+list(range(cfg["first_rounds"]+1,cfg["max_rounds"]+1))
-            for ceiling in ceilings:
-                order=list(cfg["targets"])
-                if controllers and cfg.get("adaptive_search",True) and ceiling>cfg["first_rounds"]:
-                    from .adaptive import task_priority
-                    rank={pid:i for i,pid in enumerate(order)}
-                    order.sort(key=lambda pid:task_priority(controllers[pid].state.get("last_paid_slice",{}),rank[pid]))
-                event(root,"-","scheduler_pass",ceiling=ceiling,order=order)
-                for pid in order:
-                    if time.monotonic()>=deadline:
-                        stop="deadline"
-                        break
-                    task_state=read_state(root,pid)
-                    if task_state["finished"] or task_state.get("completed_ceiling",0)>=ceiling:
+            if sequential:
+                # Give each unfinished task one contiguous share of the remaining
+                # wall budget. Existing task_seconds remains a hard upper bound.
+                # Finishing early leaves more time for later tasks.
+                for pid in cfg["targets"]:
+                    if not pending_task(pid):
                         continue
-                    notify(f"Task {pid} (round ceiling {ceiling})")
-                    result=dispatch(pid,round_ceiling=ceiling)
+                    now=time.monotonic()
+                    if now>=deadline:
+                        stop="deadline";break
+                    left=sum(pending_task(x) for x in cfg["targets"] if x not in entered)
+                    slice_end=now+(deadline-now)/max(1,left)
+                    entered.add(pid)
+                    slice_limits[pid]=slice_end
+                    event(root,pid,"scheduler_task",mode="sequential",seconds=round(slice_end-now,3))
+                    notify(f"Task {pid} (sequential, share {slice_end-now:.1f}s)")
+                    result=dispatch(pid,slice_deadline=slice_end)
                     if result not in ("complete","slice_complete"):
-                        stop=result
+                        stop=result;break
+            else:
+                # Cover every task with available free probes before any paid work.
+                # Missing external judges stop here and are prepared in the paid pass.
+                for pid in cfg["targets"]:
+                    result=dispatch(pid,auto_prepass=True)
+                    if result not in ("complete","prepass_complete"):
+                        return make_report(root,tasks,cfg,quota,result)
+                # A short pass over every task precedes any deeper paid search.
+                # Each task retains its own state; resume reuses received rounds.
+                ceilings=[cfg["first_rounds"]]+list(range(cfg["first_rounds"]+1,cfg["max_rounds"]+1))
+                for ceiling in ceilings:
+                    order=list(cfg["targets"])
+                    if controllers and cfg.get("adaptive_search",True) and ceiling>cfg["first_rounds"]:
+                        from .adaptive import task_priority
+                        rank={pid:i for i,pid in enumerate(order)}
+                        order.sort(key=lambda pid:task_priority(controllers[pid].state.get("last_paid_slice",{}),rank[pid]))
+                    event(root,"-","scheduler_pass",ceiling=ceiling,order=order)
+                    for pid in order:
+                        if time.monotonic()>=deadline:
+                            stop="deadline"
+                            break
+                        task_state=read_state(root,pid)
+                        if task_state["finished"] or task_state.get("completed_ceiling",0)>=ceiling:
+                            continue
+                        notify(f"Task {pid} (round ceiling {ceiling})")
+                        result=dispatch(pid,round_ceiling=ceiling)
+                        if result not in ("complete","slice_complete"):
+                            stop=result
+                            break
+                    # Full report scans all journals. Once per pass is enough;
+                    # events/checks remain live after each tool and task.
+                    report_start=time.monotonic()
+                    make_report(root,tasks,cfg,quota,stop if stop!="complete" else "slice_complete")
+                    event(root,"-","report_written",ceiling=ceiling,seconds=round(time.monotonic()-report_start,3))
+                    if stop!="complete" or all(read_state(root,pid)["finished"] for pid in cfg["targets"]):
                         break
-                # Full report scans all journals. Once per pass is enough;
-                # events/checks remain live after each tool and task.
-                report_start=time.monotonic()
-                make_report(root,tasks,cfg,quota,stop if stop!="complete" else "slice_complete")
-                event(root,"-","report_written",ceiling=ceiling,seconds=round(time.monotonic()-report_start,3))
-                if stop!="complete" or all(read_state(root,pid)["finished"] for pid in cfg["targets"]):
-                    break
         except KeyboardInterrupt:
             stop="interrupted"
         except Exception as exc:
@@ -1337,10 +1369,13 @@ def execute(root,tasks,cfg,quota,*,wall_seconds=3600,chat=None,notify=print):
             make_report(root,tasks,cfg,quota,"runner_error")
             raise
         if controllers:
-            for ctx in controllers.values():
+            for pid,ctx in controllers.items():
+                if sequential and pid not in entered:
+                    continue
                 if not ctx.state.get("finalized"):
                     started=time.monotonic()
-                    end=min(deadline,started+max(0,cfg["task_seconds"]-ctx.state["elapsed_s"]))
+                    end=min(deadline,started+max(0,cfg["task_seconds"]-ctx.state["elapsed_s"]),
+                            slice_limits.get(pid,deadline))
                     ctx.deadline=ctx.search_deadline(started,end)
                     ctx.sync()
                     if stop!="interrupted":
@@ -1382,6 +1417,7 @@ def cli(argv=None):
             a.add_argument("--text-protocol",action="store_true",help="disable API json_object mode; use a new run directory")
             a.add_argument("--compact-tools",action="store_true",help="experimental smaller model tool catalog; requires a new run")
             a.add_argument("--parallel-search",action="store_true",help="overlap background stress with Qwen roles; new run required")
+            a.add_argument("--task-schedule",choices=("auto","sequential","passes"),default="auto",help="auto: sequential with parallel search, legacy global passes otherwise")
             a.add_argument("--strict-only",action="store_true",help="do not stop on provisional candidates")
             a.add_argument("--no-shared-triage",action="store_true",help="use separate initial requests instead of one shared first look")
             a.add_argument("--no-adaptive-search",action="store_true",help="disable adaptive generator/budget policy in parallel search")
@@ -1418,7 +1454,7 @@ def cli(argv=None):
     if a.cmd in ("plan","run"):
         opts={k:getattr(a,k) for k,v in DEFAULTS.items() if type(v) is int}
         opts.update(rag=not a.no_rag,coverage=not a.no_coverage,diagnostics=not a.no_diagnostics,
-                    json_mode=not a.text_protocol,compact_tools=a.compact_tools,parallel_search=a.parallel_search,stop_on_candidate=not a.strict_only,shared_triage=not a.no_shared_triage,adaptive_search=not a.no_adaptive_search,rag_guidance=not a.no_rag_guidance,structural_search=a.structural_search,performance_search=a.performance_search,smart_controller=a.smart_controller)
+                    json_mode=not a.text_protocol,compact_tools=a.compact_tools,parallel_search=a.parallel_search,stop_on_candidate=not a.strict_only,shared_triage=not a.no_shared_triage,adaptive_search=not a.no_adaptive_search,rag_guidance=not a.no_rag_guidance,structural_search=a.structural_search,performance_search=a.performance_search,smart_controller=a.smart_controller,task_schedule=a.task_schedule)
         if a.run_input_budget or a.run_output_budget:
             if not (1<=a.run_input_budget<=450000 and 1<=a.run_output_budget<=500000):
                 p.error("specify both explicit run budgets (input 1..450000, output 1..500000)")
