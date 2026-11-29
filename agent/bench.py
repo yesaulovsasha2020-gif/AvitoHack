@@ -192,16 +192,16 @@ def task_samples(task):
     return [s["stdin"] for s in task.samples] if isinstance(task,ExternalTask) else examples(task)
 
 
-def eligible_candidates(store,task,sol):
+def eligible_candidates(store,task,sol,*,latest_only=True):
     if not isinstance(task,ExternalTask):
         return []
-    return [r for r in candidate_rows(store,task,sol)
+    return [r for r in candidate_rows(store,task,sol,latest_only=latest_only)
             if r.get("evidence",{}).get("validity") in ACCEPTED_VALIDITY]
 
 
 def solved_or_candidate(store,task,sol,cfg):
     return bool(store.verified(task,sol) or
-                (cfg["stop_on_candidate"] and eligible_candidates(store,task,sol)))
+                (cfg["stop_on_candidate"] and eligible_candidates(store,task,sol,latest_only=cfg.get("closed_contest",False))))
 
 
 def remaining(root,task,cfg,store=None):
@@ -1294,7 +1294,7 @@ def make_report(root,tasks,cfg,quota,stop):
         for sol in task.solutions:
             sid=sol["id"]
             good=store.verified(task,sol)
-            candidates=eligible_candidates(store,task,sol)
+            candidates=eligible_candidates(store,task,sol,latest_only=cfg.get("closed_contest",False))
             status="verified" if good else "candidate" if candidates else "unsolved"
             total[status]+=1
             r=(good or candidates or [{}])[0]

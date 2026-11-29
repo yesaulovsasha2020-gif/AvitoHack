@@ -390,13 +390,14 @@ def candidate_rank(record):
             record.get("verdict")!="TLE",-record.get("input_bytes",0))
 
 
-def candidate_rows(store,task,solution):
-    # The newest observation for each input governs eligibility. Export
-    # replays it using the exact script revision recorded in that observation.
+def candidate_rows(store,task,solution,*,latest_only=False):
+    # Closed exports select current observations. The session inspector can
+    # still show the outcomes recorded under earlier judge revisions.
     fp=task.fingerprint(solution)
     rows={}
-    for (sid,fingerprint,_),r in store.cache.copy().items():
-        if sid!=solution["id"] or fingerprint!=fp:
+    records=store.cache.copy().values() if latest_only else store.records
+    for r in records:
+        if r["solution_id"]!=solution["id"] or r["fingerprint"]!=fp:
             continue
         ev=r.get("evidence",{})
         if (r["status"]=="candidate" and r.get("verdict") in SCORING

@@ -61,7 +61,7 @@ def export(tasks,store,output,include_candidates=False,*,deadline=None):
             for s in task.solutions:
                 rows=store.verified(task,s)
                 if include_candidates:
-                    rows+=candidate_rows(store,task,s)
+                    rows+=candidate_rows(store,task,s,latest_only=closed)
                 for row in rows:
                     limit=task.judge["time_limit_s"]
                     if deadline is not None and deadline-time.monotonic()<26+max(8,limit)+2*limit:
