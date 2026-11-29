@@ -30,4 +30,13 @@ def error_info(exc):
                 delay = 0
         if math.isfinite(delay) and delay > 0:
             info["retry_at"] = now + delay
+    # All observers of the same HTTP response must share one absolute deadline.
+    # Recomputing relative Retry-After later can leave the session blocked
+    # immediately after the scheduler has finished waiting.
+    if status==429:
+        retry_at=getattr(exc,"_avitohack_retry_at",None)
+        if retry_at is None:
+            retry_at=info.get("retry_at",now+60)
+            exc._avitohack_retry_at=retry_at
+        info["retry_at"]=retry_at
     return info

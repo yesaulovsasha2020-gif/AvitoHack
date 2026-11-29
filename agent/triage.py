@@ -144,6 +144,11 @@ def run(root,task,cfg,state,quota,request,deadline,notify,parallel=None):
             cap=10000 if model.provider()=="ollama" else 24000
             if len(msgs[1]["content"])>cap or (model.provider()=="ollama" and len(ids)>3):
                 msgs=None
+        if msgs is not None and cfg.get("closed_contest"):
+            msgs[0]["content"] += (
+                " For this short round omit optional plan fields. Use one hypothesis of at most "
+                "12 words per solution and at most 3 short complete inputs across all fields. "
+                "Leave large cases for targeted search.")
         if msgs is None:
             state["triage"]={"status":"skipped","reason":"shared_context_too_large"}
             save_state(root,pid,state)

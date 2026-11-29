@@ -19,7 +19,7 @@ def input_list(value):
     return list(dict.fromkeys(strings))
 
 
-def parse_setup(content,*,generator_only=False):
+def parse_setup(content,*,generator_only=False,judge_fields=None):
     if not isinstance(content,str) or len(content)>80000:
         raise ValueError("invalid setup response size")
     content=content.strip()
@@ -45,6 +45,20 @@ def parse_setup(content,*,generator_only=False):
                 raise ValueError(report.get("reason","isolated source inspection failed"))
             return {"generator":report["source"]}
     check_depth(value)
+    if judge_fields is not None and isinstance(value,dict):
+        # Judge-only preparation has no consumer for generator source or inputs.
+        accepted={}
+        errors=[]
+        for key,item in value.items():
+            if key not in judge_fields or item is None:
+                continue
+            try:
+                accepted.update(parse_setup(json.dumps({key:item})))
+            except ValueError as exc:
+                errors.append(str(exc))
+        if errors and not accepted:
+            raise ValueError(errors[0])
+        return accepted
     if isinstance(value,list):
         return {"inputs":input_list(value)}
     if not isinstance(value,dict):

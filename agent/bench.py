@@ -566,7 +566,7 @@ def setup(root,task,cfg,state,quota,request,deadline,notify=print,*,parallel=Non
                                  or deadline-time.monotonic() <= cfg["finalize_seconds"]):
             break
         if state.get("setup_api_error",{}).get("retry_at",0)>time.time():
-            return "setup_deferred" if closed else "api_error"
+            return "api_error" if state["setup_api_error"].get("status_code")==429 else ("setup_deferred" if closed else "api_error")
         if time.monotonic()>=deadline:
             return "deadline"
         sid=remaining(root,task,cfg)[0]
@@ -638,7 +638,7 @@ def setup(root,task,cfg,state,quota,request,deadline,notify=print,*,parallel=Non
             state["setup_api_error"]=error_info(exc)
             save_state(root,pid,state)
             event(root,pid,"setup_api_error",**state["setup_api_error"])
-            return "deadline" if time.monotonic()>=deadline else "setup_deferred" if closed else "api_error"
+            return "deadline" if time.monotonic()>=deadline else ("setup_deferred" if closed and state["setup_api_error"].get("status_code")!=429 else "api_error")
         usage=getattr(response,"usage",None)
         sq.settle(key,usage)
         state["setup_rounds"]=next_round
@@ -661,7 +661,13 @@ def setup(root,task,cfg,state,quota,request,deadline,notify=print,*,parallel=Non
                 raise ValueError("output token limit reached; return shorter complete setup JSON")
             if content is None or not content.strip():
                 raise ValueError("empty completion content; return complete setup JSON")
-            value=parse_setup(content,generator_only=need_generator and not need_validator and not need_comparison)
+            fields=set()
+            if need_validator:
+                fields.add("validator")
+            if need_comparison:
+                fields.update(("checker","comparison"))
+            value=parse_setup(content,generator_only=need_generator and not fields,
+                              judge_fields=fields if closed and not need_generator else None)
 
             judge_args={}
             if need_validator and "validator" in value:
@@ -752,7 +758,7 @@ def _process_task(root,task,cfg,quota,request,deadline,notify,*,round_ceiling=No
     supplied_judge=(not isinstance(task,ExternalTask) or
                     ("validator" in task.supplied and
                      (task.judge["comparison"]!="unknown" or "checker" in task.supplied)))
-    stages=(("samples","bootstrap","rag","setup","random","targeted") if supplied_judge or cfg.get("closed_contest")
+    stages=(("samples","bootstrap","rag","setup","random","targeted") if supplied_judge
             else ("samples","setup","bootstrap","rag","random","targeted"))
     if cfg.get("structural_search") or cfg.get("performance_search"):
         extras=tuple(x for x in ("structural","performance") if cfg.get(x+"_search"))
@@ -1439,13 +1445,36 @@ def execute(root,tasks,cfg,quota,*,wall_seconds=3600,chat=None,notify=print):
         if not ledger.exists():
             write_json(ledger,ledger_value)
         deadline=time.monotonic()+wall_seconds
+        cooldown_path=root/"provider-cooldown.json"
+        cooldown_until=(json.loads(cooldown_path.read_text())["retry_at"]
+                        if cfg.get("closed_contest") and cooldown_path.exists() else 0.0)
+        from threading import Lock
+        cooldown_lock=Lock()
         def request(msgs,**kw):
+            nonlocal cooldown_until
             request_deadline=min(deadline,kw.pop("_deadline",deadline))
             if cfg.get("json_mode",True):
                 kw["response_format"]={"type":"json_object"}
-            if chat is not None:
-                return chat(msgs,**kw)
-            return model.chat(msgs,timeout=max(1,min(600 if model.provider()=="ollama" else 90,request_deadline-time.monotonic())),**kw)
+            while cfg.get("closed_contest"):
+                with cooldown_lock:
+                    delay=cooldown_until-time.time()
+                if delay<=0:
+                    break
+                if time.monotonic()+delay>=request_deadline:
+                    raise TimeoutError("provider cooldown exceeds request deadline")
+                time.sleep(delay)
+            try:
+                if chat is not None:
+                    return chat(msgs,**kw)
+                return model.chat(msgs,timeout=max(1,min(600 if model.provider()=="ollama" else 90,request_deadline-time.monotonic())),**kw)
+            except Exception as exc:
+                if cfg.get("closed_contest") and getattr(exc,"status_code",None)==429:
+                    retry_at=error_info(exc).get("retry_at",time.time()+60)
+                    with cooldown_lock:
+                        cooldown_until=max(cooldown_until,retry_at)
+                        write_json(cooldown_path,{"retry_at":cooldown_until})
+                    event(root,"-","provider_rate_limited",retry_at=retry_at)
+                raise
         controllers={}
         if cfg.get("parallel_search"):
             from .parallel import ParallelTask
@@ -1464,7 +1493,19 @@ def execute(root,tasks,cfg,quota,*,wall_seconds=3600,chat=None,notify=print):
                 event(root,pid,"main_slice_started",auto=bool(options.get("auto_prepass")),
                       ceiling=options.get("round_ceiling"))
             try:
-                return process_task(root,tasks[pid],cfg,quota,request,deadline,notify,**options)
+                while True:
+                    with cooldown_lock:
+                        prior_cooldown=cooldown_until
+                    result=process_task(root,tasks[pid],cfg,quota,request,deadline,notify,**options)
+                    with cooldown_lock:
+                        delay=max(0,cooldown_until-time.time())
+                        throttled=cooldown_until>prior_cooldown or delay>0
+                    if result!="api_error" or not cfg.get("closed_contest") or not throttled:
+                        return result
+                    if time.monotonic()+delay>=deadline:
+                        return "deadline"
+                    notify(f"[{pid}] Qwen rate limit; retrying in {delay:.1f}s")
+                    time.sleep(delay)
             finally:
                 if token is not None:
                     _contest_worker.reset(token)

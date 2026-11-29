@@ -172,6 +172,47 @@ class ClosedContestTests(unittest.TestCase):
                 release.set()
                 thread.join()
 
+    def test_judge_only_setup_accepts_real_response_with_boolean_generator(self):
+        from agent.setup_protocol import parse_setup
+        reply=json.dumps({"generator":False,"validator":"print('VALID')","comparison":"tokens"})
+        self.assertEqual(parse_setup(reply,judge_fields={"validator","comparison"}),
+                         {"validator":"print('VALID')","comparison":"tokens"})
+        self.assertEqual(parse_setup('{"validator":"valid code","checker":false}',
+                                     judge_fields={"validator","checker"}), {"validator":"valid code"})
+        with self.assertRaises(ValueError):
+            parse_setup(reply)
+
+    def test_scheduler_resumes_after_provider_429(self):
+        with TemporaryDirectory() as directory:
+            path,tasks=manifest(directory)
+            root=Path(directory)/"run"
+            cfg=bench.config_for(tasks,list(tasks),path,True,closed_contest=True,
+                                 rag=False,first_rounds=1,max_rounds=1)
+            calls=[]
+            class Limited(Exception):
+                status_code=429
+                response=SimpleNamespace(headers={"Retry-After":"0.05"})
+            def chat(*args,**kwargs):
+                calls.append(time.monotonic())
+                if len(calls)==1:
+                    raise Limited()
+                return "ok"
+            def process(root,task,cfg,quota,request,deadline,notify,**options):
+                if options.get("auto_prepass"):
+                    return "prepass_complete"
+                try:
+                    request([])
+                except Limited:
+                    return "api_error"
+                return "complete"
+            with patch.object(bench,"process_task",process),patch.object(
+                    bench,"make_report",side_effect=lambda root,tasks,cfg,q,stop:stop):
+                result=bench.execute(root,tasks,cfg,Quota(Path(directory)/"quota.json"),
+                                     chat=chat,wall_seconds=10,notify=lambda _:None)
+            self.assertEqual(result,"complete")
+            self.assertEqual(len(calls),2)
+            self.assertGreaterEqual(calls[1]-calls[0],0.05)
+
     def test_main_starts_next_task_with_cpu_and_model_in_flight(self):
         with TemporaryDirectory() as d:
             path,tasks=manifest(d,count=2)
