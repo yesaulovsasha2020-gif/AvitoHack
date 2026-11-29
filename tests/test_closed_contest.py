@@ -190,6 +190,36 @@ class ClosedContestTests(unittest.TestCase):
                 self.assertEqual(archive.read("1-2.in"),b"1\n2\n")
                 self.assertIsNone(archive.testzip())
 
+    def test_closed_search_keeps_disagreement_after_generated_validator_rejects(self):
+        with TemporaryDirectory() as directory:
+            _, tasks = manifest(directory, comparison="tokens")
+            task = tasks["1"]
+            solution = task.solutions[0]
+            generated = {"validator":{"language":"python","code":"validator"}}
+            def run(src, stdin, **kwargs):
+                return {"status":"OK", "stdout":{"validator":"INVALID","reference":"2","solution":"1"}[src["code"]]}
+            with patch("evaluation.external.execute", side_effect=run) as execute:
+                closed = check_external(task,solution,"1\n2\n",generated,closed=True)
+                self.assertEqual(execute.call_count, 3)
+                other = check_external(task,solution,"1\n2\n",generated)
+                self.assertEqual(execute.call_count, 4)
+            self.assertEqual((closed["status"],closed["verdict"]), ("candidate","WA"))
+            self.assertEqual(closed["evidence"]["validity"], "unknown")
+            self.assertTrue(closed["evidence"]["validator_disagreed"])
+            self.assertEqual(other["evidence"]["validity"], "provisional_invalid")
+
+    def test_failed_provisional_checker_preserves_raw_disagreement(self):
+        with TemporaryDirectory() as directory:
+            _, tasks = manifest(directory)
+            task = tasks["1"]
+            generated={"checker":{"language":"python","code":"checker"}}
+            def run(src, stdin, **kwargs):
+                return {"status":"OK", "stdout":{"reference":"2","solution":"1","checker":""}[src["code"]]}
+            with patch("evaluation.external.execute", side_effect=run):
+                result=check_external(task,task.solutions[0],"1\n2\n",generated,closed=True)
+            self.assertTrue(result["evidence"]["output_disagreement"])
+            self.assertIsNone(result.get("verdict"))
+
     def test_empty_row_and_unknown_comparison(self):
         with TemporaryDirectory() as d:
             _,tasks=manifest(d)

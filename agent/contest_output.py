@@ -138,7 +138,7 @@ def attempt_rank(row):
         priority = 0
     else:
         return None
-    return (priority, *candidate_rank(row))
+    return (priority, not evidence.get("validator_disagreed",False), *candidate_rank(row))
 
 
 def publish_best_effort(root, tasks, store):

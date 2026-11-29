@@ -277,9 +277,17 @@ def expected_output(task,stdin,generated):
 def prepare_evidence(task,stdin,generated,*,detail=None,closed=False):
     """Reuse validator/oracle runs across all solutions of one task/input."""
     valid=validity(task,stdin,generated,detail=detail,closed=closed)
-    if valid in ("invalid","provisional_invalid"):
+    generated_rejection=(closed and valid=="provisional_invalid" and
+                         "validator" in generated and "validator" not in task.supplied and
+                         "oracle" in task.supplied and
+                         not (stdin.splitlines()==["0"] and counted_input_has_second_line(task.statement)))
+    if valid in ("invalid","provisional_invalid") and not generated_rejection:
         return valid,None,"unknown"
     expected,origin=expected_output(task,stdin,generated)
+    if generated_rejection and origin=="trusted_oracle":
+        if detail is not None:
+            detail["validator_disagreed"]=True
+        return "unknown",expected,origin
     return valid,expected,origin
 
 
@@ -287,6 +295,10 @@ def check_external(task,solution,stdin,generated,*,prepared=None,validation_deta
     detail={} if validation_detail is None else validation_detail
     valid,expected,origin=prepared if prepared is not None else prepare_evidence(task,stdin,generated,detail=detail,closed=closed)
     ev={"validity":valid,"expected_source":origin}
+    if detail.get("validator_disagreed"):
+        ev["validator_disagreed"]=True
+        if detail.get("validator_reason"):
+            ev["validator_reason"]=detail["validator_reason"]
     if valid in ("invalid","provisional_invalid"):
         result=dict(status="invalid" if valid=="invalid" else "candidate",
                     reason=valid,evidence=ev)
@@ -319,7 +331,8 @@ def check_external(task,solution,stdin,generated,*,prepared=None,validation_deta
     accepted=semantic_result(checker,stdin,first.get("stdout",""),expected) if checker and first["status"]=="OK" else None
     v=("WA" if accepted is False else None) if checker and first["status"]=="OK" else verdict(first)
     result=dict(actual=first.get("stdout",""),expected=expected,execution=first,evidence=ev)
-    if (closed and not checker and comparison=="unknown" and not inferred
+    if (closed and (not checker or (not checker_trusted and accepted is None))
+            and comparison=="unknown" and not inferred
             and first["status"]=="OK" and expected is not None
             and not token_equal(first["stdout"],expected)):
         ev["output_disagreement"]=True
