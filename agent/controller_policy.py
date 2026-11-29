@@ -61,3 +61,28 @@ def finite_precheck(task,store,solution,stdin):
     if callable(validator) and not validator(stdin):
         return "invalid"
     return None
+
+
+def bound_auxiliary(payload, limit=5000):
+    """Bound optional context only. Never truncate task source, tools or evidence."""
+    import json
+    out=dict(payload)
+    essential={"problem","tools","output_contract","budget","judge","pending_evidence","protocol_feedback","last_hypothesis","last_test_plan"}
+    if out.get("pending_evidence"):
+        essential.update(("rag_hints","recent_attempts","recent","strategy_memory","task_progress"))
+    def size(value):
+        return len(json.dumps(value,ensure_ascii=False).encode("utf-8"))
+    if isinstance(out.get("task_progress"),dict) and "task_progress" not in essential:
+        progress=dict(out["task_progress"])
+        if size(progress)>1500:
+            out["task_progress"]={k:v for k,v in progress.items() if k in ("token_budgets","remaining_solutions","remaining","target_id","primary_solution_id","role")}
+    keys=[k for k in out if k not in essential]
+    # Discard lower-priority auxiliary fields before recent observations.
+    order=("failed_hypotheses","strategy_memory","search_procedures","rag_hints","task_progress","recent_attempts","recent")
+    for key in (*order,*keys):
+        if size({k:out[k] for k in keys if k in out})<=limit:break
+        if key in keys:
+            if key=="task_progress" and isinstance(out.get(key),dict) and "token_budgets" in out[key]:
+                out[key]={"token_budgets":out[key]["token_budgets"]}
+            else:out.pop(key,None)
+    return out

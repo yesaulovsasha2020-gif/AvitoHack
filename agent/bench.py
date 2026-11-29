@@ -334,6 +334,11 @@ def setup_prompt(task,s,need_validator,need_generator,need_comparison,feedback):
         system += ' Parallel search: optionally define generate(seed,count,size=None,mode="random") and return an optional profiles array alongside generator. Each profile has mode and/or size; size is a legal explicit integer. Modes: exhaustive/random/boundary/structured/stress. Prefer a few diverse profiles including a large case. Only declare size/mode profiles if your function explicitly accepts those parameters. Old seed/count generators remain supported.'
     if hint:
         payload["stress_hint"]=hint
+    if getattr(s,"smart_controller",False) and model.provider()=="ollama" and need_generator and not (need_validator or need_comparison):
+        system=("Return one complete JSON object: {\"generator\":\"Python source\"} or {\"inputs\":[\"complete stdin\"]}. "
+                "Write a short generate(seed,count) returning 1..count complete valid stdin strings. "
+                "Use the supplied format and constraints; vary seed. No input(), solving, printed JSON, files or network. "
+                "Prefer a short complete generator or a few concrete inputs over a long incomplete answer.")
     return [{"role":"system","content":system},{"role":"user","content":dump(payload)}]
 
 
@@ -535,7 +540,7 @@ def setup(root,task,cfg,state,quota,request,deadline,notify=print,*,parallel=Non
             left=len(remaining(root,task,cfg,parallel.store))
             reason=("one_remaining_target" if left<=1 else
                     "optional_attempt_used" if state.get("optional_generator_attempts",0)>=1 else
-                    "low_time" if deadline-time.monotonic()<45 else None)
+                    "low_time" if deadline-time.monotonic()<(120 if cfg.get("smart_controller") and model.provider()=="ollama" else 45) else None)
             if reason:
                 need_generator=False
                 state["generator_setup_skipped"]=reason

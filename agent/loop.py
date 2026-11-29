@@ -130,8 +130,11 @@ def messages(session,feedback=None,*,allow_rag=True,allow_coverage=True,allow_di
             content["static_routing_hints"]=session.state["static_routing_hints"]
         if session.state.get("math_review_required"):
             content["math_review"]="Check exact equality after hashing before proposing collisions. Use mathematical tools only with verified parameters."
-        system+="\nPrefer a single concrete try_tests call when possible. A generator must generate stdin, not solve or read stdin. Do not finish an unsolved task; change the hypothesis."
+        system+="\nReturn one short action, preferably one concrete try_tests call. Omit optional metadata unless useful. A generator returns complete stdin strings, never solves or reads stdin. Keep generator code short. Change hypothesis if no progress."
     payload=compact_prompt_feedback(content,artifact_for=artifact_for if hasattr(session,"_artifact") else None)
+    if getattr(session,"smart_controller",False):
+        from .controller_policy import bound_auxiliary
+        payload=bound_auxiliary(payload)
     return [{"role":"system","content":system},{"role":"user","content":dump(payload)}]
 
 
