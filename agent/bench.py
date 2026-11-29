@@ -706,6 +706,9 @@ def setup(root,task,cfg,state,quota,request,deadline,notify=print,*,parallel=Non
                 feedback["next_action"]=(f"Official input example {rejected['sample']} failed validator smoke. "
                                          "It must print VALID regardless of the expected solution output. "
                                          "Return a corrected compact input validator.")
+                reason=rejected.get("reason")
+                if reason:
+                    feedback["next_action"]+=" Observed failure: "+reason+"."
                 sample=task.samples[rejected["sample"]-1]["stdin"]
                 feedback["next_action"]+=" Official stdin excerpt: "+repr(sample[:240])
         state["setup_feedback"]=setup_feedback(feedback)

@@ -194,7 +194,9 @@ class ClosedContestTests(unittest.TestCase):
                 bench.setup(root, task, cfg, bench.read_state(root,"1"), Quota(Path(directory)/"quota.json"),
                             request, time.monotonic()+100, lambda _:None)
             self.assertEqual(len(messages), 2)
-            self.assertIn("example 1", messages[1]["previous_feedback"]["next_action"])
+            feedback=messages[1]["previous_feedback"]["next_action"]
+            self.assertIn("example 1", feedback)
+            self.assertIn("validator printed 'NO'", feedback)
             session=bench.session_for(root,task,"1-1",cfg,"manual",time.monotonic()+30)
             self.assertEqual(session.generated["validator"]["code"], "print('VALID')")
 

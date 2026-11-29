@@ -113,7 +113,9 @@ def validator_details(src,stdin):
     """Same exact VALID/INVALID stdout protocol; optional reason on stderr."""
     r=execute(src,stdin)
     if r["status"]!="OK":
-        return None,None
+        stderr=(r.get("stderr") or "").strip().splitlines()
+        diagnostic=stderr[-1][:160] if stderr else ""
+        return None, f"validator execution returned {r['status']}"+(f" ({diagnostic})" if diagnostic else "")
     token=r.get("stdout","").strip()
     valid=True if token=="VALID" else False if token=="INVALID" else None
     reason=None
@@ -123,6 +125,9 @@ def validator_details(src,stdin):
                 reason=line[len("VALIDATOR_REASON:"):].strip()[:240] or None
                 if reason:
                     break
+    if valid is None:
+        reason=(f"validator printed {token[:100]!r}; expected VALID or INVALID" if token else
+                "validator completed without printing VALID or INVALID")
     return valid,reason
 
 
@@ -163,7 +168,12 @@ def verify_scripts(task,scripts,comparison,*,check_supplied_comparison=False):
             if key=="comparison":
                 continue
             if key=="validator":
-                ok=validator_result(src,sample["stdin"]) is True
+                valid, reason=validator_details(src,sample["stdin"])
+                row=dict(sample=i+1,script=key,passed=valid is True)
+                if valid is not True:
+                    row["reason"]=reason or "validator rejected an official input with INVALID"
+                checks.append(row)
+                continue
             elif key=="checker":
                 if sample["stdout"] is None:
                     continue
