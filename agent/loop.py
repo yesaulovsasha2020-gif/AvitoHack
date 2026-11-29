@@ -120,6 +120,14 @@ def messages(session,feedback=None,*,allow_rag=True,allow_coverage=True,allow_di
                 "that do not copy the target code. When you have a reproducible candidate with "
                 "strong evidence, you may finish even if verified is impossible. Do not claim "
                 "a candidate is verified. For multiple valid outputs use semantic checker.")
+    if getattr(session,"closed_contest",False):
+        system += (
+            "\nStart with one small input that reaches a concrete bug in this source. "
+            "Use one try_tests call with up to three complete new inputs. "
+            "If a family is needed, write a short generator that varies a legal boundary. "
+            "Continue proposing inputs if validator preparation failed. "
+            "Check the input guarantees before interpreting unexpected output. "
+            "Use install_judge only when it will resolve a concrete pending result.")
     def artifact_for(i, tool):
         # Persist the actual trace output, not a second, incomplete projection.
         return session._artifact(tool,rows[i]["result"])

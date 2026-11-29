@@ -1,9 +1,11 @@
 """Publish recoverable ZIP snapshots from the durable contest check journal."""
 from collections import defaultdict
 import io
+import json
 from pathlib import Path
 import zipfile
 
+from evaluation.dataset import digest
 from evaluation.storage import RunStore, SCORING, atomic_bytes
 from .external import candidate_rank, exportable_candidate
 
@@ -109,3 +111,72 @@ class ContestOutput:
                     continue
                 archive.writestr(f"{sid}.in", raw)
         atomic_bytes(self.root / filename, data.getvalue())
+
+
+def attempt_rank(row):
+    """Prefer evidence that the input is legal and exposes a solution failure."""
+    evidence = row.get("evidence", {})
+    validity = evidence.get("validity")
+    if validity in ("invalid", "provisional_invalid") or row["status"] in ("error", "invalid"):
+        return None
+    verdict = row.get("verdict")
+    if verdict == "TLE" and not (evidence.get("cpu_timeout") or
+                                (row.get("execution") or {}).get("timeout_kind") == "cpu"):
+        verdict = None
+    if row["status"] == "verified":
+        priority = 5
+    elif exportable_candidate(row):
+        priority = 4
+    elif verdict in SCORING:
+        priority = 3
+    elif evidence.get("output_disagreement"):
+        priority = 2
+    elif validity in ("trusted_validator", "provisional_validator"):
+        priority = 1
+    elif (row.get("execution") or {}).get("status") == "OK":
+        priority = 0
+    else:
+        return None
+    return (priority, *candidate_rank(row))
+
+
+def publish_best_effort(root, tasks, store):
+    """Export the strongest actual search input for each attempted solution."""
+    root = Path(root)
+    targets = {sol["id"]: (task, task.fingerprint(sol))
+               for task in tasks.values() for sol in task.solutions}
+    samples = {task.id: {digest(sample["stdin"]) for sample in task.samples}
+               for task in tasks.values()}
+    options = defaultdict(list)
+    for (sid, fingerprint, input_hash), row in store.cache.copy().items():
+        target = targets.get(sid)
+        if target is None or target[1] != fingerprint:
+            continue
+        if input_hash in samples[target[0].id] or row.get("evidence", {}).get("validity")=="official_sample":
+            continue
+        rank = attempt_rank(row)
+        if rank is not None:
+            options[sid].append((rank, row))
+
+    data = io.BytesIO()
+    entries = {}
+    with zipfile.ZipFile(data, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        for sid, (task, _) in targets.items():
+            for _, row in sorted(options[sid], key=lambda item: item[0], reverse=True):
+                try:
+                    raw = store.read_input(task.id, row["input_hash"]).encode("utf-8")
+                except (OSError, ValueError):
+                    continue
+                evidence = row.get("evidence", {})
+                archive.writestr(f"{sid}.in", raw)
+                entries[sid] = {"source": row["strategy"], "status": row["status"],
+                                "validity": evidence.get("validity", "unknown"),
+                                "verdict": row.get("verdict"), "input_hash": row["input_hash"]}
+                break
+
+    summary = {"count": len(entries), "total": len(targets),
+               "verified": sum(row["status"] == "verified" for row in entries.values()),
+               "missing": sorted(set(targets) - entries.keys()), "entries": entries}
+    atomic_bytes(root / "best-effort.zip", data.getvalue())
+    atomic_bytes(root / "best-effort.json", json.dumps(summary, ensure_ascii=False, indent=2).encode())
+    return summary

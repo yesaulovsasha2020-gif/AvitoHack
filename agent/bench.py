@@ -1278,6 +1278,8 @@ def make_report(root,tasks,cfg,quota,stop):
     else:
         report["run_budget_status"]={"legacy_combined_cap_applies":True}
     if cfg.get("closed_contest"):
+        from .contest_output import publish_best_effort
+        report["best_effort"]=publish_best_effort(root,selected,store)
         bg_path=root/"contest-background.json"
         report["contest_background"]={
             "enabled":cfg["checker_workers"]==2,
@@ -1385,6 +1387,10 @@ def make_report(root,tasks,cfg,quota,stop):
             if cfg.get("run_input_budget") else f"All benchmark runs combined: {report['benchmark_quota']['total']} / {report['benchmark_quota']['limit']} tokens; left: {report['benchmark_quota']['left']}"),
            "", "[Compact audit](audit.md) · [Structured metrics](audit.json)",
            "", "## Tool usage","", "| Origin / tool | Calls |","|---|---:|"]
+    if "best_effort" in report:
+        attempts=report["best_effort"]
+        lines[4:4]=[f"Best-effort archive: {attempts['count']}/{attempts['total']} search inputs, "
+                    f"{attempts['verified']} verified."]
     if "background_factory_usage" in report:
         u=report["background_factory_usage"]
         lines[5:5]=[f"Background factory: {u['input']} input / {u['output']} output; {u['requests']} requests (cap {cfg['background_llm_percent']}% of configured budget)"]
@@ -1509,9 +1515,10 @@ def execute(root,tasks,cfg,quota,*,wall_seconds=3600,chat=None,notify=print,
             controllers={pid:ParallelTask(root,tasks[pid],cfg,quota,notify,store=shared) for pid in cfg["targets"]}
         live_store=None
         if cfg.get("closed_contest"):
-            from .contest_output import ContestOutput
+            from .contest_output import ContestOutput, publish_best_effort
             chosen={pid:tasks[pid] for pid in cfg["targets"]}
             live_store=ContestOutput(root,chosen,include_candidates=checkpoint_candidates).store
+            publish_best_effort(root,chosen,live_store)
         independent=None
         if live_store is not None and cfg["checker_workers"]==2:
             from .contest_background import ContestBackground
@@ -1727,6 +1734,9 @@ def cli(argv=None):
         result=execute(root,tasks,cfg,quota,wall_seconds=a.wall_seconds,
                        checkpoint_candidates=a.include_candidates,notify=lambda x:print(x,flush=True))
         print("STOP:",result["stop_reason"],"SCORE:",result["score"],"REPORT:",root/"report.md",flush=True)
+        if cfg.get("closed_contest"):
+            print("BEST-EFFORT ZIP:",root/"best-effort.zip",flush=True)
+            return  # All closed archives already checkpointed on this run.
         if not a.export:
             return
     else:

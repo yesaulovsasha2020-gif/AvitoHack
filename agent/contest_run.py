@@ -40,7 +40,7 @@ def benchmark_command(input_tokens, output_tokens, minutes, manifest, root):
     command = [
         "timeout", "-s", "INT", "-k", "15s", f"{total_seconds - 15}s",
         sys.executable, "-m", "agent.bench", "run",
-        "--trust-manifest-judge", "--closed-contest", "--performance-search",
+        "--trust-manifest-judge", "--closed-contest", "--structural-search", "--performance-search",
         "--export", "--include-candidates",
     ]
     for option, value in flags.items():

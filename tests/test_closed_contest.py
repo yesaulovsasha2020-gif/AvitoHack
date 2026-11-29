@@ -154,6 +154,40 @@ class ClosedContestTests(unittest.TestCase):
             self.assertEqual(check.call_count, 1)
             self.assertIsNotNone(RunStore(root).compile_failure(task,task.solutions[0]))
 
+    def test_best_effort_only_exports_real_non_sample_search_inputs(self):
+        from agent.contest_output import publish_best_effort
+        with TemporaryDirectory() as directory:
+            _, tasks = manifest(directory, count=5)
+            root = Path(directory)/"run"
+            store = RunStore(root)
+            for task in tasks.values():
+                template = task.solutions[0]
+                task.solutions[:] = [dict(template,id=f"{task.id}-{i}") for i in range(1,6)]
+                for sol in task.solutions:
+                    store.append(task,sol,task.samples[0]["stdin"],
+                                 dict(status="verified",verdict="WA"),strategy="sample")
+            initial=publish_best_effort(root,tasks,store)
+            self.assertEqual((initial["count"],initial["total"]),(0,25))
+            self.assertEqual(len(initial["missing"]),25)
+
+            for task in tasks.values():
+                for sol in task.solutions:
+                    store.append(task,sol,"1\n2\n",dict(status="candidate",verdict="WA",
+                                 evidence={"validity":"unknown"}),strategy="auto:bootstrap")
+            task=tasks["1"]
+            solution=task.solutions[0]
+            store.append(task,solution,"1\n3\n",dict(status="candidate",verdict="RE",
+                         evidence={"validity":"provisional_validator","reproduced":True}),
+                         strategy="model:targeted")
+            results=publish_best_effort(root,tasks,store)
+            self.assertEqual((results["count"],results["total"]),(25,25))
+            self.assertEqual(results["missing"],[])
+            self.assertEqual(results["entries"]["1-1"]["source"],"model:targeted")
+            with ZipFile(root/"best-effort.zip") as archive:
+                self.assertEqual(archive.read("1-1.in"),b"1\n3\n")
+                self.assertEqual(archive.read("1-2.in"),b"1\n2\n")
+                self.assertIsNone(archive.testzip())
+
     def test_empty_row_and_unknown_comparison(self):
         with TemporaryDirectory() as d:
             _,tasks=manifest(d)
