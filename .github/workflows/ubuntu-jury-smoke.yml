@@ -1,0 +1,63 @@
+name: Ubuntu 24.04 jury smoke
+
+on:
+  push:
+    branches: [main, fix/ubuntu-jury-startup]
+    paths:
+      - '.github/workflows/ubuntu-jury-smoke.yml'
+      - 'agent/**'
+      - 'evaluation/**'
+      - 'sandbox/**'
+      - 'coverage_engine/**'
+      - 'retrieval/**'
+      - 'tests/**'
+      - 'requirements.txt'
+      - 'run-night'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      AVITOHACK_API_PROVIDER: contest
+      TOKENIZERS_PARALLELISM: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Confirm jury host platform
+        run: |
+          cat /etc/os-release
+          test "$(uname -m)" = x86_64
+          . /etc/os-release
+          test "$ID" = ubuntu
+          test "$VERSION_ID" = 24.04
+          python3 --version
+          timeout --version
+          docker info
+      - name: Fresh installation
+        run: |
+          python3 -m venv .venv
+          .venv/bin/python -m pip install -r requirements.txt
+          .venv/bin/python -m retrieval.setup --precomputed
+          .venv/bin/python -m retrieval.install_bundle --verify-only
+      - name: Build and verify actual sandbox
+        run: |
+          .venv/bin/python -m unittest discover -s sandbox/tests -v
+      - name: Test launch, quota and export without API
+        env:
+          PYTHONPATH: 'tests:.'
+          AVITOHACK_TEST_PARALLEL_DOCKER: '1'
+        run: |
+          .venv/bin/python -m unittest test_contest_run test_explicit_run_quota test_protocol test_closed_contest test_generator_smoke test_adaptive_smoke -v
+      - name: Verify command and closed contest plan
+        run: |
+          ./run-night contest --help
+          mkdir -p results
+          ./run-night prepare data/problems results/ci-manifest.json --include-reference --default-time 2 --default-memory 256
+          ./run-night benchmark plan --run results/ci-plan --manifest results/ci-manifest.json --closed-contest --checker-workers 2 --background-llm-percent 25 --run-input-budget 500000 --run-output-budget 500000 > results/ci-plan.json
+          .venv/bin/python -c 'import json; d=json.load(open("results/ci-plan.json")); assert d["closed_contest"] and d["retrieval_snapshot"]["mode"]=="embedding"; print("Closed contest plan OK:", d["targets"])'
