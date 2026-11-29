@@ -279,6 +279,27 @@ class ClosedContestTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             parse_setup(reply)
 
+    def test_shared_triage_defers_to_targeted_when_input_reservation_cannot_fit(self):
+        from agent.triage import run
+        with TemporaryDirectory() as directory:
+            path, _ = manifest(directory)
+            data=json.loads(path.read_text())
+            solutions=data["problems"][0]["solutions"]
+            solutions.append(dict(solutions[0],id="1-2"))
+            path.write_text(json.dumps(data))
+            tasks=load_manifest(path,True)
+            root=Path(directory)/"run"
+            cfg=bench.config_for(tasks,list(tasks),path,True,closed_contest=True,
+                                 rag=False,run_input_budget=1,run_output_budget=1000)
+            quota=Quota(Path(directory)/"quota.json",
+                        run_budget=(bench.scope_root(root),1,1000))
+            state=bench.read_state(root,"1")
+            result=run(root,tasks["1"],cfg,state,quota,
+                       lambda *a,**k: self.fail("unexpected API call"),
+                       time.monotonic()+60,lambda _:None)
+            self.assertEqual(result,"ok")
+            self.assertEqual(state["triage"]["reason"],"shared_prompt_budget")
+
     def test_scheduler_resumes_after_provider_429(self):
         with TemporaryDirectory() as directory:
             path,tasks=manifest(directory)
