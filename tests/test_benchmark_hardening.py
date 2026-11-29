@@ -19,7 +19,7 @@ def test_graph_proposals_preserve_tail():
     assert rows
     for name,size,stdin in rows:
         ls=stdin.splitlines(); n,m=map(int,ls[0].split()); assert n==size and len(ls)==m+2
-        assert ls[-1]==f"1 {n}"
+        a,b=map(int,ls[-1].split()); assert 1<=a<=n and 1<=b<=n and a!=b
 
 
 def test_performance_checks_largest_first_and_obeys_limit():

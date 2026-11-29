@@ -214,9 +214,10 @@ def session_for(root,task,sid,cfg,mode,deadline,*,store=None,role=None):
     # Automatic work gets its own session budget, separate from targeted LLM.
     auto=mode=="manual"
     background=cfg["background_tests"] if cfg.get("parallel_search") else 0
+    extra_probes=32*bool(cfg.get("structural_search"))+24*bool(cfg.get("performance_search"))
     s=cls(root,sid,task=task,mode=mode,share=True,
-          max_tests=min(10000,max(256,cfg["random_tests"]+cfg["bootstrap_tests"]+cfg["rag_tests"]+background+64)) if auto else cfg["max_tests"],
-          max_calls=min(1000,max(40,cfg["random_tests"]+background+16)) if auto else cfg["max_calls"],
+          max_tests=min(10000,max(256,cfg["random_tests"]+cfg["bootstrap_tests"]+cfg["rag_tests"]+background+extra_probes+64)) if auto else cfg["max_tests"],
+          max_calls=min(1000,max(40,cfg["random_tests"]+background+extra_probes+16)) if auto else cfg["max_calls"],
           max_time=max(cfg["auto_seconds"],cfg["task_seconds"]) if auto and background else cfg["auto_seconds"] if auto else cfg["max_time"],store=store,role=role)
     s.skip_solved=True
     s.parallel_enabled=cfg.get("parallel_search",False)
@@ -721,18 +722,26 @@ def _process_task(root,task,cfg,quota,request,deadline,notify,*,round_ceiling=No
         elif stage in ("structural","performance"):
             from .structural_search import bounded_families
             from .performance import search
-            cases=bounded_families(task.statement,task_samples(task),performance=stage=="performance",limit=96)
+            left=auto_remaining_seconds(root,task,cfg)
+            # Keep some of the shared free-search budget for the performance stage.
+            allowance=left*0.45 if stage=="structural" and cfg.get("performance_search") else left
+            phase_end=min(deadline,time.monotonic()+allowance)
+            # Only the trusted in-process local validator is eligible here.
+            # External/generated validators must still run through the ordinary judge.
+            accept=task.judge.get("validator") if not isinstance(task,ExternalTask) else None
+            cases=bounded_families(task.statement,task_samples(task),performance=stage=="performance",limit=96,accept=accept,deadline=phase_end)
+            event(root,pid,"family_pool",stage=stage,candidates=len(cases),families=sorted({f for f,_,_ in cases}),allowance_s=round(allowance,2))
+            def check(family,size,stdin):
+                result=auto_call(root,task,cfg,phase_end,"try_tests",{"inputs":[{"stdin":stdin}],"stop_on_hit":False},notify,parallel=parallel)
+                event(root,pid,stage+"_probe",family=family,size=size,timing=result.get("timing",{}),status=result.get("status"),counts=result.get("counts",{}),verified=result.get("all_verified_solutions",[]))
+                return result
             if stage=="structural":
                 for family,size,stdin in cases[:32]:
-                    if time.monotonic()>=deadline:break
-                    result=auto_call(root,task,cfg,deadline,"try_tests",{"inputs":[{"stdin":stdin}],"stop_on_hit":False},notify,parallel=parallel)
-                    if result.get("status") in ("auto_budget_or_done","budget_exceeded"):break
+                    if time.monotonic()>=phase_end:break
+                    result=check(family,size,stdin)
+                    if result.get("status") in ("auto_budget_or_done","budget_exceeded","deadline"):break
             else:
-                def check(family,size,stdin):
-                    result=auto_call(root,task,cfg,deadline,"try_tests",{"inputs":[{"stdin":stdin}],"stop_on_hit":False},notify,parallel=parallel)
-                    event(root,pid,"performance_probe",family=family,size=size,timing=result.get("timing",{}),status=result.get("status"))
-                    return result
-                search(cases,check,limit=24,deadline=deadline)
+                search(cases,check,limit=24,deadline=phase_end)
         elif stage=="random" and parallel:
             parallel.step()
         elif stage=="random":

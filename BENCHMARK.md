@@ -301,3 +301,9 @@ Use a fresh run directory and the original persistent quota ledger. The opt-in `
 ```
 
 The recognizers are heuristic, not general statement parsers. Unsupported input formats fall back to existing tools; math parameters must be verified before use. GPU schema support is backend-specific; local action grammar applies to main tool calls only.
+
+### Stage 2 search validation
+
+`--structural-search` runs bounded format-aware families after sample/bootstrap/RAG; `--performance-search` probes large legal sizes and prioritizes families by observed CPU/RAM ratios. With both enabled the structural pass receives at most 45% of the remaining automatic-search time, leaving a separate opportunity for performance probes. Local validators filter candidate pools before executing solutions; external/generated validators remain sandbox-only. Candidate pools are capped at 96 inputs and 24 MB retained data, individual inputs at 2 MB. Per-family probes and timings are recorded in `events.jsonl`. No expected answers or historical public solutions are built into the families. Use a fresh run directory.
+
+Families cover count-dependent strings and queries, connected graphs with optional terminals, tournament scores constructed from matches, parallel numeric arrays, time intervals, fixed-width numeric vectors, counted scalar records, and simple convex/concave polygons. These are sample-shape hypotheses, not a complete grammar or guarantee of validity for arbitrary tasks. The ordinary judge remains authoritative.
