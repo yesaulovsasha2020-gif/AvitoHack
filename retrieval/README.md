@@ -33,14 +33,14 @@ python -m retrieval.install_bundle --verify-only
 Для независимой пересборки из источников используйте --build-from-source
 с новым путём. Подробнее: [precomputed/README.md](precomputed/README.md).
 
-На этом Mac также подготовлен и проверен расширенный кэш:
+На Mac Control подготовлен расширенный кэш из 22 000 задач (проверка ниже):
 
 ```bash
-export AVITOHACK_RETRIEVAL_HOME=/Users/Shared/GPT-Projects/countertest_rag_expanded
+export AVITOHACK_RETRIEVAL_HOME=/Users/Shared/GPT-Projects/countertest_rag_22k
 ./run-night preflight
 ```
 
-Он содержит 4 384 задачи и 290 743 исторических входа; текст задач и векторы совпадают с manifest в retrieval/precomputed. Query остаётся 192-токенным, как опубликованная матрица. Git pull доставляет сжатый комплект, но не распаковывает и не выбирает runtime-кэш. Изменение кэша требует нового каталога benchmark, прежний resume snapshot менять нельзя. На другом компьютере используйте --precomputed из инструкции выше; пересборка из расширенного архива нужна только для изменения набора.
+Текущий комплект содержит 22 000 задач и 321 500 связанных исторических/дополнительных входов; текст задач и векторы совпадают с manifest в retrieval/precomputed. 4 384 прежних вектора переиспользованы побитово. Query остаётся 192-токенным, как опубликованная матрица. Git pull доставляет сжатый комплект, но не распаковывает и не выбирает runtime-кэш. Изменение кэша требует нового каталога benchmark, прежний resume snapshot менять нельзя. На другом компьютере используйте --precomputed из инструкции выше; пересборка из расширенного архива нужна только для изменения набора.
 
 ## Интеграция
 
@@ -126,7 +126,7 @@ export AVITOHACK_RETRIEVAL_HOME="$HOME/avitohack-rag-expanded"
 `--lexical-only`. Manifest расширения включён в snapshot для resume.
 Используйте новый benchmark run, не меняйте RAG в середине существующего.
 
-Фактический результат на Mac Control: 40 строк CodeContests (1994 входа)
+Исторический результат первой версии на Mac Control: 40 строк CodeContests (1994 входа)
 и 200 строк HardTests (178 пригодных задач, 506 входов). Объединённая база
 4384 задачи / 290743 входа, 4384 вектора при legacy max_length=192.
 Это +207 задач и +2500 входов, а не +2500 доказанных WA.
@@ -143,3 +143,14 @@ export AVITOHACK_RETRIEVAL_HOME="$HOME/avitohack-rag-expanded"
 не импортирован: очень большой, использует pickle-encoded test cases.
 Не десериализуйте недоверенный pickle и не запускайте архивные программы
 на хосте. TACO/другие датасеты требуют отдельного безопасного адаптера.
+
+## Версия на 22 000 задач
+
+Добавлены 17 616 задач и 30 757 публичных stdin из pinned HardTests train.
+Дедупликация по canonical URL, ID и нормализованному тексту (не гарантирует
+устранения всех смысловых дублей). Вектора float32, 384 измерения,
+max_length=192. Старый cache не удалён. Дополнительные входы — кандидаты,
+не подтверждённые контртесты. См. provenance в precomputed/assets/extra-sources.json.
+Для самостоятельного расширения исходной версии на 4384 задачи доступен
+retrieval.expand_public (pyarrow нужен только для импорта Parquet, не для
+установки готового комплекта). Используйте отдельный cache и pinned train shards.

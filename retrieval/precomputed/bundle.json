@@ -3,33 +3,45 @@
   "files": [
     {
       "path": "index/codehacks.sqlite",
-      "sha256": "a4ffce4d96a181b693fe1a2424d1242d4cbb81a5ee1e098e53bae22eab45ff1e",
-      "size": 52580352,
+      "sha256": "49eee6fb402bf7d3a894f40cbd4141688715567bc9d06f5ed7138fcd8303eaee",
+      "size": 112349184,
       "parts": [
         {
           "file": "assets/codehacks.sqlite.00.gz",
           "encoding": "gzip",
-          "sha256": "e5a02e6513c6f9a81eccdc661e4d8c3001a927174424f62b8956d957437f3279",
-          "size": 6197635
+          "sha256": "5f30b04feb6f87a0c8a03b6c1c74c849e663acca1fa1351493f78e5300c2a17e",
+          "size": 6199676
         },
         {
           "file": "assets/codehacks.sqlite.01.gz",
           "encoding": "gzip",
-          "sha256": "2bed39ae5570cb5741fc0246aa9a8c424b16d62eeac8ca6f1b37b5064038e8af",
-          "size": 2871509
+          "sha256": "cc25ef93b2ed9030e7e22b7214129c4b5166f161fb90c3ab035db947323e754e",
+          "size": 6826350
+        },
+        {
+          "file": "assets/codehacks.sqlite.02.gz",
+          "encoding": "gzip",
+          "sha256": "ee6da3886aabfabcd0852a59580ba8819b3d1eed059b1d99884016a9c32b7e64",
+          "size": 8919009
+        },
+        {
+          "file": "assets/codehacks.sqlite.03.gz",
+          "encoding": "gzip",
+          "sha256": "53fd7e7242c9849ae87539fb252637075ff39b171f72574006c3ecf524d0c64a",
+          "size": 2841198
         }
       ]
     },
     {
       "path": "index/vectors.npz",
-      "sha256": "949bf2cbf0f848d6978fd21c4efcc461c5601184392a856ead1bbfeb7ae292e5",
-      "size": 7436524,
+      "sha256": "6621a7d8e76fb91ca7b53470a63b55a9f986fd33fabb22fe86e79f828e848cb5",
+      "size": 37313260,
       "parts": [
         {
           "file": "vectors.npz",
           "encoding": "raw",
-          "sha256": "949bf2cbf0f848d6978fd21c4efcc461c5601184392a856ead1bbfeb7ae292e5",
-          "size": 7436524
+          "sha256": "6621a7d8e76fb91ca7b53470a63b55a9f986fd33fabb22fe86e79f828e848cb5",
+          "size": 37313260
         }
       ]
     },
@@ -79,14 +91,14 @@
     },
     {
       "path": "extra-sources.json",
-      "sha256": "610d2bd6cbc98157da23088fd66f5ac631cb7e5300adcaf35c7e8939a02a25e2",
-      "size": 5825,
+      "sha256": "a90b5b1894c8527e19db1a429a36380f7dbd88f331a57c3b3c31a129c374b9e1",
+      "size": 9382,
       "parts": [
         {
           "file": "assets/extra-sources.json",
           "encoding": "raw",
-          "sha256": "610d2bd6cbc98157da23088fd66f5ac631cb7e5300adcaf35c7e8939a02a25e2",
-          "size": 5825
+          "sha256": "a90b5b1894c8527e19db1a429a36380f7dbd88f331a57c3b3c31a129c374b9e1",
+          "size": 9382
         }
       ]
     }

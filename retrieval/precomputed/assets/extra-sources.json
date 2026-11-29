@@ -1,186 +1,298 @@
 {
-  "base_db_sha256": "e33d5df5b301e2af4cd926662b4212d0f13ffcbbe61516d00973fbd37d623c0f",
+  "dataset": "sigcp/hardtests_problems",
+  "revision": "06393e565b836f072fb5b9f18cad668e641337cd",
+  "license": "MIT (dataset card)",
+  "split": "train",
+  "base_db_sha256": "a4ffce4d96a181b693fe1a2424d1242d4cbb81a5ee1e098e53bae22eab45ff1e",
+  "base_vectors_sha256": "949bf2cbf0f848d6978fd21c4efcc461c5601184392a856ead1bbfeb7ae292e5",
   "before": {
-    "tasks": 4177,
-    "inputs": 288243
-  },
-  "after": {
     "tasks": 4384,
     "inputs": 290743
   },
-  "imports": [
+  "after": {
+    "tasks": 22000,
+    "inputs": 321500
+  },
+  "requested_target": 22000,
+  "shards": [
     {
-      "archive": "codecontests-train-0-40.jsonl",
-      "metadata": {
-        "dataset": "deepmind/code_contests",
-        "source": "codecontests",
-        "license": "CC-BY-4.0",
-        "revision_observed": "802411c3010cb00d1b05bad57ca77365a3c699d6",
-        "split": "train",
-        "offset": 0,
-        "requested_rows": 40,
-        "counts": {
-          "rows_seen": 40,
-          "tasks": 40,
-          "tests": 1994
-        },
-        "pages": [
-          {
-            "offset": 0,
-            "sha256": "75e00d9b5fb06b042dd994827d06ec4dc8ef570f991f6dba9f04f743e107f638",
-            "rows": 10
-          },
-          {
-            "offset": 10,
-            "sha256": "6c1e85b7b8d305014940b861fe81699eba76af58bcfc14aaa8da6193feedc92a",
-            "rows": 10
-          },
-          {
-            "offset": 20,
-            "sha256": "4bd3d30db7558ac2107b6839153dd3ba5fe65b180fed86a3f000caab46163ede",
-            "rows": 10
-          },
-          {
-            "offset": 30,
-            "sha256": "adc95ff44eecd418f1cba8e1f46b2059dc9962f6fc1ad2ae3f9277929a42ff0f",
-            "rows": 10
-          }
-        ],
-        "archive_sha256": "ad0c958fcefdc0e62f05b573896ee4298f79711d337f72c646ff075da7e85f5f",
-        "note": "Rows API revision observed before/after; not a pinned revision endpoint. Public/generated stdin only."
-      },
-      "import": {
-        "new_tasks": 25,
-        "new_tests": 1994
+      "shard": 0,
+      "filename": "train-00000-of-00012.parquet",
+      "sha256": "18fe9808a1fb70f68752725c494aa2563b3ca67a260a86e2a613b73527745484",
+      "counts": {
+        "seen": 3928,
+        "duplicate": 178,
+        "no_usable_stdin": 125,
+        "new_tasks": 3625,
+        "new_inputs": 10269,
+        "platform:atcoder": 3625
       }
     },
     {
-      "archive": "hardtests-train-0-200.jsonl",
-      "metadata": {
-        "dataset": "sigcp/hardtests_problems",
-        "source": "hardtests",
-        "license": "MIT (published dataset card)",
-        "revision_observed": "06393e565b836f072fb5b9f18cad668e641337cd",
-        "split": "train",
-        "offset": 0,
-        "requested_rows": 200,
-        "counts": {
-          "rows_seen": 200,
-          "tasks": 178,
-          "tests": 506,
-          "skipped": 22
-        },
-        "pages": [
-          {
-            "offset": 0,
-            "sha256": "8a8d4fd24f91da0e8e4d3f8d96ebb675ef05d78dc17c34cb592228d5944149c3",
-            "rows": 10
-          },
-          {
-            "offset": 10,
-            "sha256": "9917154783eb4344b264f41c2782ce95c32e18439fead2d71c58e6961e59c887",
-            "rows": 10
-          },
-          {
-            "offset": 20,
-            "sha256": "d1f5de46d234bb39654af7e9d336776b29230eef562e915590933a50a0eb0f68",
-            "rows": 10
-          },
-          {
-            "offset": 30,
-            "sha256": "d824767d33a247d7ece0b7ac2cc8f6f3325e427bdb16a3850f9632773f445a47",
-            "rows": 10
-          },
-          {
-            "offset": 40,
-            "sha256": "e35c92e5b8ec0117c1cb208b6f4a31e16975360e48f127c39f750f46c7bf4ea2",
-            "rows": 10
-          },
-          {
-            "offset": 50,
-            "sha256": "e779edc027d2b00a7ce2940c2b330ba9b9b1b2b93be415f87b1a309728310fff",
-            "rows": 10
-          },
-          {
-            "offset": 60,
-            "sha256": "d7b555104b5d71eea0d9d625ced37e37b6bfeeec34f7c424c27f30a3e29d9f0b",
-            "rows": 10
-          },
-          {
-            "offset": 70,
-            "sha256": "9c0991cee6da66243a595ed4c7a0bfbc8aeba4e9e868dfe38ac2b227778377c7",
-            "rows": 10
-          },
-          {
-            "offset": 80,
-            "sha256": "a468fb4fcdc49359aa452e480640f6717dc876251b5a5f9929853cc9b67869a9",
-            "rows": 10
-          },
-          {
-            "offset": 90,
-            "sha256": "5dcbc483917b80c0912d42b8c8ce37244d1c37b9ba5ec8922919b465b66a63c5",
-            "rows": 10
-          },
-          {
-            "offset": 100,
-            "sha256": "d8d538b3a38ff9e21e4aee043b043a48bf9706c03168f9482ec24e5f6d411c00",
-            "rows": 10
-          },
-          {
-            "offset": 110,
-            "sha256": "b40dd54fe223bd4076f932d9dd18acb9b128a1cc98d0a82b97d7adf7aeed2021",
-            "rows": 10
-          },
-          {
-            "offset": 120,
-            "sha256": "3d9498e49f8a82947a87fcbc43f58bf93144dff7e60c08211f2545b9a1b0f445",
-            "rows": 10
-          },
-          {
-            "offset": 130,
-            "sha256": "c7bc050a9dffb8900ab2931039fd644b16bffa3e3d977600902bd344f5c3ed39",
-            "rows": 10
-          },
-          {
-            "offset": 140,
-            "sha256": "06b17620c9ce4ae9e105e5e6c716fda784cb80f3eb322e36181dd9e88aabf331",
-            "rows": 10
-          },
-          {
-            "offset": 150,
-            "sha256": "59a554ca677ac9e78d98b50e02ea34d6bf259370c522e00373cecf0257782da2",
-            "rows": 10
-          },
-          {
-            "offset": 160,
-            "sha256": "3171273d4427189f04ae7f52f39f3e4bed68c9045a469a9bdd4f8bef93e98dc1",
-            "rows": 10
-          },
-          {
-            "offset": 170,
-            "sha256": "29aee81822eac301d4641bb9fd824981d748121f24b874005d2d16fcf84c371f",
-            "rows": 10
-          },
-          {
-            "offset": 180,
-            "sha256": "99c7b23ffbf34d3d863d26dc093c0f3d14fc8b7bd69073a62cb1b4da63fe6cc1",
-            "rows": 10
-          },
-          {
-            "offset": 190,
-            "sha256": "6afb2c8e3d199c0db0d35975930b27b949226b8dc861d18a6a308da5a4ba6c1e",
-            "rows": 10
-          }
-        ],
-        "archive_sha256": "c0891cd2335da085dc39f13c2c028f08474b740e78b9c0973c38eea4d6460fb1",
-        "note": "Rows API revision observed before/after; not a pinned revision endpoint. Public/generated stdin only."
-      },
-      "import": {
-        "new_tasks": 178,
-        "new_tests": 506
+      "shard": 6,
+      "filename": "train-00006-of-00012.parquet",
+      "sha256": "4af1c3d9275ae94f6b75f027b946d1e67c919d3a5f215b8d6551567caad16b22",
+      "counts": {
+        "seen": 3928,
+        "new_tasks": 2749,
+        "new_inputs": 2771,
+        "platform:uva": 825,
+        "no_usable_stdin": 1176,
+        "platform:spoj": 1924,
+        "duplicate": 3
+      }
+    },
+    {
+      "shard": 7,
+      "filename": "train-00007-of-00012.parquet",
+      "sha256": "0e54da2e9cc009101fe531fdb4888f192f41fc54b69ce73e1fad1aa5eb92ab40",
+      "counts": {
+        "seen": 3928,
+        "new_tasks": 693,
+        "new_inputs": 699,
+        "platform:spoj": 693,
+        "no_usable_stdin": 3231,
+        "duplicate": 4
+      }
+    },
+    {
+      "shard": 4,
+      "filename": "train-00004-of-00012.parquet",
+      "sha256": "b3bd59516d6625cf2870ee7271c6f772bda1a589f1b21fa332dc2f41058f8b44",
+      "counts": {
+        "seen": 3928,
+        "new_tasks": 3924,
+        "new_inputs": 5192,
+        "platform:luogu": 3924,
+        "no_usable_stdin": 4
+      }
+    },
+    {
+      "shard": 5,
+      "filename": "train-00005-of-00012.parquet",
+      "sha256": "ae138d39fb34bfcb1a6d54ab8117afab007464a989723b5ee7f6130af5f3e158",
+      "counts": {
+        "seen": 3928,
+        "new_tasks": 3847,
+        "new_inputs": 7192,
+        "platform:luogu": 3745,
+        "no_usable_stdin": 81,
+        "platform:uva": 102
+      }
+    },
+    {
+      "shard": 3,
+      "filename": "train-00003-of-00012.parquet",
+      "sha256": "48da37fe140b7ebbb4ec97d2ef92bb75db7ca9028a38903b505e7c416d0812d0",
+      "counts": {
+        "seen": 3719,
+        "duplicate": 902,
+        "new_tasks": 2778,
+        "new_inputs": 4634,
+        "platform:codeforces": 570,
+        "platform:luogu": 2208,
+        "no_usable_stdin": 39
       }
     }
   ],
-  "vector_count": 4384,
-  "embedding_max_tokens": 192
+  "counts": {
+    "seen": 23359,
+    "duplicate": 1087,
+    "no_usable_stdin": 4656,
+    "new_tasks": 17616,
+    "new_inputs": 30757,
+    "platform:atcoder": 3625,
+    "platform:uva": 927,
+    "platform:spoj": 2617,
+    "platform:luogu": 9877,
+    "platform:codeforces": 570
+  },
+  "deduplication": "canonical URL, ID, exact NFKC/casefold/whitespace normalized statement; original base preserved",
+  "note": "Only public stdin; not verified counterexamples. Near duplicates may remain.",
+  "prior_sources": {
+    "base_db_sha256": "e33d5df5b301e2af4cd926662b4212d0f13ffcbbe61516d00973fbd37d623c0f",
+    "before": {
+      "tasks": 4177,
+      "inputs": 288243
+    },
+    "after": {
+      "tasks": 4384,
+      "inputs": 290743
+    },
+    "imports": [
+      {
+        "archive": "codecontests-train-0-40.jsonl",
+        "metadata": {
+          "dataset": "deepmind/code_contests",
+          "source": "codecontests",
+          "license": "CC-BY-4.0",
+          "revision_observed": "802411c3010cb00d1b05bad57ca77365a3c699d6",
+          "split": "train",
+          "offset": 0,
+          "requested_rows": 40,
+          "counts": {
+            "rows_seen": 40,
+            "tasks": 40,
+            "tests": 1994
+          },
+          "pages": [
+            {
+              "offset": 0,
+              "sha256": "75e00d9b5fb06b042dd994827d06ec4dc8ef570f991f6dba9f04f743e107f638",
+              "rows": 10
+            },
+            {
+              "offset": 10,
+              "sha256": "6c1e85b7b8d305014940b861fe81699eba76af58bcfc14aaa8da6193feedc92a",
+              "rows": 10
+            },
+            {
+              "offset": 20,
+              "sha256": "4bd3d30db7558ac2107b6839153dd3ba5fe65b180fed86a3f000caab46163ede",
+              "rows": 10
+            },
+            {
+              "offset": 30,
+              "sha256": "adc95ff44eecd418f1cba8e1f46b2059dc9962f6fc1ad2ae3f9277929a42ff0f",
+              "rows": 10
+            }
+          ],
+          "archive_sha256": "ad0c958fcefdc0e62f05b573896ee4298f79711d337f72c646ff075da7e85f5f",
+          "note": "Rows API revision observed before/after; not a pinned revision endpoint. Public/generated stdin only."
+        },
+        "import": {
+          "new_tasks": 25,
+          "new_tests": 1994
+        }
+      },
+      {
+        "archive": "hardtests-train-0-200.jsonl",
+        "metadata": {
+          "dataset": "sigcp/hardtests_problems",
+          "source": "hardtests",
+          "license": "MIT (published dataset card)",
+          "revision_observed": "06393e565b836f072fb5b9f18cad668e641337cd",
+          "split": "train",
+          "offset": 0,
+          "requested_rows": 200,
+          "counts": {
+            "rows_seen": 200,
+            "tasks": 178,
+            "tests": 506,
+            "skipped": 22
+          },
+          "pages": [
+            {
+              "offset": 0,
+              "sha256": "8a8d4fd24f91da0e8e4d3f8d96ebb675ef05d78dc17c34cb592228d5944149c3",
+              "rows": 10
+            },
+            {
+              "offset": 10,
+              "sha256": "9917154783eb4344b264f41c2782ce95c32e18439fead2d71c58e6961e59c887",
+              "rows": 10
+            },
+            {
+              "offset": 20,
+              "sha256": "d1f5de46d234bb39654af7e9d336776b29230eef562e915590933a50a0eb0f68",
+              "rows": 10
+            },
+            {
+              "offset": 30,
+              "sha256": "d824767d33a247d7ece0b7ac2cc8f6f3325e427bdb16a3850f9632773f445a47",
+              "rows": 10
+            },
+            {
+              "offset": 40,
+              "sha256": "e35c92e5b8ec0117c1cb208b6f4a31e16975360e48f127c39f750f46c7bf4ea2",
+              "rows": 10
+            },
+            {
+              "offset": 50,
+              "sha256": "e779edc027d2b00a7ce2940c2b330ba9b9b1b2b93be415f87b1a309728310fff",
+              "rows": 10
+            },
+            {
+              "offset": 60,
+              "sha256": "d7b555104b5d71eea0d9d625ced37e37b6bfeeec34f7c424c27f30a3e29d9f0b",
+              "rows": 10
+            },
+            {
+              "offset": 70,
+              "sha256": "9c0991cee6da66243a595ed4c7a0bfbc8aeba4e9e868dfe38ac2b227778377c7",
+              "rows": 10
+            },
+            {
+              "offset": 80,
+              "sha256": "a468fb4fcdc49359aa452e480640f6717dc876251b5a5f9929853cc9b67869a9",
+              "rows": 10
+            },
+            {
+              "offset": 90,
+              "sha256": "5dcbc483917b80c0912d42b8c8ce37244d1c37b9ba5ec8922919b465b66a63c5",
+              "rows": 10
+            },
+            {
+              "offset": 100,
+              "sha256": "d8d538b3a38ff9e21e4aee043b043a48bf9706c03168f9482ec24e5f6d411c00",
+              "rows": 10
+            },
+            {
+              "offset": 110,
+              "sha256": "b40dd54fe223bd4076f932d9dd18acb9b128a1cc98d0a82b97d7adf7aeed2021",
+              "rows": 10
+            },
+            {
+              "offset": 120,
+              "sha256": "3d9498e49f8a82947a87fcbc43f58bf93144dff7e60c08211f2545b9a1b0f445",
+              "rows": 10
+            },
+            {
+              "offset": 130,
+              "sha256": "c7bc050a9dffb8900ab2931039fd644b16bffa3e3d977600902bd344f5c3ed39",
+              "rows": 10
+            },
+            {
+              "offset": 140,
+              "sha256": "06b17620c9ce4ae9e105e5e6c716fda784cb80f3eb322e36181dd9e88aabf331",
+              "rows": 10
+            },
+            {
+              "offset": 150,
+              "sha256": "59a554ca677ac9e78d98b50e02ea34d6bf259370c522e00373cecf0257782da2",
+              "rows": 10
+            },
+            {
+              "offset": 160,
+              "sha256": "3171273d4427189f04ae7f52f39f3e4bed68c9045a469a9bdd4f8bef93e98dc1",
+              "rows": 10
+            },
+            {
+              "offset": 170,
+              "sha256": "29aee81822eac301d4641bb9fd824981d748121f24b874005d2d16fcf84c371f",
+              "rows": 10
+            },
+            {
+              "offset": 180,
+              "sha256": "99c7b23ffbf34d3d863d26dc093c0f3d14fc8b7bd69073a62cb1b4da63fe6cc1",
+              "rows": 10
+            },
+            {
+              "offset": 190,
+              "sha256": "6afb2c8e3d199c0db0d35975930b27b949226b8dc861d18a6a308da5a4ba6c1e",
+              "rows": 10
+            }
+          ],
+          "archive_sha256": "c0891cd2335da085dc39f13c2c028f08474b740e78b9c0973c38eea4d6460fb1",
+          "note": "Rows API revision observed before/after; not a pinned revision endpoint. Public/generated stdin only."
+        },
+        "import": {
+          "new_tasks": 178,
+          "new_tests": 506
+        }
+      }
+    ],
+    "vector_count": 4384,
+    "embedding_max_tokens": 192
+  }
 }

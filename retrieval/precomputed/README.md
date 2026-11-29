@@ -28,8 +28,9 @@ to install platform-specific dependencies. The regular setup command now
 defaults to the bundle. To build an independent fresh source index instead,
 use --build-from-source with a different AVITOHACK_RETRIEVAL_HOME.
 
-Verified counts: 4,384 tasks, 290,743 linked historical/additional stdin
-records, 4,384 float32 vectors of dimension 384. The published matrix uses
+Verified counts: 22,000 tasks, 321,500 linked historical/additional stdin
+records, 22,000 float32 vectors of dimension 384. All 4,384 previous vectors are
+bit-identical; 17,616 new vectors were calculated on M1 Pro. The published matrix uses
 max_length=192; the query encoder automatically uses that same setting.
 Additional ordinary/generated inputs are not verified counterexamples.
 
@@ -44,8 +45,9 @@ Additional ordinary/generated inputs are not verified counterexamples.
   — CC BY 4.0; selected training generated/public stdin, no solutions or
   private tests imported. Exact ranges and source revision in manifest.json.
 * HardTests Problems, https://huggingface.co/datasets/sigcp/hardtests_problems
-  — MIT per dataset card; selected training public stdin. Exact ranges
-  and source revision in manifest.json.
+  — MIT per dataset card; selected training public stdin. Exact ranges/shards
+  and pinned source revision in manifest.json; see assets/extra-sources.json
+  for import counts and deduplication details.
 * multilingual-E5-small (intfloat), https://huggingface.co/intfloat/multilingual-e5-small,
   MIT; quantized ONNX conversion by Xenova at
   https://huggingface.co/Xenova/multilingual-e5-small/tree/761b726dd34fb83930e26aab4e9ac3899aa1fa78.

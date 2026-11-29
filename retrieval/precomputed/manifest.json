@@ -1,18 +1,18 @@
 {
   "format": "npz",
-  "tasks": 4384,
-  "indexed_inputs": 290743,
+  "tasks": 22000,
+  "indexed_inputs": 321500,
   "dimension": 384,
   "dtype": "float32",
   "max_length": 192,
   "embedding_version": "e5-small:761b726dd34fb83930e26aab4e9ac3899aa1fa78:mean-l2",
-  "sha256": "949bf2cbf0f848d6978fd21c4efcc461c5601184392a856ead1bbfeb7ae292e5",
-  "bytes": 7436524,
-  "task_rows_sha256": "08eac9b8212fb89a864c91c72205592c8cff35b1ace15f9fb6fa29ef3cb17b9f",
-  "source_database_sha256": "a4ffce4d96a181b693fe1a2424d1242d4cbb81a5ee1e098e53bae22eab45ff1e",
+  "sha256": "6621a7d8e76fb91ca7b53470a63b55a9f986fd33fabb22fe86e79f828e848cb5",
+  "bytes": 37313260,
+  "task_rows_sha256": "046049f58d4cc90a4a2cea0c0ac9be7d50b0f5f6dc5ec75c7f3111227037925c",
+  "source_database_sha256": "49eee6fb402bf7d3a894f40cbd4141688715567bc9d06f5ed7138fcd8303eaee",
   "model_sha256": "f80102d3f2a1229f387d3c81909990d8945513e347b0eab049f7de3c6f98c193",
   "tokenizer_sha256": "0b44a9d7b51c3c62626640cda0e2c2f70fdacdc25bbbd68038369d14ebdf4c39",
-  "base_database_sha256": "e33d5df5b301e2af4cd926662b4212d0f13ffcbbe61516d00973fbd37d623c0f",
+  "base_database_sha256": "a4ffce4d96a181b693fe1a2424d1242d4cbb81a5ee1e098e53bae22eab45ff1e",
   "extra_sources": [
     {
       "dataset": "deepmind/code_contests",
@@ -33,7 +33,97 @@
       "offset": 0,
       "requested_rows": 200,
       "archive_sha256": "c0891cd2335da085dc39f13c2c028f08474b740e78b9c0973c38eea4d6460fb1"
+    },
+    {
+      "dataset": "sigcp/hardtests_problems",
+      "source": "hardtests",
+      "license": "MIT (dataset card)",
+      "revision": "06393e565b836f072fb5b9f18cad668e641337cd",
+      "split": "train",
+      "shards": [
+        {
+          "shard": 0,
+          "filename": "train-00000-of-00012.parquet",
+          "sha256": "18fe9808a1fb70f68752725c494aa2563b3ca67a260a86e2a613b73527745484",
+          "counts": {
+            "seen": 3928,
+            "duplicate": 178,
+            "no_usable_stdin": 125,
+            "new_tasks": 3625,
+            "new_inputs": 10269,
+            "platform:atcoder": 3625
+          }
+        },
+        {
+          "shard": 6,
+          "filename": "train-00006-of-00012.parquet",
+          "sha256": "4af1c3d9275ae94f6b75f027b946d1e67c919d3a5f215b8d6551567caad16b22",
+          "counts": {
+            "seen": 3928,
+            "new_tasks": 2749,
+            "new_inputs": 2771,
+            "platform:uva": 825,
+            "no_usable_stdin": 1176,
+            "platform:spoj": 1924,
+            "duplicate": 3
+          }
+        },
+        {
+          "shard": 7,
+          "filename": "train-00007-of-00012.parquet",
+          "sha256": "0e54da2e9cc009101fe531fdb4888f192f41fc54b69ce73e1fad1aa5eb92ab40",
+          "counts": {
+            "seen": 3928,
+            "new_tasks": 693,
+            "new_inputs": 699,
+            "platform:spoj": 693,
+            "no_usable_stdin": 3231,
+            "duplicate": 4
+          }
+        },
+        {
+          "shard": 4,
+          "filename": "train-00004-of-00012.parquet",
+          "sha256": "b3bd59516d6625cf2870ee7271c6f772bda1a589f1b21fa332dc2f41058f8b44",
+          "counts": {
+            "seen": 3928,
+            "new_tasks": 3924,
+            "new_inputs": 5192,
+            "platform:luogu": 3924,
+            "no_usable_stdin": 4
+          }
+        },
+        {
+          "shard": 5,
+          "filename": "train-00005-of-00012.parquet",
+          "sha256": "ae138d39fb34bfcb1a6d54ab8117afab007464a989723b5ee7f6130af5f3e158",
+          "counts": {
+            "seen": 3928,
+            "new_tasks": 3847,
+            "new_inputs": 7192,
+            "platform:luogu": 3745,
+            "no_usable_stdin": 81,
+            "platform:uva": 102
+          }
+        },
+        {
+          "shard": 3,
+          "filename": "train-00003-of-00012.parquet",
+          "sha256": "48da37fe140b7ebbb4ec97d2ef92bb75db7ca9028a38903b505e7c416d0812d0",
+          "counts": {
+            "seen": 3719,
+            "duplicate": 902,
+            "new_tasks": 2778,
+            "new_inputs": 4634,
+            "platform:codeforces": 570,
+            "platform:luogu": 2208,
+            "no_usable_stdin": 39
+          }
+        }
+      ],
+      "new_tasks": 17616,
+      "new_inputs": 30757
     }
   ],
-  "note": "Only numeric embeddings and ordered task IDs; no source archive, database, model weights, secrets or quota ledger. Requires matching indexed task text and embedding model."
+  "note": "Full public index: 22000 linked task IDs, including 17616 additional HardTests training problems. Prior vectors reused exactly. Additional public stdin is not verified counterexamples. Exact URL/ID/normalized-statement deduplication; near duplicates may remain."
 }
