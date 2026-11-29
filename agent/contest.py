@@ -9,7 +9,7 @@ import zipfile
 
 from evaluation.external import load_manifest,check_external,verify_scripts
 from evaluation.storage import RunStore,atomic_bytes,SCORING
-from .external import ExternalSession,candidate_rows,ACCEPTED_VALIDITY
+from .external import ExternalSession,candidate_rows,ACCEPTED_VALIDITY,exportable_candidate
 from .loop import run_loop,messages
 from .night import run_lock,emit
 from .quota import Quota
@@ -94,10 +94,7 @@ def export(tasks,store,output,include_candidates=False,*,deadline=None):
                     store.append(task,s,stdin,result,strategy="export_recheck")
                     ev=result.get("evidence",{})
                     eligible=result["status"]=="verified" or (
-                        include_candidates and result["status"]=="candidate"
-                        and ev.get("reproduced") and ev.get("validity") in
-                        ACCEPTED_VALIDITY and
-                        (result.get("verdict")!="TLE" or ev.get("cpu_timeout")))
+                        include_candidates and exportable_candidate(result))
                     if eligible and result.get("verdict") in SCORING:
                         # Keep manifest and status OUTSIDE archive, as required.
                         name=s["id"]+".in"

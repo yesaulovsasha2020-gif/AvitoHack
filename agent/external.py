@@ -362,6 +362,13 @@ def review_rows(store,task,solution,limit=8):
     return review
 
 
+def exportable_candidate(record):
+    ev=record.get("evidence",{})
+    return (record["status"]=="candidate" and record.get("verdict") in SCORING
+            and ev.get("reproduced") and ev.get("validity") in ACCEPTED_VALIDITY
+            and (record["verdict"]!="TLE" or ev.get("cpu_timeout")))
+
+
 def candidate_rank(record):
     ev=record.get("evidence",{})
     valid=ev.get("validity")

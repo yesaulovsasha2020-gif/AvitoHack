@@ -62,19 +62,24 @@ def compact(result):
 
 class RunStore:
     """One writer per directory. Historical records remain after rechecks."""
-    def __init__(self,root):
+    def __init__(self,root,*,on_record=None):
         self.root = Path(root)
+        self._on_record = on_record
         self.root.mkdir(parents=True,exist_ok=True)
         self.journal = self.root/"checks.jsonl"
         self._lock=_run_lock(self.root)
         self._inputs={}
+        self._incomplete_journal_tail=False
         self.records = []
         self.cache = {}
         self.hits = {}
         with self._lock:
             if self.journal.exists():
-                with self.journal.open(encoding="utf-8") as file:
+                with self.journal.open("rb") as file:
                     for line in file:
+                        if not line.endswith(b"\n"):
+                            self._incomplete_journal_tail=True
+                            break  # A record commits only once its line is complete.
                         if line.strip():
                             self._index(json.loads(line))
 
@@ -149,11 +154,19 @@ class RunStore:
                       input_bytes=input_bytes,strategy=strategy,
                       timestamp=datetime.now(timezone.utc).isoformat(),**compact(result))
         with self._lock:
+            if self._incomplete_journal_tail:
+                with self.journal.open("rb+") as file:
+                    contents=file.read()
+                    if contents and not contents.endswith(b"\n"):
+                        file.truncate(contents.rfind(b"\n")+1)
+                self._incomplete_journal_tail=False
             with self.journal.open("a",encoding="utf-8") as file:
                 file.write(json.dumps(record,ensure_ascii=False)+"\n")
                 file.flush()
                 os.fsync(file.fileno())
             self._index(record)
+            if self._on_record is not None:
+                self._on_record(record)
         return record
 
     def lookup(self,task,solution,stdin):
