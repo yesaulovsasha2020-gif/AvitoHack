@@ -573,8 +573,7 @@ def setup(root,task,cfg,state,quota,request,deadline,notify=print,*,parallel=Non
         notify(f"[{pid}] Qwen setup {next_round}/{cfg['setup_rounds']} (max {cap} output tokens)")
         try:
             if parallel:
-                from .exhaustive import overlap_chat
-                response=overlap_chat(request,msgs,work=parallel.safe_step,max_tokens=cap,stream=False)
+                response=parallel.overlap(request,msgs,max_tokens=cap,stream=False)
             else:
                 response=request(msgs,max_tokens=cap,stream=False)
         except Exception as exc:
@@ -925,6 +924,7 @@ def process_task(root,task,cfg,quota,request,deadline,notify,*,round_ceiling=Non
             return "complete"
         return result
     finally:
+        parallel.close_background()
         if auto_prepass:
             parallel.sync()
         elapsed=time.monotonic()-start

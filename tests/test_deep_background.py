@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import time
+import threading
 import unittest
 from unittest.mock import patch
 
@@ -113,6 +114,55 @@ class DeepBackgroundTests(unittest.TestCase):
             self.assertEqual(ctx.state["factory_requests"],1)
             self.assertIn("979-1",ctx.state["hit_solutions"])
             self.assertTrue(any(m.get("role")=="background_factory" for m in ctx.state["source_meta"].values()))
+
+    def test_primary_returns_while_factory_is_still_in_flight(self):
+        with TemporaryDirectory() as d:
+            ctx=context(Path(d),parallel_llms=2)
+            entered=threading.Event()
+            release=threading.Event()
+            primary=threading.Event()
+            calls=[]
+            def chat(msgs,**kw):
+                if "Write one reusable generator" in msgs[0]["content"]:
+                    calls.append("factory")
+                    entered.set()
+                    if not release.wait(5):
+                        raise RuntimeError("test failed to release background request")
+                    return reply({"generator":"def generate(seed,count): return ['2\\n']"})
+                calls.append("primary")
+                self.assertTrue(entered.wait(2))
+                primary.set()
+                return reply({"finish":True})
+            try:
+                with patch.object(ctx,"safe_step",return_value=False):
+                    self.assertTrue(ctx.refresh_background(chat))
+                    result=ctx.overlap(chat,[{"role":"system","content":"main"}],max_tokens=10)
+                    self.assertTrue(primary.is_set())
+                    self.assertIsNotNone(result)
+                    self.assertIsNotNone(ctx._factory_job)
+                    self.assertFalse(ctx._factory_job[0].done())
+                    self.assertEqual(len(calls),2)
+                release.set()
+                self.assertTrue(background.collect(ctx,wait=True))
+                self.assertEqual(len(ctx.state["sources"]),1)
+                self.assertEqual(ctx.quota.summary()["requests"],1)
+                self.assertEqual(ctx.quota.summary()["uncertain"],0)
+            finally:
+                release.set()
+                ctx.close_background()
+
+    def test_task_boundary_accounts_late_factory_without_installing(self):
+        with TemporaryDirectory() as d:
+            ctx=context(Path(d),parallel_llms=2)
+            def chat(*a,**kw):
+                return reply({"generator":"def generate(seed,count): return ['2\\n']"})
+            self.assertTrue(ctx.refresh_background(chat))
+            ctx.close_background()
+            self.assertEqual(ctx.state["sources"],[])
+            self.assertEqual(ctx.quota.summary()["requests"],1)
+            self.assertEqual(ctx.quota.summary()["uncertain"],0)
+            self.assertIsNone(ctx._factory_job)
+            self.assertIsNone(ctx._factory_pool)
 
     def test_deadline_and_solved_targets_prevent_paid_requests(self):
         with TemporaryDirectory() as d:

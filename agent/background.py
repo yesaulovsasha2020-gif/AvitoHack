@@ -1,8 +1,8 @@
 """Opt-in long-lived generator factory. The controller still owns every judge call."""
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 from . import adaptive
-from .exhaustive import overlap_chat
 from .generator import MAX_CODE
 from .protocol import completion_content
 from .quota import BENCHMARK_TOTAL_LIMIT, QuotaExceeded
@@ -106,8 +106,8 @@ def messages(ctx):
     return [{"role":"system","content":system},{"role":"user","content":dump(payload)}]
 
 
-def refresh(ctx,request):
-    if request is None or not allowed(ctx) or runner_for(ctx) is None:
+def start(ctx,request):
+    if getattr(ctx,"_factory_job",None) is not None or request is None or not allowed(ctx) or runner_for(ctx) is None:
         return False
     if time.time()-ctx.state.get("factory_last_at",0)<cooldown(ctx):
         return False
@@ -128,23 +128,40 @@ def refresh(ctx,request):
     trace_append(ctx.folder/"factory-requests.jsonl",{"request":number,"reservation_id":key,
                  "messages":msgs,"max_tokens":cap})
     ctx.notify(f"[{ctx.task.id}] background generator request {number} (max {cap} output tokens)")
+    request_end=min(ctx.deadline,time.monotonic()+(90 if model.provider()=="ollama" else 45))
+    pool=getattr(ctx,"_factory_pool",None)
+    if pool is None:
+        pool=ctx._factory_pool=ThreadPoolExecutor(max_workers=1,thread_name_prefix="stress-llm")
+    future=pool.submit(request,msgs,max_tokens=cap,stream=False,_deadline=request_end)
+    ctx._factory_job=(future,q,key,number)
+    return True
+
+
+def collect(ctx,*,wait=False,accept=True):
+    """Only the controller consumes responses, changes state or runs the judge."""
+    job=getattr(ctx,"_factory_job",None)
+    if job is None:
+        return False
+    future,q,key,number=job
+    if not wait and not future.done():
+        return False
     try:
-        request_end=min(ctx.deadline,time.monotonic()+(90 if model.provider()=="ollama" else 45))
-        response=overlap_chat(request,msgs,work=ctx.safe_step,max_tokens=cap,
-                              stream=False,_deadline=request_end)
+        response=future.result()
     except Exception as exc:
         q.settle(key)
         ctx.state["factory_api_error"]=type(exc).__name__
         ctx._record_event("factory_api_error",reason=type(exc).__name__)
         ctx.save()
         return True
+    finally:
+        ctx._factory_job=None
     usage=getattr(response,"usage",None)
     q.settle(key,usage)
     content,finish=completion_content(response)
     trace_append(ctx.folder/"factory-responses.jsonl",{"request":number,"response":content,
                  "finish_reason":finish,"usage":{"input":getattr(usage,"prompt_tokens",None),
                  "output":getattr(usage,"completion_tokens",None)}})
-    if not ctx.remaining() or time.monotonic()>=ctx.deadline:
+    if not accept or not ctx.remaining() or time.monotonic()>=ctx.deadline:
         return True
     try:
         if finish=="length":
@@ -169,14 +186,47 @@ def refresh(ctx,request):
     return True
 
 
+def refresh(ctx,request):
+    """Compatibility path when only one API slot is allowed."""
+    if not start(ctx,request):
+        return False
+    future=ctx._factory_job[0]
+    while not future.done() and ctx.safe_step():
+        pass
+    return collect(ctx,wait=True)
+
+
+def pump(ctx,request=None):
+    """Nonblocking two-slot factory; no join on the primary-response path."""
+    completed=collect(ctx)
+    started=start(ctx,request) if request is not None else False
+    return completed or started
+
+
+def close(ctx):
+    """Drain only at a task boundary, account late responses, never apply them."""
+    try:
+        collect(ctx,wait=True,accept=False)
+    finally:
+        pool=getattr(ctx,"_factory_pool",None)
+        if pool is not None:
+            pool.shutdown(wait=True)
+            ctx._factory_pool=None
+
+
 def tail(ctx,request=None):
     """Continue until solved, deadline, or genuine exhaustion of useful work."""
     while time.monotonic()<ctx.deadline and ctx.remaining():
         if ctx.state["attempted"]>=ctx.cfg["background_tests"]:
             break
-        if request is not None and refresh(ctx,request):
+        if ctx.cfg["parallel_llms"]>=2:
+            pump(ctx,request)
+        elif request is not None and refresh(ctx,request):
             continue
         if ctx.safe_step():
+            continue
+        if getattr(ctx,"_factory_job",None) is not None:
+            time.sleep(min(.02,max(0,ctx.deadline-time.monotonic())))
             continue
         if request is None or not allowed(ctx) or runner_for(ctx) is None:
             break

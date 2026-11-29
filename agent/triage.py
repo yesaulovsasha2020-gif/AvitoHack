@@ -166,8 +166,7 @@ def run(root,task,cfg,state,quota,request,deadline,notify,parallel=None):
         notify(f"[{pid}] shared Qwen first look: {len(ids)} targets")
         try:
             if parallel:
-                from .exhaustive import overlap_chat
-                response=overlap_chat(request,msgs,work=parallel.safe_step,max_tokens=cap,stream=False)
+                response=parallel.overlap(request,msgs,max_tokens=cap,stream=False)
             else:
                 response=request(msgs,max_tokens=cap,stream=False)
         except Exception as exc:

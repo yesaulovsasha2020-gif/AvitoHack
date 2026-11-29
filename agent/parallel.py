@@ -446,8 +446,35 @@ class ParallelTask:
                 adaptive.refresh_reason(self.state) is not None)
 
     def refresh_background(self,request):
-        from .background import refresh
-        return refresh(self,request) if self.deep else False
+        from . import background
+        if not self.deep:return False
+        return (background.pump(self,request) if self.cfg['parallel_llms']>=2
+                else background.refresh(self,request))
+
+    def close_background(self):
+        if self.deep:
+            from .background import close
+            close(self)
+
+    def overlap(self,request,msgs,**kw):
+        """One primary request, one independent factory slot, one judge owner."""
+        if not self.deep:
+            return overlap_chat(request,msgs,work=self.safe_step,**kw)
+        from .background import collect,pump
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            future=pool.submit(request,msgs,**kw)
+            while not future.done():
+                if self.cfg['parallel_llms']>=2:
+                    pump(self,request)
+                if future.done():
+                    break
+                if not self.safe_step():
+                    # Poll without joining the other HTTP request.
+                    time.sleep(.02)
+            response=future.result()
+        if self.cfg['parallel_llms']>=2:
+            collect(self)
+        return response
 
     def tail(self,request=None):
         if self.deep:
@@ -550,22 +577,18 @@ class ParallelTask:
     def wrap(self,request,session):
         session.stop_paid=lambda:self.api_error
         def chat(msgs,**kw):
-            # Model responses are immutable snapshots. Only HTTP runs off-thread.
-            with ThreadPoolExecutor(max_workers=1) as pool:
-                future=pool.submit(request,msgs,**kw)
-                try:
-                    if not future.done():
-                        if self.deep:
-                            if self.cfg['parallel_llms']>=2:self.refresh_background(request)
-                        else:self.quick(request,session)
-                except Exception as exc:
-                    trace_append(self.folder/'background.jsonl',{'quick_error':type(exc).__name__})
-                while not future.done():
-                    if self.deep and self.cfg['parallel_llms']>=2 and self.refresh_background(request):
-                        continue
-                    if not self.safe_step():
-                        break
-                response=future.result()
+            if self.deep:
+                response=self.overlap(request,msgs,**kw)
+            else:
+                # Model responses are immutable snapshots. Only HTTP runs off-thread.
+                with ThreadPoolExecutor(max_workers=1) as pool:
+                    future=pool.submit(request,msgs,**kw)
+                    try:
+                        if not future.done():self.quick(request,session)
+                    except Exception as exc:
+                        trace_append(self.folder/'background.jsonl',{'quick_error':type(exc).__name__})
+                    while not future.done() and self.safe_step():pass
+                    response=future.result()
             self.observe(session)
             from .bench import task_context,read_state
             session.benchmark_context.update(task_context(self.root,self.task,self.cfg,
