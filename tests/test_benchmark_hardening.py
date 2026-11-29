@@ -11,3 +11,21 @@ def test_repair_explicit_calls():
 def test_schema_constrains_tools():
     s=action_schema(["try_tests"])
     assert s["properties"]["calls"]["items"]["properties"]["tool"]["enum"]==["try_tests"]
+
+
+def test_graph_proposals_preserve_tail():
+    from agent.structural_search import bounded_families
+    rows=bounded_families("connected graph",["3 2\n1 2\n2 3\n1 3\n"])
+    assert rows
+    for name,size,stdin in rows:
+        ls=stdin.splitlines(); n,m=map(int,ls[0].split()); assert n==size and len(ls)==m+2
+        assert ls[-1]==f"1 {n}"
+
+
+def test_performance_checks_largest_first_and_obeys_limit():
+    from agent.performance import search
+    seen=[]
+    def check(f,s,x):
+        seen.append((f,s));return {"status":"checked","timing":{"max_cpu_s":s/10}}
+    assert search([("a",1,"1"),("a",9,"9"),("b",3,"3")],check,limit=2)==2
+    assert set(seen)=={("a",9),("b",3)}

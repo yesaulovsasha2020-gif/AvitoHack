@@ -35,7 +35,7 @@ DEFAULTS=dict(task_output=TASK_OUTPUT_DEFAULT,task_input=TASK_INPUT_DEFAULT,task
               solution_output=6000,setup_rounds=2,first_rounds=1,max_rounds=6,
               max_tokens=1600,random_tests=128,batch=32,bootstrap_tests=24,
               rag_tests=24,auto_seconds=180,max_tests=192,max_calls=40,
-              max_time=240,parallel_search=False,parallel_llms=2,task_seconds=360,finalize_seconds=30,background_tests=5000,background_batch=4,rag=True,coverage=True,diagnostics=True,json_mode=True,compact_tools=False,stop_on_candidate=True,shared_triage=True,adaptive_search=True,rag_guidance=True)
+              max_time=240,parallel_search=False,parallel_llms=2,task_seconds=360,finalize_seconds=30,background_tests=5000,background_batch=4,rag=True,coverage=True,diagnostics=True,json_mode=True,compact_tools=False,stop_on_candidate=True,shared_triage=True,adaptive_search=True,rag_guidance=True,structural_search=False,performance_search=False)
 
 STRESS_TOOL=REUSE_TOOL
 
@@ -660,6 +660,10 @@ def _process_task(root,task,cfg,quota,request,deadline,notify,*,round_ceiling=No
                      (task.judge["comparison"]!="unknown" or "checker" in task.supplied)))
     stages=(("samples","bootstrap","rag","setup","random","targeted") if supplied_judge
             else ("samples","setup","bootstrap","rag","random","targeted"))
+    if cfg.get("structural_search") or cfg.get("performance_search"):
+        extras=tuple(x for x in ("structural","performance") if cfg.get(x+"_search"))
+        pos=stages.index("rag")+1
+        stages=stages[:pos]+extras+stages[pos:]
     while state["stage"]!="done":
         if time.monotonic()>=deadline:
             return "deadline"
@@ -713,6 +717,21 @@ def _process_task(root,task,cfg,quota,request,deadline,notify,*,round_ceiling=No
                           {"limit":cfg["rag_tests"],"method":"adapted","stop_on_hit":False},notify,parallel=parallel)
                 if result.get("retrieval_error"):
                     raise RuntimeError("enabled RAG replay failed: "+str(result.get("reason")))
+        elif stage in ("structural","performance"):
+            from .structural_search import bounded_families
+            from .performance import search
+            cases=bounded_families(task.statement,task_samples(task),performance=stage=="performance",limit=96)
+            if stage=="structural":
+                for family,size,stdin in cases[:32]:
+                    if time.monotonic()>=deadline:break
+                    result=auto_call(root,task,cfg,deadline,"try_tests",{"inputs":[{"stdin":stdin}],"stop_on_hit":False},notify,parallel=parallel)
+                    if result.get("status") in ("auto_budget_or_done","budget_exceeded"):break
+            else:
+                def check(family,size,stdin):
+                    result=auto_call(root,task,cfg,deadline,"try_tests",{"inputs":[{"stdin":stdin}],"stop_on_hit":False},notify,parallel=parallel)
+                    event(root,pid,"performance_probe",family=family,size=size,timing=result.get("timing",{}),status=result.get("status"))
+                    return result
+                search(cases,check,limit=24,deadline=deadline)
         elif stage=="random" and parallel:
             parallel.step()
         elif stage=="random":
@@ -819,13 +838,13 @@ def _process_task(root,task,cfg,quota,request,deadline,notify,*,round_ceiling=No
             break
         if time.monotonic()>=deadline:
             return "deadline"
-        if stage in ("samples","bootstrap","rag","random"):
+        if stage in ("samples","bootstrap","rag","structural","performance","random"):
             state.setdefault("auto_completed",[])
             if stage not in state["auto_completed"]:
                 state["auto_completed"].append(stage)
         state["stage"]=stages[stages.index(stage)+1]
         save_state(root,pid,state)
-        if parallel and stage in ("samples","bootstrap","rag"):
+        if parallel and stage in ("samples","bootstrap","rag","structural","performance"):
             parallel.sync()
         left=len(remaining(root,task,cfg,parallel.store if parallel else None))
         event(root,pid,"stage_end",stage=stage,remaining=left)
@@ -1334,6 +1353,8 @@ def cli(argv=None):
             for key,default in DEFAULTS.items():
                 if type(default) is int:
                     a.add_argument("--"+key.replace("_","-"),type=int,default=default)
+            a.add_argument("--structural-search",action="store_true")
+            a.add_argument("--performance-search",action="store_true")
             a.add_argument("--no-rag",action="store_true")
             a.add_argument("--no-coverage",action="store_true")
             a.add_argument("--no-diagnostics",action="store_true",help="disable advisory sanitizer/Python analysis")
@@ -1373,7 +1394,7 @@ def cli(argv=None):
     if a.cmd in ("plan","run"):
         opts={k:getattr(a,k) for k,v in DEFAULTS.items() if type(v) is int}
         opts.update(rag=not a.no_rag,coverage=not a.no_coverage,diagnostics=not a.no_diagnostics,
-                    json_mode=not a.text_protocol,compact_tools=a.compact_tools,parallel_search=a.parallel_search,stop_on_candidate=not a.strict_only,shared_triage=not a.no_shared_triage,adaptive_search=not a.no_adaptive_search,rag_guidance=not a.no_rag_guidance)
+                    json_mode=not a.text_protocol,compact_tools=a.compact_tools,parallel_search=a.parallel_search,stop_on_candidate=not a.strict_only,shared_triage=not a.no_shared_triage,adaptive_search=not a.no_adaptive_search,rag_guidance=not a.no_rag_guidance,structural_search=a.structural_search,performance_search=a.performance_search)
         if a.run_input_budget or a.run_output_budget:
             if not (1<=a.run_input_budget<=450000 and 1<=a.run_output_budget<=500000):
                 p.error("specify both explicit run budgets (input 1..450000, output 1..500000)")
