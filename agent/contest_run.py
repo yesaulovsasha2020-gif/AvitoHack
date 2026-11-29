@@ -1,4 +1,4 @@
-"""Three-argument launcher for a closed contest benchmark."""
+"""Launch a closed contest benchmark from a task folder or saved manifest."""
 import argparse
 from datetime import datetime
 import os
@@ -48,22 +48,35 @@ def benchmark_command(input_tokens, output_tokens, minutes, manifest, root):
     return command
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(
         prog="./run-night contest",
         description="Run the closed contest with explicit input, output and time limits.",
     )
     for name in ("input_tokens", "output_tokens", "minutes"):
         parser.add_argument(name, type=int)
-    args = parser.parse_args()
+    parser.add_argument("task_folder", nargs="?", type=Path,
+                        help="directory containing the numbered task folders")
+    args = parser.parse_args(argv)
     if min(args.input_tokens, args.output_tokens, args.minutes)<1:
         parser.error("all three limits must be positive integers")
 
-    manifest = Path(os.environ.get("AVITOHACK_MANIFEST", "data/contest-manifest.json")).expanduser()
-    if not manifest.is_file():
-        parser.error(f"contest manifest missing: {manifest}; set AVITOHACK_MANIFEST or use run-night prepare")
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
     root = Path("results") / f"closed-{stamp}"
+    if args.task_folder is not None:
+        from .launch import manifest_from_folder, write_json
+        caller_dir = Path(os.environ.get("AVITOHACK_CONTEST_CWD", Path.cwd()))
+        folder = caller_dir / args.task_folder.expanduser()
+        manifest = root / "contest-manifest.json"
+        try:
+            data = manifest_from_folder(folder, 2, 256, include_reference=True)
+            write_json(manifest, data)
+        except (OSError, ValueError) as exc:
+            parser.error(f"cannot prepare tasks from {folder}: {exc}")
+    else:
+        manifest = Path(os.environ.get("AVITOHACK_MANIFEST", "data/contest-manifest.json")).expanduser()
+        if not manifest.is_file():
+            parser.error(f"contest manifest missing: {manifest}; pass a task folder or set AVITOHACK_MANIFEST")
     command = benchmark_command(args.input_tokens, args.output_tokens, args.minutes, manifest, root)
     print(f"Run directory: {root}", flush=True)
     os.execvp(command[0], command)

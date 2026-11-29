@@ -1,15 +1,16 @@
 #!/usr/bin/env bash
 # Run from any directory. Contest and benchmark run can call the model.
 set -euo pipefail
-cd "$(dirname "${BASH_SOURCE[0]}")"
 module=agent.launch
 if [[ "${1:-}" == benchmark ]]; then
     module=agent.bench
     shift
 elif [[ "${1:-}" == contest ]]; then
     module=agent.contest_run
+    export AVITOHACK_CONTEST_CWD="$PWD"
     shift
 fi
+cd "$(dirname "${BASH_SOURCE[0]}")"
 if [[ -n "${AVITOHACK_PYTHON:-}" ]]; then
     exec "$AVITOHACK_PYTHON" -m "$module" "$@"
 fi
