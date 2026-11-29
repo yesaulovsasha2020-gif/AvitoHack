@@ -45,9 +45,24 @@ jobs:
           .venv/bin/python -m pip install -r requirements.txt
           .venv/bin/python -m retrieval.setup --precomputed
           .venv/bin/python -m retrieval.install_bundle --verify-only
-      - name: Build and verify actual sandbox
+      - name: Build and verify actual jury runtime
         run: |
-          .venv/bin/python -m unittest discover -s sandbox/tests -v
+          set +e
+          .venv/bin/python -m unittest discover -s sandbox/tests -p test_sandbox.py -k test_jury -v 2>&1 | tee /tmp/jury-runtime.log
+          status=${PIPESTATUS[0]}
+          if [ "$status" -ne 0 ]; then
+            .venv/bin/python -c 'from pathlib import Path; s=Path("/tmp/jury-runtime.log").read_text(errors="replace")[-7000:]; print("::error title=Jury runtime smoke failed::"+s.replace("%","%25").replace("\r","%0D").replace("\n","%0A"))'
+          fi
+          exit "$status"
+      - name: Verify isolation and ordinary sandbox operations
+        run: |
+          set +e
+          .venv/bin/python -m unittest discover -s sandbox/tests -v 2>&1 | tee /tmp/sandbox-smoke.log
+          status=${PIPESTATUS[0]}
+          if [ "$status" -ne 0 ]; then
+            .venv/bin/python -c 'from pathlib import Path; s=Path("/tmp/sandbox-smoke.log").read_text(errors="replace")[-7000:]; print("::error title=Sandbox smoke failed::"+s.replace("%","%25").replace("\r","%0D").replace("\n","%0A"))'
+          fi
+          exit "$status"
       - name: Test launch, quota and export without API
         env:
           PYTHONPATH: 'tests:.'
