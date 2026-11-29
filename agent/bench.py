@@ -494,6 +494,10 @@ def setup_feedback(feedback):
         return feedback
     generator=feedback.get("generator")
     if not isinstance(generator,dict) or generator.get("status")!="generator_error":
+        next_action=feedback.get("next_action")
+        if next_action:
+            return {"next_action":next_action,
+                    "summary":bounded({k:v for k,v in feedback.items() if k!="next_action"},1400)}
         return bounded(feedback,2400)
     # Full result is logged by install_generator event. Keep only the fields
     # relevant for repairing the generator; never replace the input with a
