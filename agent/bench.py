@@ -35,7 +35,7 @@ DEFAULTS=dict(task_output=TASK_OUTPUT_DEFAULT,task_input=TASK_INPUT_DEFAULT,task
               solution_output=6000,setup_rounds=2,first_rounds=1,max_rounds=6,
               max_tokens=1600,random_tests=128,batch=32,bootstrap_tests=24,
               rag_tests=24,auto_seconds=180,max_tests=192,max_calls=40,
-              max_time=240,parallel_search=False,parallel_llms=2,task_seconds=360,finalize_seconds=30,background_tests=5000,background_batch=4,rag=True,coverage=True,diagnostics=True,json_mode=True,compact_tools=False,stop_on_candidate=True,shared_triage=True,adaptive_search=True,rag_guidance=True,structural_search=False,performance_search=False,smart_controller=False,task_schedule="auto")
+              max_time=240,parallel_search=False,parallel_llms=2,task_seconds=360,finalize_seconds=30,background_tests=5000,background_batch=4,rag=True,coverage=True,diagnostics=True,json_mode=True,compact_tools=False,stop_on_candidate=True,shared_triage=True,adaptive_search=True,rag_guidance=True,structural_search=False,performance_search=False,smart_controller=False,task_schedule="auto",background_llm_percent=0)
 
 STRESS_TOOL=REUSE_TOOL
 
@@ -48,6 +48,10 @@ def config_for(tasks,targets,manifest,trust,**opts):
         raise ValueError("invalid task_schedule")
     if cfg["task_schedule"]=="sequential" and not cfg["parallel_search"]:
         raise ValueError("sequential task scheduling requires parallel_search")
+    if type(cfg["background_llm_percent"]) is not int or not 0<=cfg["background_llm_percent"]<=30:
+        raise ValueError("background_llm_percent must be 0..30")
+    if cfg["background_llm_percent"] and not (cfg["parallel_search"] and cfg["adaptive_search"]):
+        raise ValueError("deep background requires parallel and adaptive search")
     ids=targets or list(tasks)
     if len(set(ids))!=len(ids) or any(pid not in tasks for pid in ids):
         raise ValueError("benchmark selectors must be distinct task IDs, not solution IDs")
@@ -537,7 +541,8 @@ def setup(root,task,cfg,state,quota,request,deadline,notify=print,*,parallel=Non
         need_comparison=(external and task.judge["comparison"]=="unknown"
                          and "checker" not in task.supplied and "checker" not in s.generated
                          and s.generated.get("comparison")!="tokens")
-        need_generator=bool(cfg["random_tests"] and not (folder(root,pid)/"generator.py").exists())
+        need_generator=bool(cfg["random_tests"] and not cfg.get("background_llm_percent")
+                            and not (folder(root,pid)/"generator.py").exists())
         # Keep judge preparation mandatory. A task with a trusted judge
         # and a single residual target needs source analysis, not a generic
         # paid generator. With multiple targets allow one optional setup.
@@ -690,6 +695,10 @@ def _process_task(root,task,cfg,quota,request,deadline,notify,*,round_ceiling=No
         # Known judges can check shared proposals before paying for setup.
         # For an unseen judge wait until setup and free probing are complete.
         if (stage=="setup" and supplied_judge) or stage=="targeted":
+            # The background factory need not wait for the primary agent.
+            # For external tasks it starts only once the validator is available.
+            if parallel and parallel.deep:
+                parallel.refresh_background(request)
             from .triage import run as shared_first_look
             status=shared_first_look(root,task,cfg,state,quota,request,deadline,notify,parallel)
             if status!="ok":
@@ -754,6 +763,8 @@ def _process_task(root,task,cfg,quota,request,deadline,notify,*,round_ceiling=No
             else:
                 search(cases,check,limit=24,deadline=phase_end)
         elif stage=="random" and parallel:
+            if parallel.deep:
+                parallel.refresh_background(request)
             parallel.step()
         elif stage=="random":
             while state["generated_requested"]<cfg["random_tests"] and (folder(root,pid)/"generator.py").exists():
@@ -899,7 +910,7 @@ def process_task(root,task,cfg,quota,request,deadline,notify,*,round_ceiling=Non
             # Extra adaptive search is allowed only after normal successful
             # completion, never after quota/API/deadline/interruption.
             parallel.tail(request=bounded if result=="complete" and
-                          state.get("stop_reason") not in ("task_budget","task_deadline") else None)
+                          state.get("stop_reason") not in (("task_deadline",) if parallel.deep else ("task_budget","task_deadline")) else None)
             parallel.finalize(end)
             if not parallel.remaining():
                 state=read_state(root,task.id)
@@ -955,6 +966,9 @@ def write_transcript(root,tasks,cfg):
                            {k:v for k,v in row.items() if k not in ("at","reservation_id")}))
         for row in rows_from(root/"tasks"/pid/"setup-responses.jsonl"):
             events.append((row.get("at",0),f"Task {pid} | setup round {row.get('round')}",
+                           {"usage":row.get("usage"),"response":row.get("response")}))
+        for row in rows_from(root/"tasks"/pid/"factory-responses.jsonl"):
+            events.append((row.get("at",0),f"Task {pid} | background factory {row.get('request')}",
                            {"usage":row.get("usage"),"response":row.get("response")}))
         for sol in tasks[pid].solutions:
             sid=sol["id"]
@@ -1113,6 +1127,8 @@ def make_report(root,tasks,cfg,quota,stop):
             "run_usage":quota.scoped_summary(scope_root(root)),"global_quota":quota.summary(),
             "benchmark_quota":quota.benchmark_summary(),
             "tasks":{},"tools":{}}
+    if cfg.get("background_llm_percent"):
+        report["background_factory_usage"]=quota.scoped_summary(scope_root(root)+":background")
     if cfg.get("run_input_budget"):
         u=report["run_usage"]
         report["run_budget_status"]={"input_limit":cfg["run_input_budget"],"output_limit":cfg["run_output_budget"],"input_left":max(0,cfg["run_input_budget"]-u["input"]),"output_left":max(0,cfg["run_output_budget"]-u["output"]),"legacy_combined_cap_applies":False}
@@ -1171,6 +1187,8 @@ def make_report(root,tasks,cfg,quota,stop):
         parallel_path=folder(root,pid)/"parallel.json"
         if cfg.get("parallel_search") and parallel_path.exists():
             details["parallel"]=json.loads(parallel_path.read_text())
+        if cfg.get("background_llm_percent"):
+            details["background_factory_usage"]=quota.scoped_summary(scope_for(root,pid)+":background")
         setup_events=[e for e in events if e.get("task")==pid and e.get("event")=="install_generator"]
         if setup_events:
             tools["model:install_generator_attempt"]+=len(setup_events)
@@ -1207,6 +1225,9 @@ def make_report(root,tasks,cfg,quota,stop):
             if cfg.get("run_input_budget") else f"All benchmark runs combined: {report['benchmark_quota']['total']} / {report['benchmark_quota']['limit']} tokens; left: {report['benchmark_quota']['left']}"),
            "", "[Compact audit](audit.md) · [Structured metrics](audit.json)",
            "", "## Tool usage","", "| Origin / tool | Calls |","|---|---:|"]
+    if "background_factory_usage" in report:
+        u=report["background_factory_usage"]
+        lines[5:5]=[f"Background factory: {u['input']} input / {u['output']} output; {u['requests']} requests (cap {cfg['background_llm_percent']}% of configured budget)"]
     lines.extend(f"| {k} | {v} |" for k,v in sorted(all_tools.items()))
     for pid,d in report["tasks"].items():
         lines.extend(["",f"## Task {pid}","",

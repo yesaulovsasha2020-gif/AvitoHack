@@ -119,3 +119,26 @@ def task_priority(last_slice,original_index):
     return (-int(bool(last_slice.get("pending_evidence"))),
             -int(bool(closed)), -closed/max(1,last_slice.get("seconds",1)),
             original_index)
+
+
+def deep_stop_reason(profile):
+    """No-hit streaks are not exhaustion; only bad yield can retire a profile."""
+    w=profile.get("window",[])
+    if not w:return None
+    if len(w)>=2 and all(x["checked"] and x["invalid"]==x["checked"] for x in w[-2:]):
+        return "invalid_or_error"
+    if len(w)>=4 and all(x["checked"] and not x["valid"] for x in w[-4:]):
+        return "duplicate_only" if all(x["duplicate"]==x["checked"] for x in w[-4:]) else "no_valid_progress"
+    return None
+
+DEEP_WEIGHTS={"random":35,"exhaustive":25,"structured":20,"boundary":15,"stress":5}
+
+def deep_priority(item,active):
+    key,p=item
+    mode=p["params"].get("mode","random")
+    peers=[q for _,q in active if q["params"].get("mode","random")==mode]
+    work=sum(q.get("elapsed_s",0) for q in peers)
+    # Explore every new profile once. Then balance observed time per family,
+    # and rotate within each family, giving useful profiles a modest advantage.
+    return (p.get("steps",0)>0,work/DEEP_WEIGHTS.get(mode,35),
+            p.get("elapsed_s",0)/(1+min(2,len(p.get("hits",[])))*.25),p.get("steps",0),key)
