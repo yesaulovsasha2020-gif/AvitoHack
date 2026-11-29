@@ -99,7 +99,7 @@ class Session:
         self.solution = next(s for s in self.task.solutions if s["id"]==solution_id)
         self.id = solution_id
         self.mode = mode
-        if role not in (None,"quick","stress"):
+        if role not in (None,"quick","stress","setup"):
             raise ValueError("invalid session role")
         self.role=role
         self.store = store if store is not None else RunStore(run_dir)

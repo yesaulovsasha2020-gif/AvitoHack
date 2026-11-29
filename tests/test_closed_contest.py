@@ -3,6 +3,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event, Thread
 import time
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -65,6 +66,28 @@ class ClosedContestTests(unittest.TestCase):
             self.assertEqual(result["status"],"judge_installed")
             self.assertEqual(result["sample_check"]["checks"],
                              [{"sample":1,"script":"comparison","passed":True}])
+
+    def test_shared_setup_has_budget_after_free_pass_and_keeps_validator(self):
+        with TemporaryDirectory() as d:
+            path,tasks=manifest(d)
+            task=tasks["1"]
+            root=Path(d)/"run"
+            cfg=bench.config_for(tasks,["1"],path,True,closed_contest=True,rag=False,
+                                 auto_seconds=1,random_tests=0)
+            deadline=time.monotonic()+30
+            auto=bench.session_for(root,task,"1-1",cfg,"manual",deadline)
+            auto.state["active_s"]=1.5
+            auto.save()
+            content=json.dumps({"comparison":"invalid-enum","validator":"print('VALID')"})
+            choice=SimpleNamespace(finish_reason="stop",message=SimpleNamespace(content=content))
+            response=SimpleNamespace(usage=None,choices=[choice])
+            with patch("evaluation.external.execute",return_value={"status":"OK","stdout":"VALID"}):
+                status=bench.setup(root,task,cfg,bench.read_state(root,"1"),Quota(Path(d)/"quota.json"),
+                                  lambda *args,**kwargs:response,deadline,lambda _:None)
+            self.assertEqual(status,"ok")
+            session=bench.session_for(root,task,"1-1",cfg,"manual",deadline)
+            self.assertIn("validator",session.generated)
+            self.assertNotIn("comparison",session.generated)
 
     def test_identical_job_does_not_block_main(self):
         with TemporaryDirectory() as d:

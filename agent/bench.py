@@ -246,10 +246,13 @@ def session_for(root,task,sid,cfg,mode,deadline,*,store=None,role=None):
     independent=_contest_worker.get()
     if store is None and independent:
         store=independent.store
+    auto_time=max(cfg["auto_seconds"],cfg["task_seconds"]) if background else cfg["auto_seconds"]
+    if role=="setup":
+        auto_time=max(auto_time,15)
     s=cls(root,sid,task=task,mode=mode,share=True,
           max_tests=min(10000,max(256,cfg["random_tests"]+cfg["bootstrap_tests"]+cfg["rag_tests"]+background+extra_probes+64)) if auto else cfg["max_tests"],
           max_calls=min(1000,max(40,cfg["random_tests"]+background+extra_probes+16)) if auto else cfg["max_calls"],
-          max_time=max(cfg["auto_seconds"],cfg["task_seconds"]) if auto and background else cfg["auto_seconds"] if auto else cfg["max_time"],store=store,role=role)
+          max_time=auto_time if auto else cfg["max_time"],store=store,role=role)
     s.skip_solved=True
     s.closed_contest=cfg.get("closed_contest",False)
     if independent:
@@ -561,7 +564,8 @@ def setup(root,task,cfg,state,quota,request,deadline,notify=print,*,parallel=Non
         if time.monotonic()>=deadline:
             return "deadline"
         sid=remaining(root,task,cfg)[0]
-        s=parallel.session(sid) if parallel else session_for(root,task,sid,cfg,"manual",deadline)
+        s=parallel.session(sid) if parallel else session_for(
+            root,task,sid,cfg,"manual",deadline,role="setup" if closed else None)
         external=isinstance(task,ExternalTask)
         need_validator=external and "validator" not in task.supplied and "validator" not in s.generated
         need_comparison=(external and task.judge["comparison"]=="unknown"
@@ -590,7 +594,8 @@ def setup(root,task,cfg,state,quota,request,deadline,notify=print,*,parallel=Non
             msgs[0]["content"]+=(
                 " Validator and generator are optional. Prioritize classifying the output: use tokens only "
                 "when the statement requires one exact token sequence, not when multiple answers or "
-                "numeric tolerance are permitted. Give any explicit format or boundary mistakes in "
+                "numeric tolerance are permitted. The comparison field accepts exactly 'tokens' or 'unknown'. "
+                "Omit comparison if a semantic checker is supplied. Give explicit format or boundary mistakes in "
                 "the validator via VALIDATOR_REASON on stderr. Empty rows required by the statement must be preserved.")
         sq=quota_for(root,pid,cfg,quota,"setup")
         try:
@@ -645,6 +650,9 @@ def setup(root,task,cfg,state,quota,request,deadline,notify=print,*,parallel=Non
                 for k in ("comparison","checker"):
                     if k in value:
                         judge_args[k]=value[k]
+            if closed and "comparison" in judge_args and judge_args["comparison"] not in ("tokens","unknown"):
+                judge_args.pop("comparison")
+                feedback["comparison_error"]="comparison field must be 'tokens' or 'unknown'"
             if judge_args:
                 feedback["judge"]=s.call("install_judge",judge_args,origin="model")
             if value.get("inputs"):
@@ -762,8 +770,9 @@ def _process_task(root,task,cfg,quota,request,deadline,notify,*,round_ceiling=No
             if status in ("quota_exceeded","api_error","deadline"):
                 return status
             if cfg.get("closed_contest"):
-                s=auto_session(root,task,cfg,deadline)
-                if s is not None and s.state.get("judge_revision"):
+                ids=remaining(root,task,cfg)
+                s=session_for(root,task,ids[0],cfg,"manual",deadline,role="setup") if ids else None
+                if s is not None and s.state.get("judge_revision") and s.available():
                     inputs={}
                     for solution in task.solutions:
                         for row in review_rows(s.store,task,solution,limit=2):
