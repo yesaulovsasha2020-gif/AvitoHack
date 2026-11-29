@@ -557,9 +557,13 @@ def setup(root,task,cfg,state,quota,request,deadline,notify=print,*,parallel=Non
     if not remaining(root,task,cfg):
         return "ok"
     closed=cfg.get("closed_contest",False)
-    setup_limit=min(1,cfg["setup_rounds"]) if closed else cfg["setup_rounds"]
+    setup_limit=min(2,cfg["setup_rounds"]) if closed else cfg["setup_rounds"]
     while state["setup_rounds"]<setup_limit:
         if not remaining(root,task,cfg):
+            break
+        repair_validator = closed and state["setup_rounds"] > 0
+        if repair_validator and (not state.get("repair_rejected_validator")
+                                 or deadline-time.monotonic() <= cfg["finalize_seconds"]):
             break
         if state.get("setup_api_error",{}).get("retry_at",0)>time.time():
             return "setup_deferred" if closed else "api_error"
@@ -570,6 +574,8 @@ def setup(root,task,cfg,state,quota,request,deadline,notify=print,*,parallel=Non
             root,task,sid,cfg,"manual",deadline,role="setup" if closed else None)
         external=isinstance(task,ExternalTask)
         need_validator=external and "validator" not in task.supplied and "validator" not in s.generated
+        if repair_validator and not need_validator:
+            break
         need_comparison=(external and task.judge["comparison"]=="unknown"
                          and "checker" not in task.supplied and "checker" not in s.generated
                          and s.generated.get("comparison")!="tokens")
@@ -598,7 +604,10 @@ def setup(root,task,cfg,state,quota,request,deadline,notify=print,*,parallel=Non
                 "The organizer reference is already installed. When requested, prioritize an executable Python "
                 "validator as the 'validator' string. Read the complete stdin and check its format, field counts, "
                 "bounds, and input invariants against the statement and samples. Preserve explicitly required "
-                "empty rows and report VALID or INVALID on stdout. You may explain a rejection on a stderr line "
+                "empty rows and print exactly VALID for every legal instance, including negative-answer instances. "
+                "Check only input guarantees. The property the contestant must decide can be false on valid input. "
+                "Never print the contestant output. Print INVALID only for a violated input guarantee. "
+                "You may explain a rejection on a stderr line "
                 "starting VALIDATOR_REASON:. A validator must check input rather than run the problem solution. "
                 "For the requested 'comparison' field choose exactly 'tokens' for a unique exact token sequence, "
                 "or 'unknown' if there may be multiple answers or numerical tolerance. For semantic output, "
@@ -610,6 +619,8 @@ def setup(root,task,cfg,state,quota,request,deadline,notify=print,*,parallel=Non
         try:
             key,cap=sq.reserve(msgs,min(4096,cfg["setup_output"]))
         except QuotaExceeded:
+            if repair_validator:
+                break
             return "setup_budget" if sq.blocked.startswith("scope ") else "quota_exceeded"
         state["setup_requests"]=state.get("setup_requests",0)+1
         next_round=state["setup_rounds"]+1
@@ -678,6 +689,16 @@ def setup(root,task,cfg,state,quota,request,deadline,notify=print,*,parallel=Non
                 feedback={"error":"no requested components supplied"}
         except (ValueError,TypeError,SyntaxError) as exc:
             feedback={"error":str(exc)[:300]}
+        if closed:
+            sample_check=feedback.get("judge",{}).get("sample_check",{})
+            failed=sample_check.get("rejected_checks",[]) or sample_check.get("checks",[])
+            rejected=next((row for row in failed if row.get("script")=="validator"
+                           and not row.get("passed")), None)
+            state["repair_rejected_validator"]=bool(rejected)
+            if rejected:
+                feedback["next_action"]=(f"Official input example {rejected['sample']} failed validator smoke. "
+                                         "It must print VALID regardless of the expected solution output. "
+                                         "Return a corrected compact input validator.")
         state["setup_feedback"]=setup_feedback(feedback)
         save_state(root,pid,state)
         event(root,pid,"setup_attempt",round=state["setup_rounds"],feedback=state["setup_feedback"])

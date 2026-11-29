@@ -33,6 +33,30 @@ def manifest(directory, *, count=1, comparison="unknown"):
 
 
 class ClosedContestTests(unittest.TestCase):
+    def test_stale_replay_skips_new_revision_before_limiting(self):
+        with TemporaryDirectory() as directory:
+            _, tasks = manifest(directory)
+            task = tasks["1"]
+            solution = task.solutions[0]
+            store = RunStore(Path(directory)/"run")
+            for text, revision in [("old", "a"), ("updated", "a"), ("updated", "b"), ("new", "b")]:
+                store.append(task, solution, text, dict(status="candidate", verdict="RE",
+                             evidence={"judge_revision":revision}), strategy="test")
+            selected = review_rows(store, task, solution, limit=1, skip_revision="b")
+            self.assertEqual([store.read_input(task.id, row["input_hash"]) for row in selected], ["old"])
+
+    def test_funnel_counts_shared_input_once_and_separates_judge_outcomes(self):
+        from agent.benchmark_metrics import probe_funnel
+        row = dict(strategy="auto:bootstrap:neighbor_search", input_hash="a",
+                   execution={"status":"RE"}, status="candidate", verdict="RE",
+                   evidence={"validity":"unknown"})
+        records = [dict(row, solution_id="1-1"), dict(row, solution_id="1-2")]
+        result = probe_funnel(records, ["x", "x"], [{"inputs":["y", "y"]}])
+        self.assertEqual(result["bootstrap"], dict(observed_inputs=1, accepted_inputs=0,
+                         executed_inputs=1, verified_solutions=0))
+        self.assertEqual(result["rag"]["observed_inputs"], 1)
+        self.assertEqual(result["stress"]["executed_inputs"], 0)
+
     def test_empty_row_and_unknown_comparison(self):
         with TemporaryDirectory() as d:
             _,tasks=manifest(d)
@@ -53,6 +77,29 @@ class ClosedContestTests(unittest.TestCase):
                 known=check_external(task,task.solutions[0],boundary,dict(generated,comparison="tokens"),closed=True)
                 self.assertEqual((known["status"],known["verdict"]),("candidate","WA"))
                 self.assertTrue(known["evidence"]["reproduced"])
+
+    def test_closed_setup_repairs_rejected_input_validator_once(self):
+        with TemporaryDirectory() as directory:
+            path, tasks = manifest(directory, comparison="tokens")
+            task, root = tasks["1"], Path(directory)/"run"
+            cfg = bench.config_for(tasks, ["1"], path, True, closed_contest=True,
+                                   rag=False, random_tests=0, setup_rounds=2)
+            messages = []
+            def request(prompt, **options):
+                messages.append(json.loads(prompt[1]["content"]))
+                token = "NO" if len(messages)==1 else "VALID"
+                content = json.dumps({"validator":f"print('{token}')"})
+                choice = SimpleNamespace(finish_reason="stop", message=SimpleNamespace(content=content))
+                return SimpleNamespace(choices=[choice], usage=SimpleNamespace(prompt_tokens=50,completion_tokens=15))
+            def execute(src, stdin, **options):
+                return {"status":"OK", "stdout":"VALID" if src["code"]=="print('VALID')" else "NO"}
+            with patch("evaluation.external.execute", side_effect=execute):
+                bench.setup(root, task, cfg, bench.read_state(root,"1"), Quota(Path(directory)/"quota.json"),
+                            request, time.monotonic()+100, lambda _:None)
+            self.assertEqual(len(messages), 2)
+            self.assertIn("example 1", messages[1]["previous_feedback"]["next_action"])
+            session=bench.session_for(root,task,"1-1",cfg,"manual",time.monotonic()+30)
+            self.assertEqual(session.generated["validator"]["code"], "print('VALID')")
 
     def test_can_install_comparison_without_a_validator(self):
         with TemporaryDirectory() as d:
