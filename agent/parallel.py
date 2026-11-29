@@ -302,7 +302,24 @@ class ParallelTask:
                     for name,size,stdin in structured:groups.setdefault(name,[]).append(stdin)
                     self.items=[Family(name,len(items),lambda rank,items=items:items[rank]) for name,items in groups.items()]+self.items
             skip={int(k) for k,v in self.state.get('finite_families',{}).items() if v.get('stopped')} if self.adaptive else set()
-            found,end,complete=next_cases(self.items,self.state['finite_cursor'],1,skip_slots=skip)
+            cursor=self.state['finite_cursor']
+            screened=Counter()
+            prescreen=self.cfg.get('smart_controller') and not hasattr(self.task,'supplied')
+            for _ in range(12 if prescreen else 1):
+                found,end,complete=next_cases(self.items,cursor,1,skip_slots=skip)
+                if not found or not prescreen:break
+                from .controller_policy import finite_precheck
+                reason=finite_precheck(self.task,self.store,runner.solution,found[0][1])
+                if not reason:break
+                screened[reason]+=1;cursor=end;found=[]
+                if complete or time.monotonic()>=self.deadline:break
+            if screened:
+                self.state['finite_cursor']=cursor
+                totals=Counter(self.state.get('prescreen_counts',{}));totals.update(screened)
+                self.state['prescreen_counts']=dict(totals)
+                self._record_event('finite_prescreen',counts=dict(screened))
+                if not found and not complete:
+                    self.save();return time.monotonic()<self.deadline
             if not found:
                 self.state['finite_cursor']=end;self.state['finite_complete']=complete
                 self.save()

@@ -458,6 +458,8 @@ class Session:
             return {"status":"unavailable","reason":"coverage input exceeds 1 MiB"}
         if len(texts)>self.budget()["tests_left"]:
             raise ToolInputError("test budget exhausted")
+        if getattr(self,"smart_controller",False) and getattr(self,"hard_deadline",float("inf"))-time.monotonic()<min(120,35+9*len(texts))+2:
+            return {"status":"unavailable","reason":"insufficient remaining time for coverage"}
         for _ in texts:
             self._consume_test()
         report=collect(self.problem["code"],self.problem["language"],texts)
