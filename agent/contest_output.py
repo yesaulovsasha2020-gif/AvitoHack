@@ -193,6 +193,13 @@ def publish_best_effort(root, tasks, store):
     summary = {"count": len(entries), "total": len(targets),
                "verified": sum(row["status"] == "verified" for row in entries.values()),
                "missing": sorted(set(targets) - entries.keys()), "entries": entries}
+    # Coverage is not a score; retain the distinction in machine-readable reports.
+    summary["quality"] = {
+        "unconfirmed": sum(row["status"] != "verified" for row in entries.values()),
+        "unknown_validity": sum(row["validity"] == "unknown" for row in entries.values()),
+        "without_failure_verdict": sum(row["verdict"] not in SCORING for row in entries.values()),
+        "warning": "Archive coverage is not a verified score. Unconfirmed inputs require review.",
+    }
     atomic_bytes(root / "best-effort.zip", data.getvalue())
     atomic_bytes(root / "best-effort.json", json.dumps(summary, ensure_ascii=False, indent=2).encode())
     return summary
