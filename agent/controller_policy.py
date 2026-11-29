@@ -15,7 +15,7 @@ def compact_context(payload):
             if isinstance(val,list):progress[key]=val[:2]
             elif isinstance(val,dict):progress[key]={k:v for k,v in list(val.items())[:5] if len(json.dumps(v,ensure_ascii=False))<300}
             if len(json.dumps(progress.get(key),ensure_ascii=False))>800:progress.pop(key,None)
-    if progress:out["task_progress"]=progress
+    if "task_progress" in out:out["task_progress"]=progress
     if not out.get("pending_evidence"):
         for key in ("strategy_memory","failed_hypotheses"):
             val=out.get(key)
