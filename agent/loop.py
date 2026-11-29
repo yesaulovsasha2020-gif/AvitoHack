@@ -235,7 +235,7 @@ def run_loop(session,*,quota=None,chat=None,max_rounds=10,max_tokens=1200,
             response=chat(request,max_tokens=cap,stream=False)
         except Exception as exc:
             quota.settle(key)
-            status="api_error"
+            status="deadline" if deadline is not None and time.monotonic()>=deadline else "api_error"
             session.state["last_api_error"]=error_info(exc)
             session.save()
             trace_append(session.state_path.parent/"rounds.jsonl",{
@@ -264,7 +264,7 @@ def run_loop(session,*,quota=None,chat=None,max_rounds=10,max_tokens=1200,
         try:
             if finish_reason=="length":
                 raise ValueError("output token limit reached; return a shorter complete JSON action")
-            action=parse_action(raw_content, recover=hasattr(session,"benchmark_context"))
+            action=parse_action(raw_content, recover=getattr(session,"smart_controller",False))
         except (ValueError,TypeError,AttributeError,IndexError) as exc:
             feedback="Protocol error: "+str(exc)[:240]+". Use output_contract exactly; keep the next action short."
             if hasattr(session,"live_log"):
@@ -289,7 +289,7 @@ def run_loop(session,*,quota=None,chat=None,max_rounds=10,max_tokens=1200,
             session.live_log(f"[{session.id}] hypothesis: {session.state['last_hypothesis']}")
         session.save()
         if action.get("finish") is True:
-            if hasattr(session,"benchmark_context") and not done():
+            if getattr(session,"smart_controller",False) and not done():
                 session.state["hypothesis_exhausted"]=session.state.get("hypothesis_exhausted",0)+1
                 session.state["stalled_rounds"]=session.state.get("stalled_rounds",0)+1
                 feedback="Previous hypothesis exhausted, not the task. Try a different legal family or a size boundary; provide an executable tool call."

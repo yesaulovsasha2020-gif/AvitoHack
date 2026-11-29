@@ -174,7 +174,7 @@ def run(root,task,cfg,state,quota,request,deadline,notify,parallel=None):
             sq.settle(key)
             trace_append(directory/"triage-responses.jsonl",{"reservation_id":key,"api_error":error_info(exc)})
             event(root,pid,"triage_api_error",**error_info(exc))
-            return "api_error"
+            return "deadline" if time.monotonic()>=deadline else "api_error"
         usage=getattr(response,"usage",None)
         sq.settle(key,usage)
         raw,finish=completion_content(response)

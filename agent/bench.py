@@ -566,7 +566,7 @@ def setup(root,task,cfg,state,quota,request,deadline,notify=print,*,parallel=Non
             state["setup_api_error"]=error_info(exc)
             save_state(root,pid,state)
             event(root,pid,"setup_api_error",**state["setup_api_error"])
-            return "api_error"
+            return "deadline" if time.monotonic()>=deadline else "api_error"
         usage=getattr(response,"usage",None)
         sq.settle(key,usage)
         state["setup_rounds"]=next_round
@@ -1101,6 +1101,11 @@ def make_report(root,tasks,cfg,quota,stop):
             "run_usage":quota.scoped_summary(scope_root(root)),"global_quota":quota.summary(),
             "benchmark_quota":quota.benchmark_summary(),
             "tasks":{},"tools":{}}
+    if cfg.get("run_input_budget"):
+        u=report["run_usage"]
+        report["run_budget_status"]={"input_limit":cfg["run_input_budget"],"output_limit":cfg["run_output_budget"],"input_left":max(0,cfg["run_input_budget"]-u["input"]),"output_left":max(0,cfg["run_output_budget"]-u["output"]),"legacy_combined_cap_applies":False}
+    else:
+        report["run_budget_status"]={"legacy_combined_cap_applies":True}
     total=Counter()
     all_tools=Counter()
     all_methods=Counter()
@@ -1380,10 +1385,13 @@ def cli(argv=None):
             a.add_argument("--wall-seconds",type=int,default=3600)
             a.add_argument("--export",action="store_true")
         if name in ("run","export"):
+            a.add_argument("--fresh-export",action="store_true",help="local only: explicitly recheck all verified inputs after search, outside search deadline")
             a.add_argument("--include-candidates",action="store_true",
                            help="write separate provisional candidates.zip, never merge into verified ZIP")
     a=p.parse_args(argv)
     root=Path(a.run)
+    if getattr(a,"fresh_export",False) and a.manifest:
+        p.error("--fresh-export is local only")
     tasks=task_map(a.manifest,a.trust_manifest_judge)
     if a.cmd=="reverify":
         if a.manifest:
@@ -1434,7 +1442,7 @@ def cli(argv=None):
             print(root/"report.md")
             return
     chosen={pid:tasks[pid] for pid in cfg["targets"]}
-    print("VERIFIED ZIP:",export_run(root,chosen,cfg["kind"])["zip"])
+    print("VERIFIED ZIP:",export_run(root,chosen,cfg["kind"],fresh=a.fresh_export)["zip"])
     if a.include_candidates and cfg["kind"]=="external":
         print("CANDIDATES ZIP:",export_run(root,chosen,cfg["kind"],True)["zip"])
     with run_lock(root):

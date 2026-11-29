@@ -202,12 +202,12 @@ def execute(root,tasks,config,quota,*,wall_seconds=1800,chat=None,report=print):
         return snapshot(root,tasks,config,quota,results,stop)
 
 
-def export_run(root,tasks,kind,include_candidates=False):
+def export_run(root,tasks,kind,include_candidates=False,*,fresh=False):
     with run_lock(root):
         store=RunStore(root)
         plan_path=root/"benchmark-plan.json"
         plan=json.loads(plan_path.read_text()) if plan_path.exists() else {}
-        if kind=="external" and not include_candidates and plan.get("parallel_search"):
+        if not include_candidates and plan.get("parallel_search") and not (fresh and kind=="local"):
             from .parallel import export_collected
             selected={pid:tasks[pid] for pid in plan['targets']}
             result=export_collected(root,selected,store,root/"submission.zip")
