@@ -184,3 +184,7 @@ In adaptive parallel mode, `replay_sizes` requests are folded into the same boun
 ## Declarative validator contract
 
 See [VALIDATOR_ENGINE.md](VALIDATOR_ENGINE.md). New external benchmark plans request a declarative validator first when no validator is supplied. Subsequent generator preparation may receive its advisory constraint contract; the installed validator and existing isolated judge remain authoritative for provisional input validation.
+
+## Constraint-driven generation (standalone)
+
+See [CONSTRAINT_STRESS.md](CONSTRAINT_STRESS.md). The new generation-only adapter can consume the installed validator contract and construct complete candidate stdin without another model request. It does not execute or validate inputs and is not automatically scheduled by the controller.

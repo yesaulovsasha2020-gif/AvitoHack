@@ -75,3 +75,25 @@ def generate(code,seed,count,*,templates=True,size=None,mode=None):
     if max(sizes)>MAX_INPUT or sum(sizes)>8_000_000 or not isinstance(response.get("info"),dict):
         return None,{"status":"generator_error","reason":"invalid adapter input size or metadata"}
     return cases,response["info"]
+
+
+def generate_from_contract(contract,seed,count,*,size=None,mode="random",family="auto"):
+    """Generate ready candidate inputs from structured validator constraints.
+
+    Unlike generate(), this path uses trusted generation code, not a model-
+    written script. It does not execute validators, solvers, or the judge.
+    The controller must submit the returned candidates to ordinary validation.
+    """
+    from .constraint_stress import generate_report
+    try:
+        report=generate_report(contract,seed,count,size=size,mode=mode or "random",family=family)
+    except (ValueError,TypeError,KeyError,AttributeError,ArithmeticError,RecursionError) as exc:
+        return None,{"status":"generator_error","reason":str(exc)[:400],"validation":"not_run"}
+    cases=report.pop("cases")
+    report.update(status="generated" if cases else "generator_error",
+                  produced=len(cases),unique=len(cases),returned=len(cases),
+                  truncated=len(cases)<count,source="validator_contract")
+    if not cases:
+        report["reason"]="no input constructed within contract and generation limits"
+        return None,report
+    return cases,report
