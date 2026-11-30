@@ -101,6 +101,14 @@ class ExternalSession(Session):
             if not isinstance(value,str) or not 1<=len(value)<=24000:
                 raise ToolInputError("invalid judge code length")
             scripts[key]=source({"language":"python","code":value})
+        if getattr(self,"local_gpu",False) and scripts!=previous and any(
+                exportable_candidate(row) for solution in self.task.solutions
+                for row in candidate_rows(self.store,self.task,solution,latest_only=True)):
+            # Local repair is useful before a provisional result is found.
+            # Do not silently leave already-exported candidates under a new
+            # judge revision. A separate revision/recheck transaction is needed.
+            return dict(status="judge_rejected",
+                        reason="provisional results already exist; changing the judge requires independent revalidation")
         if "oracle2" in scripts and "oracle" not in scripts:
             raise ToolInputError("oracle2 requires oracle")
         if "oracle2" in scripts and scripts["oracle2"]==scripts["oracle"]:

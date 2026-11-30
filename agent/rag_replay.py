@@ -5,6 +5,7 @@ Source task and hack IDs are retained for every proposed input.
 """
 import argparse
 import collections
+from concurrent.futures import ThreadPoolExecutor
 import json
 import sqlite3
 import time
@@ -168,10 +169,12 @@ def select(records,samples,validate,method,limit=24):
 
 _SEARCHER=None
 _CACHE=collections.OrderedDict()
+# SQLite connection, embedder and cache all belong to one retrieval thread.
+_RETRIEVAL=ThreadPoolExecutor(max_workers=1,thread_name_prefix="rag-retrieval")
 
 
-def retrieved_for(statement,top_k=10,per_task=40):
-    """Reuse retrieval per statement, without sharing judged results."""
+def _retrieve_owned(statement,top_k=10,per_task=40):
+    """Called only on the dedicated retrieval thread."""
     global _SEARCHER
     key=(statement,top_k,per_task)
     if key not in _CACHE:
@@ -182,6 +185,16 @@ def retrieved_for(statement,top_k=10,per_task=40):
             _CACHE.popitem(last=False)
     _CACHE.move_to_end(key)
     return _CACHE[key]
+
+
+def prefetch(statement,top_k=10,per_task=40):
+    """Queue retrieval without occupying a CPU judge worker."""
+    return _RETRIEVAL.submit(_retrieve_owned,statement,top_k,per_task)
+
+
+def retrieved_for(statement,top_k=10,per_task=40):
+    """All callers share one serialized retrieval owner, not one SQLite thread."""
+    return prefetch(statement,top_k,per_task).result()
 
 
 def plausible_layout(text,samples):

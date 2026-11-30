@@ -3,12 +3,15 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event, Lock
+from concurrent.futures import ThreadPoolExecutor
+import collections
+import sqlite3
 import time
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from agent.local_gpu import TokenAccounting, LocalModel, TaskLane, run
+from agent.local_gpu import TokenAccounting, LocalModel, TaskLane, run, specialized_request
 from agent.external import ExternalSession
 from evaluation.external import load_manifest, check_external
 
@@ -88,6 +91,90 @@ class LocalGpuTests(unittest.TestCase):
             self.assertEqual(r["status"],"queued",r)
             self.assertEqual(r["checked"],0)
             self.assertEqual(proposals[0]["schedule"],[{"mode":"structured"}])
+
+    def test_exhaustive_cursor_starts_at_zero_and_covers_small_domain(self):
+        from agent import bench
+        from evaluation.storage import RunStore
+        with TemporaryDirectory() as d:
+            root=Path(d)/"run"
+            task=fixture(d,supplied=True)["1"]
+            lane=TaskLane(root,task,dict(bench.DEFAULTS,local_gpu=True),
+                          TokenAccounting(root/"usage.jsonl"),RunStore(root),
+                          time.monotonic()+10,Event(),lambda _:None)
+            lane.contract=SPEC
+            values=[]
+            def collect(runner,cases,label):
+                values.extend(cases)
+                return {"checked":len(cases),"counts":{"valid":len(cases)}}
+            with patch.object(lane,"choose_mode",return_value="exhaustive"),patch.object(lane,"_batch",side_effect=collect):
+                self.assertEqual(lane.modes["exhaustive"]["seed"],0)
+                self.assertTrue(lane.contract_step(None))
+                self.assertTrue(lane.contract_step(None))
+                self.assertEqual(values,[f"{i}\n" for i in range(1,6)])
+                self.assertTrue(lane.modes["exhaustive"]["exhausted"])
+
+    def test_specialized_response_is_queued(self):
+        from agent import bench
+        with TemporaryDirectory() as d:
+            root=Path(d)/"run"
+            task=fixture(d)["1"]
+            calls=[]
+            code="def generate(seed,count): return ['5\\n']*count"
+            backend=SimpleNamespace(request=lambda *a,**kw:reply({"generator":code,"profiles":[{"mode":"structured"}]}))
+            cpu=SimpleNamespace(submit=lambda *a:calls.append(a) or True)
+            self.assertTrue(specialized_request(root,task,"1-1",SPEC,{},backend,
+                            TokenAccounting(root/"usage.jsonl"),dict(bench.DEFAULTS,local_gpu=True),
+                            time.monotonic()+10,512,cpu))
+            self.assertEqual(calls[0][2]["source"],code)
+            self.assertEqual(calls[0][2]["schedule"],[{"mode":"structured"}])
+
+    def test_rag_connection_has_one_thread_owner(self):
+        from agent import rag_replay
+        connections=[]
+        class Searcher:
+            def __init__(self):
+                self.db=sqlite3.connect(":memory:")
+                connections.append(self.db)
+        def historical(searcher,statement,*args):
+            return [searcher.db.execute("SELECT 1").fetchone()[0],statement],[]
+        with ThreadPoolExecutor(max_workers=1) as owner:
+            with patch.object(rag_replay,"_RETRIEVAL",owner),patch.object(rag_replay,"_SEARCHER",None),patch.object(rag_replay,"_CACHE",collections.OrderedDict()),patch.object(rag_replay,"CountertestSearch",Searcher),patch.object(rag_replay,"historical",historical):
+                with ThreadPoolExecutor(max_workers=3) as callers:
+                    results=list(callers.map(rag_replay.retrieved_for,["a","b","c","a"]))
+                self.assertEqual(results,[([1,x],[]) for x in ["a","b","c","a"]])
+                self.assertEqual(len(connections),1)
+                owner.submit(connections[0].close).result()
+
+    def test_judge_repair_does_not_invalidate_exported_candidate_silently(self):
+        with TemporaryDirectory() as d:
+            task=fixture(d)["1"]
+            session=ExternalSession(Path(d)/"run","1-1",task=task)
+            session.local_gpu=True
+            with patch("agent.external.candidate_rows",return_value=[{
+                    "status":"candidate","verdict":"WA",
+                    "evidence":{"reproduced":True,"validity":"provisional_validator"}}]), \
+                 patch("agent.external.verify_scripts") as smoke:
+                result=session.call("install_judge",{"validator":VALIDATOR})
+            self.assertEqual(result["status"],"judge_rejected")
+            self.assertIn("revalidation",result["reason"])
+            smoke.assert_not_called()
+
+    def test_local_prompt_retains_contract_and_repair(self):
+        from agent.loop import messages
+        with TemporaryDirectory() as d:
+            task=fixture(d)["1"]
+            session=ExternalSession(Path(d)/"run","1-1",task=task)
+            session.local_gpu=True
+            session.compact_tools=True
+            session.benchmark_context={"validator_contract":SPEC,"sibling_search":["noise"]*300,
+                                       "cpu_progress":{"remaining":1,"modes":{"random":{"checked":20,"valid":18}}}}
+            result=messages(session,allow_rag=False,allow_coverage=False)
+            body=json.loads(result[1]["content"])
+            self.assertEqual(body["problem"],session.problem)
+            self.assertIn("install_judge",body["tools"])
+            self.assertEqual(body["task_progress"]["validator_contract"],SPEC)
+            self.assertEqual(body["task_progress"]["cpu_progress"]["mode_counts"]["random"]["valid"],18)
+            self.assertNotIn("sibling_search",body["task_progress"])
 
     def test_real_docker_and_overlap_with_injected_model(self):
         with TemporaryDirectory() as d:

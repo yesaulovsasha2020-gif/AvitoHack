@@ -21,6 +21,7 @@ class TokenAccounting:
     """Track real usage, with no total/input/output/task token quota."""
     def __init__(self, path):
         self.path = Path(path)
+        self.path.parent.mkdir(parents=True,exist_ok=True)
         self.rows = {}
 
     def _log(self, row):
@@ -155,12 +156,14 @@ class TaskLane:
         self.lock=Lock()
         self.snapshot={}
         self.samples_cursor=0
+        self.bootstrap_revision=object()
+        self.rag_future=None
         self.validator_ready=False
         self.revision=None
         self.rag_phase=0
         self.contract=None
         self.modes={m:{"batches":0,"checked":0,"valid":0,"invalid":0,
-                      "duplicate":0,"seconds":0.0,"seed":i*100003,"empty":0}
+                      "duplicate":0,"seconds":0.0,"seed":0 if m=="exhaustive" else i*100003,"empty":0}
                     for i,m in enumerate(self.MODES)}
         self.turn=0
         self.error=None
@@ -184,6 +187,7 @@ class TaskLane:
               "specialized_issue":registry.get("last_issue"),
               "rag_phase":self.rag_phase,"specialized_active":sum(not p.get("stopped") for p in ctx.state["profiles"].values()),
               "specialized_sources":len(ctx.state["sources"]),"queued":self.inbox.qsize(),
+              "specialized_queued":len(ctx.state.get("queued",[])),
               "specialized_checks":ctx.state["attempted"],"specialized_counts":dict(ctx.state["counts"]),
               "modes":{k:dict(v) for k,v in self.modes.items()},"error":self.error}
         with self.lock:
@@ -214,7 +218,7 @@ class TaskLane:
     def choose_mode(self):
         # Explore every family, then favor legal, novel, cheap cases. Keep
         # a nonzero exploration share; no hit alone never retires a family.
-        available=[(k,v) for k,v in self.modes.items() if v["empty"]<3]
+        available=[(k,v) for k,v in self.modes.items() if v["empty"]<3 and not v.get("exhausted")]
         if not available:
             return None
         untried=[k for k,v in available if v["batches"]==0]
@@ -242,6 +246,8 @@ class TaskLane:
         row["batches"]+=1
         if not cases:
             row["empty"]+=1
+            if mode=="exhaustive":
+                row["exhausted"]=True
             row["seconds"]+=time.monotonic()-start
             return False
         if self.ctx.cancel.is_set() or time.monotonic()>=self.ctx.deadline:
@@ -253,7 +259,13 @@ class TaskLane:
         for key in ("valid","invalid","duplicate"):
             row[key]+=counts.get(key,0)
         row["seconds"]+=time.monotonic()-start
-        row["empty"]=0 if counts.get("valid") else row["empty"]+1
+        if mode=="exhaustive":
+            row["empty"]=0
+            domain=info.get("domain_size")
+            if isinstance(domain,str) and domain.isdecimal() and row["seed"]>=int(domain):
+                row["exhausted"]=True
+        else:
+            row["empty"]=0 if counts.get("valid") else row["empty"]+1
         return bool(checked)
 
     def step(self):
@@ -277,21 +289,44 @@ class TaskLane:
             return False
         revision=runner.state.get("judge_revision")
         if self.revision!=revision or self.turn==0:
-            if self.revision is not None and self.revision!=revision:
+            if self.revision!=revision:
                 self.rag_phase=0
-                for row in self.modes.values():
+                for mode,row in self.modes.items():
                     row["empty"]=0
+                    if mode=="exhaustive":
+                        row["seed"]=0
+                        row.pop("exhausted",None)
+                for profile in ctx.state["profiles"].values():
+                    if profile.get("stopped") in ("invalid_or_error","no_valid_progress","duplicate_only","low_valid_yield"):
+                        profile["stopped"]=None
+                        profile["window"]=[]
+                        profile["smoke"]=0
+                ctx.save()
             self.revision=revision
             self.contract=load_contract(ctx.root,ctx.task)
         self.drain()
         self.turn+=1
-        if ctx.cfg.get("rag") and self.rag_phase<2 and self.turn%3!=0:
+        if self.bootstrap_revision!=revision:
+            self.bootstrap_revision=revision
+            prev=runner.benchmark_stage
+            runner.benchmark_stage="background:bootstrap"
+            try:
+                result=runner.call("neighbor_search",{"limit":24},origin="auto")
+                ctx._record_event("local_bootstrap",result={k:result.get(k) for k in ("status","checked","counts","reason")})
+            finally:
+                runner.benchmark_stage=prev
+            return True
+        if ctx.cfg.get("rag") and self.rag_future is None:
+            from .rag_replay import prefetch
+            self.rag_future=prefetch(ctx.task.statement)
+        if (ctx.cfg.get("rag") and self.rag_future is not None and self.rag_future.done()
+                and self.rag_phase<4 and self.turn%3!=0):
             phase=self.rag_phase
             self.rag_phase+=1
             prev=runner.benchmark_stage
             runner.benchmark_stage="background:rag"
             try:
-                result=runner.call("rag_replay",{"limit":16,"method":"adapted" if phase==0 else "mutated",
+                result=runner.call("rag_replay",{"limit":16,"method":"adapted" if phase%2==0 else "mutated",
                                                  "stop_on_hit":False},origin="auto")
                 ctx._record_event("local_rag",phase=phase,result={k:result.get(k) for k in ("status","checked","counts","reason")})
             finally:
@@ -390,7 +425,7 @@ def specialized_request(root,task,sid,contract,snapshot,model,quota,cfg,deadline
     try:
         if finish=="length" or not content:
             raise ValueError("incomplete generator response")
-        raw=decode_object(content)
+        raw,repairs=decode_object(content)
         check_depth(raw)
         source=raw.get("generator")
         if not isinstance(source,str) or not 1<=len(source)<=MAX_CODE:
@@ -461,13 +496,14 @@ def run(root,tasks,*,seconds=3600,workers=3,backend=None,rag=True,max_tokens=409
     factory_at={}
     blocked=set()
     factory_requests=Counter()
+    consecutive_model_errors=0
     main_stop=Event()
     try:
         cpu=CpuPool(root,tasks,cfg,quota,store,deadline,workers,notify)
         with Sandbox() as main_pool, local_worker(main_pool,main_stop,deadline):
             # Early preparation pass: CPU lanes can work immediately after
             # each validator is installed while GPU prepares the next one.
-            setup_end=min(deadline,start+seconds*.28)
+            setup_end=min(deadline,start+seconds*.18)
             for i,(pid,task) in enumerate(tasks.items()):
                 if time.monotonic()>=setup_end:
                     break
@@ -506,8 +542,17 @@ def run(root,tasks,*,seconds=3600,workers=3,backend=None,rag=True,max_tokens=409
                 session.adaptive_enabled=True
                 session.background_submit=lambda p,pid=pid,sid=sid:cpu.submit(pid,sid,p)
                 session.tools.pop("stress_test",None)
-                if ready:
+                checker_ready=("checker" in task.supplied or "checker" in session.generated
+                               or task.judge["comparison"]=="tokens" or session.generated.get("comparison")=="tokens")
+                trusted_validator="validator" in task.supplied
+                if trusted_validator and checker_ready:
                     session.tools.pop("install_judge",None)
+                else:
+                    session.tools["install_judge"]=(
+                        'Repair provisional judge metadata only: {"validator_spec":{...},'
+                        '"validator":"Python source","checker":"Python semantic checker",'
+                        '"comparison":"tokens or unknown"}. Use one validator format, only include changed fields. '
+                        'Never replace supplied components. Repair only a concrete missing guarantee or checker.')
                 session.state.update(auto_neighbors=True,auto_rag=True,auto_rag_replay=True)
                 snap=cpu.snapshot(pid)
                 state=bench.read_state(root,pid)
@@ -519,7 +564,7 @@ def run(root,tasks,*,seconds=3600,workers=3,backend=None,rag=True,max_tokens=409
                 # An optional factory occupies the same GPU stream. Only
                 # request one when the task has seen a targeted round and
                 # currently has no runnable/queued specialized profile.
-                active=snap.get("specialized_active",0)+snap.get("queued",0)
+                active=snap.get("specialized_active",0)+snap.get("queued",0)+snap.get("specialized_queued",0)
                 if (ready and calls[pid]>0 and not active
                         and len(bench.remaining(root,task,cfg,store))>=2
                         and time.monotonic()-factory_at.get(pid,-1e9)>120
@@ -546,9 +591,15 @@ def run(root,tasks,*,seconds=3600,workers=3,backend=None,rag=True,max_tokens=409
                 trace_append(root/"local-events.jsonl",{"task":pid,"solution":sid,
                              "event":"model_round","status":status["status"]})
                 if status["status"]=="api_error":
-                    result["stop_reason"]="local_model_error"
-                    notify("Local model request failed; CPU lanes remain independent")
-                    break
+                    consecutive_model_errors+=1
+                    notify("Local model request failed; rotating to another task")
+                    if consecutive_model_errors>=3:
+                        result["stop_reason"]="local_model_error"
+                        notify("Three consecutive model errors; CPU lanes continue")
+                        break
+                    main_stop.wait(min(2,max(0,deadline-time.monotonic())))
+                else:
+                    consecutive_model_errors=0
             # If the GPU is done, let active CPU lanes use the remaining search
             # window. Never join at individual task boundaries.
             while cpu and time.monotonic()<deadline and any(bench.remaining(root,t,cfg,store) for t in tasks.values()):

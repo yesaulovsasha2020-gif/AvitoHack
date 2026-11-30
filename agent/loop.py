@@ -104,10 +104,32 @@ def messages(session,feedback=None,*,allow_rag=True,allow_coverage=True,allow_di
         content["protocol_feedback"]=str(feedback)[:500]
     system=SYSTEM
     if getattr(session,"local_gpu",False):
-        system += ("\nLocal GPU mode: generate_and_test submits a reusable generator to independent CPU "
-                   "workers; its queued status is NOT a checked result. Consult the next task_progress "
-                   "snapshot for measured results. Prefer a small direct try_tests batch for immediate "
-                   "feedback. Do not repeat queued generators. Follow the validator contract and statement.")
+        # Keep the complete problem/source, exact protocol, pending evidence
+        # and latest concrete feedback. Remove expensive advisory layers.
+        tools={k:v for k,v in tools.items() if k in
+               {"try_tests","generate_and_test","install_judge","get_artifact","history"}}
+        content["tools"]=tools
+        content["output_contract"]=contract(tools)
+        for key in ("strategy_memory","search_procedures","math_hints","stress_hint",
+                    "last_test_plan","strategy_change_required","failed_hypotheses"):
+            content.pop(key,None)
+        progress=content.get("task_progress",{})
+        compact={k:progress[k] for k in ("validator_contract","generator_policy",
+                 "remaining_count","pending_contest_observations","prior_target_result") if k in progress}
+        cpu=progress.get("cpu_progress",{})
+        compact["cpu_progress"]={k:cpu[k] for k in ("remaining","validator_ready","specialized_active",
+                 "specialized_issue","specialized_profiles","specialized_counts","queued") if k in cpu}
+        compact["cpu_progress"]["mode_counts"]={k:{x:r.get(x,0) for x in ("checked","valid","invalid","duplicate")}
+                 for k,r in cpu.get("modes",{}).items()}
+        content["task_progress"]=compact
+        content["budget"]={k:v for k,v in content["budget"].items() if k in ("tests_left","calls_left","seconds_left")}
+        system=("You test programming-contest solutions against an independently supplied reference. "
+                "Return exactly one JSON action using the supplied output_contract. Read the full statement "
+                "and target source. Respect input constraints. Prefer one to three complete legal inputs "
+                "for try_tests, or a short reusable generator using generate_and_test. A queued generator "
+                "has not been checked; CPU workers run it independently. Do not repeat tested inputs or "
+                "queued generators. Never invent expected outputs or replace supplied judge components. "
+                "Only repair a provisional validator/checker when you can identify a concrete defect.")
     if getattr(session,"role",None)=="quick":
         system += "\nQuick-search role: propose a distinct boundary/structured family or a short parameterized generator. Use current results; avoid repeating tested families. If primary_solution_id matches your target, choose a complementary family. All offered tools remain available."
     if context["problem"].get("judge_mode")=="external":

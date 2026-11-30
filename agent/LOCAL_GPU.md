@@ -85,3 +85,38 @@ PYTHONPATH=tests:. .venv/bin/python -m unittest test_local_gpu -v
 
 The integration test uses an injected model and actual Docker evaluation,
 and checks that CPU work on one task overlaps preparation of the next task.
+
+
+## Local controller reliability improvements
+
+The main branch incorporates the critical and high-priority fixes tested
+on avitohack-experiment:
+
+- One dedicated retrieval thread owns the SQLite connection, embedder and
+  retrieval cache. CPU workers may prefetch without blocking on inference.
+- Sample-neighbor bootstrap runs once per judge revision, before broader
+  search. RAG can replay up to four batches rather than only two.
+- Contract exhaustive enumeration starts at rank zero and has an independent
+  cursor and exhaustion flag. Duplicate initial ranks do not stop enumeration.
+- Local generators no longer retire simply after a fixed count of valid
+  no-hit cases. Bad yield/duplicates/errors can still stop a profile.
+  Six active sources are permitted; finite legacy families have a larger cap.
+- Specialized-generator JSON responses are unpacked correctly and can enter
+  the CPU queue. Pending sources count against additional factory requests.
+- The local 4B prompt retains complete task/source, constraint contract,
+  compact CPU statistics and recent concrete evidence; advisory strategy
+  layers and unrelated tools are removed. Legacy prompts are unchanged.
+- Initial judge preparation has an 18% wall-time target (about 10m48s in an
+  hour). Small repair slices no longer inherit the full global cleanup reserve.
+  Missing provisional judge components can be repaired in later rounds.
+- Changing a judge after exportable provisional results exist is refused in
+  the local targeted path; automated revision/revalidation transactions are
+  not implemented. Generated evidence is still provisional.
+- Model errors rotate to another task; three consecutive errors stop GPU
+  requests while CPU work can continue.
+
+The mode does not change model server settings or assume full GPU offload.
+Experimental priority-queue and elapsed-time scheduling remain on the experiment branch.
+It does not introduce concurrent judging of the same task, unrestricted
+generator registries, or a new checker trust model. The real one-hour score
+and throughput still need measurement.

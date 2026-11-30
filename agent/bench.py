@@ -569,8 +569,9 @@ def setup(root,task,cfg,state,quota,request,deadline,notify=print,*,parallel=Non
         if not remaining(root,task,cfg):
             break
         repair_validator = closed and state["setup_rounds"] > 0
+        repair_reserve=min(10,cfg["finalize_seconds"]) if cfg.get("local_gpu") else cfg["finalize_seconds"]
         if repair_validator and (not state.get("repair_rejected_validator")
-                                 or deadline-time.monotonic() <= cfg["finalize_seconds"]):
+                                 or deadline-time.monotonic() <= repair_reserve):
             break
         if state.get("setup_api_error",{}).get("retry_at",0)>time.time():
             return "api_error" if state["setup_api_error"].get("status_code")==429 else ("setup_deferred" if closed else "api_error")

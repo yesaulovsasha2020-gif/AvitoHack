@@ -31,9 +31,9 @@ class ParallelTask:
         self._lane=None;self._stress_owner=False
         self.adaptive=cfg.get('adaptive_search',True)
         self.deep=bool(self.adaptive and cfg.get('background_llm_percent',0))
-        self.source_limit=12 if self.deep else adaptive.MAX_ACTIVE_SOURCES
+        self.source_limit=6 if cfg.get("local_gpu") else 12 if self.deep else adaptive.MAX_ACTIVE_SOURCES
         self.queue_limit=8 if self.deep else adaptive.MAX_QUEUED_SOURCES
-        self.finite_limit=512 if self.deep else adaptive.FINITE_LIMIT
+        self.finite_limit=512 if self.deep or cfg.get("local_gpu") else adaptive.FINITE_LIMIT
         if self.adaptive:
             for k,v in (('source_meta',{}),('retired',{}),('queued',[]),('finite_families',{}),
                         ('finite_attempted',0),('refresh_requests',0),('last_refresh_at',0),
@@ -418,10 +418,11 @@ class ParallelTask:
                     family['stopped']='invalid_or_error'
                 elif checked:
                     family['smoke']=min(2,family['smoke']+1)
-                    family['stopped']=(adaptive.contest_stop(family) if closed else
+                    family['stopped']=(adaptive.deep_stop_reason(family) if self.cfg.get("local_gpu") else
+                                       adaptive.contest_stop(family) if closed else
                                        adaptive.deep_stop_reason(family) if self.deep else adaptive.stop_reason(family))
                 related=[p for p in self.state['profiles'].values() if p['source']==family['source']]
-                if not self.deep and adaptive.source_stopped(progress,related):
+                if not self.deep and not self.cfg.get("local_gpu") and adaptive.source_stopped(progress,related):
                     for row in related:
                         if not row.get('stopped'):row['stopped']='source_stagnation'
                 if invalid or result['status'] in ('tool_error','invalid_tool_call'):
