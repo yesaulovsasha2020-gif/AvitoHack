@@ -66,8 +66,28 @@ class ExternalSession(Session):
         return rev
 
     def _install(self,args):
-        if not args or set(args)-{"validator","oracle","oracle2","checker","comparison"}:
+        if not args or set(args)-{"validator","validator_spec","oracle","oracle2","checker","comparison"}:
             raise ToolInputError("invalid judge arguments")
+        args=dict(args)
+        contract=None
+        invalid_examples=[]
+        if "validator_spec" in args:
+            if "validator" in args:
+                raise ToolInputError("provide either validator_spec or validator, not both")
+            if "validator" in self.task.supplied:
+                raise ToolInputError("cannot replace a supplied validator")
+            from .constraint_validator import build_validator
+            try:
+                code,contract=build_validator(args.pop("validator_spec"),self.task.statement,
+                                             [x["stdin"] for x in self.task.samples])
+            except (ValueError,TypeError,KeyError,AttributeError,SyntaxError,RecursionError) as exc:
+                return dict(status="judge_rejected",reason=str(exc)[:800],constraint_spec_failed=True)
+            args["validator"]=code
+            # One explicit malformed-layout control, in the existing isolated judge.
+            if self.task.samples:
+                sample=self.task.samples[0]["stdin"]
+                if len(sample.encode("utf-8"))<3999900:
+                    invalid_examples.append(sample.rstrip("\n")+"\nINVALID_EXTRA_RECORD\n")
         previous=self.generated
         scripts=dict(previous)
         for key,value in args.items():
@@ -88,7 +108,8 @@ class ExternalSession(Session):
         comparison="tokens" if self.task.judge["comparison"]=="tokens" else scripts.get("comparison","unknown")
         checks=verify_scripts(self.task,scripts,comparison,
                               check_supplied_comparison=getattr(self,"closed_contest",False)
-                              and args.get("comparison")=="tokens" and self.task.judge["comparison"]!="tokens")
+                              and args.get("comparison")=="tokens" and self.task.judge["comparison"]!="tokens",
+                              **({"invalid_examples":invalid_examples} if invalid_examples else {}))
         rejected=[]
         if checks["status"]=="failed_samples":
             failed={row["script"] for row in checks["checks"] if not row["passed"]}
@@ -103,6 +124,14 @@ class ExternalSession(Session):
             accepted=[row for row in checks["checks"] if row["script"] not in failed]
             checks={"status":"passed_samples" if accepted else "unavailable","checks":accepted,
                     "rejected_checks":[row for row in checks["checks"] if row["script"] in failed]}
+        # Bind the advisory contract to the exact installed validator source.
+        # A failed or replaced validator can never expose its stale contract.
+        if contract is not None and "validator" not in rejected and scripts.get("validator",{}).get("code")==args["validator"]:
+            from .constraint_validator import contract_path, _digest_text
+            contract["validator_sha256"]=_digest_text(args["validator"])
+            contract["sample_check"]=checks["status"]
+            atomic_bytes(contract_path(self.judge_folder,args["validator"]),
+                         dump(contract).encode("utf-8"))
         rev=self.save_revision(scripts)
         self.state["judge_revision"]=rev
         self.state["judge_sample_check"]=checks["status"]

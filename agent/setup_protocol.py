@@ -97,12 +97,15 @@ def parse_setup(content,*,generator_only=False,judge_fields=None):
             if item.strip().casefold() in {"python source","python code","...","<python source>"}:
                 raise ValueError(key+" contains a placeholder; provide actual executable Python, not the label")
             value[key]=item
+    if "validator_spec" in value:
+        if not isinstance(value["validator_spec"],dict):
+            raise ValueError("validator_spec must be a JSON object")
     if "profiles" in value:
         from .generator import profiles
         value["profiles"]=profiles(value["profiles"])
         if "generator" not in value:
             raise ValueError("profiles require generator source")
-    if set(value)-{"generator","profiles","inputs","validator","checker","comparison"}:
+    if set(value)-{"generator","profiles","inputs","validator","validator_spec","checker","comparison"}:
         raise ValueError("unexpected setup fields; use generator for code or inputs for ready tests")
     if "inputs" in value:
         value["inputs"]=input_list(value["inputs"])

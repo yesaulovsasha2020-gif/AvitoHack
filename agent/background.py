@@ -106,6 +106,10 @@ def messages(ctx):
              "next_family":min(adaptive.DEEP_WEIGHTS,
                  key=lambda mode:(coverage.get(mode,{}).get("profiles",0)/adaptive.DEEP_WEIGHTS[mode],
                                   -adaptive.DEEP_WEIGHTS[mode]))}
+    from .constraint_validator import load_contract
+    contract=load_contract(ctx.root,ctx.task)
+    if contract:
+        payload["validator_contract"]=contract
     if n and residual:
         target=residual[(n-1)%len(residual)]
         payload["focus"]={"id":target["id"],"language":target["language"],

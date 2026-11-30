@@ -180,3 +180,7 @@ In adaptive parallel benchmarks a model-written source that produces at least on
 When benchmark RAG guidance offers a historical `source_id`, a model may add `rag_source_id` to `generate_and_test` or `try_tests` if it actually adapted that historical idea. The ID is resolved against the task's persisted hint list; it does not grant validity or trust. The exact historical and proposed inputs remain in the corpus. Accepted generator metadata and adaptive-pool author information retain that source for later stress/replay. Do not tag an unrelated generator just to obtain RAG credit. See BENCHMARK.md for the reporting distinctions.
 
 In adaptive parallel mode, `replay_sizes` requests are folded into the same bounded profile pool, rather than starting an additional automatic replay loop.
+
+## Declarative validator contract
+
+See [VALIDATOR_ENGINE.md](VALIDATOR_ENGINE.md). New external benchmark plans request a declarative validator first when no validator is supplied. Subsequent generator preparation may receive its advisory constraint contract; the installed validator and existing isolated judge remain authoritative for provisional input validation.

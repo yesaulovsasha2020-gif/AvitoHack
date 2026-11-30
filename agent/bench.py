@@ -36,7 +36,7 @@ DEFAULTS=dict(task_output=TASK_OUTPUT_DEFAULT,task_input=TASK_INPUT_DEFAULT,task
               solution_output=6000,setup_rounds=2,first_rounds=1,max_rounds=6,
               max_tokens=1600,random_tests=128,batch=32,bootstrap_tests=24,
               rag_tests=24,auto_seconds=180,max_tests=192,max_calls=40,
-              max_time=240,parallel_search=False,parallel_llms=2,task_seconds=360,finalize_seconds=30,background_tests=5000,background_batch=4,rag=True,coverage=True,diagnostics=True,json_mode=True,compact_tools=False,stop_on_candidate=True,shared_triage=True,adaptive_search=True,rag_guidance=True,structural_search=False,performance_search=False,smart_controller=False,task_schedule="auto",background_llm_percent=0,checker_workers=1)
+              max_time=240,parallel_search=False,parallel_llms=2,task_seconds=360,finalize_seconds=30,background_tests=5000,background_batch=4,rag=True,coverage=True,diagnostics=True,json_mode=True,compact_tools=False,stop_on_candidate=True,shared_triage=True,adaptive_search=True,rag_guidance=True,structural_search=False,performance_search=False,smart_controller=False,task_schedule="auto",background_llm_percent=0,checker_workers=1,constraint_validator=True)
 
 STRESS_TOOL=REUSE_TOOL
 _contest_worker=ContextVar("benchmark_contest_worker",default=None)
@@ -601,6 +601,10 @@ def setup(root,task,cfg,state,quota,request,deadline,notify=print,*,parallel=Non
                 event(root,pid,"generator_setup_skipped",reason=reason)
         if not (need_validator or need_generator or need_comparison):
             break
+        # Old saved plans without the flag keep the legacy behavior. A failed
+        # declarative attempt falls back to the existing Python setup path.
+        use_spec=bool(need_validator and cfg.get("constraint_validator",False)
+                      and not state.get("constraint_spec_attempted"))
         msgs=setup_prompt(task,s,need_validator,need_generator,need_comparison,state.get("setup_feedback"))
         if closed:
             msgs[0]["content"]=(
@@ -619,6 +623,34 @@ def setup(root,task,cfg,state,quota,request,deadline,notify=print,*,parallel=Non
                 "ACCEPT or REJECT. If a generator is requested, provide a Python 'generator' defining "
                 "generate(seed,count) returning complete stdin strings. Omit components you cannot implement. "
                 "Do not include an oracle, ready inputs, explanations, or markdown.")
+        if use_spec:
+            from .constraint_validator import setup_spec_instructions, compact_evidence
+            if closed:
+                msgs[0]["content"]=(
+                    "Prepare judge metadata for ONE unseen programming contest task. "
+                    "Return one compact JSON object; include only requested components. "
+                    "The organizer reference is already installed. Do not generate an oracle. "
+                    "For requested comparison choose tokens for unique exact token output, unknown otherwise. "
+                    "For semantic output, optionally provide checker Python reading JSON "
+                    "{stdin,actual,expected}, printing ACCEPT or REJECT. "
+                    "If a generator is requested, define generate(seed,count) returning complete valid stdin strings. "
+                    "Omit components you cannot implement. No markdown or explanations. ")
+            else:
+                msgs[0]["content"]=msgs[0]["content"].replace(
+                    "For a requested validator provide Python reading stdin and printing VALID or INVALID. ", "")
+            msgs[0]["content"] += "\n" + setup_spec_instructions()
+            payload=json.loads(msgs[1]["content"])
+            payload["requested"]["validator"]=False
+            payload["requested"]["validator_spec"]=True
+            payload["validator_static_evidence"]=compact_evidence(task.statement,task_samples(task))
+            msgs[1]["content"]=dump(payload)
+        if need_generator:
+            from .constraint_validator import load_contract
+            contract=load_contract(root,task)
+            if contract:
+                payload=json.loads(msgs[1]["content"])
+                payload["validator_contract"]=contract
+                msgs[1]["content"]=dump(payload)
         sq=quota_for(root,pid,cfg,quota,"setup")
         try:
             key,cap=sq.reserve(msgs,min(4096,cfg["setup_output"]))
@@ -646,6 +678,8 @@ def setup(root,task,cfg,state,quota,request,deadline,notify=print,*,parallel=Non
         usage=getattr(response,"usage",None)
         sq.settle(key,usage)
         state["setup_rounds"]=next_round
+        if use_spec:
+            state["constraint_spec_attempted"]=True
         if adaptive_setup and need_generator and not (need_validator or need_comparison):
             state["optional_generator_attempts"]=state.get("optional_generator_attempts",0)+1
         state.pop("setup_api_error",None)
@@ -668,13 +702,16 @@ def setup(root,task,cfg,state,quota,request,deadline,notify=print,*,parallel=Non
             fields=set()
             if need_validator:
                 fields.add("validator")
+                if use_spec: fields.add("validator_spec")
             if need_comparison:
                 fields.update(("checker","comparison"))
             value=parse_setup(content,generator_only=need_generator and not fields,
                               judge_fields=fields if closed and not need_generator else None)
 
             judge_args={}
-            if need_validator and "validator" in value:
+            if need_validator and use_spec and "validator_spec" in value:
+                judge_args["validator_spec"]=value["validator_spec"]
+            elif need_validator and "validator" in value:
                 judge_args["validator"]=value["validator"]
             if need_comparison:
                 for k in ("comparison","checker"):
@@ -685,12 +722,26 @@ def setup(root,task,cfg,state,quota,request,deadline,notify=print,*,parallel=Non
                 feedback["comparison_error"]="comparison field must be 'tokens' or 'unknown'"
             if judge_args:
                 feedback["judge"]=s.call("install_judge",judge_args,origin="model")
+                if "validator_spec" in judge_args and feedback["judge"].get("constraint_spec_failed"):
+                    # Preserve usable comparison/checker metadata even if the spec
+                    # cannot be represented. Never install a weakened validator.
+                    other={k:v for k,v in judge_args.items() if k!="validator_spec"}
+                    if other:
+                        feedback["comparison_install"]=s.call("install_judge",other,origin="model")
+                    feedback["next_action"]="Declarative validator rejected: "+str(feedback["judge"].get("reason",""))[:800]+". Return the existing Python validator format instead."
+
             if value.get("inputs"):
                 feedback["ready_inputs"]=ready_inputs(root,task,s,value["inputs"])
             if need_generator and "generator" in value:
                 feedback["generator"]=install_generator(root,task,s,value["generator"],value.get("profiles"))
                 event(root,pid,"install_generator",origin="model",result=feedback["generator"])
             missing=[name for name,needed in (("generator",need_generator),("validator",need_validator)) if needed and not value.get(name)]
+            if use_spec and need_validator and "validator_spec" in value:
+                installed=feedback.get("judge",{})
+                if installed.get("status")=="judge_installed" and "validator" in installed.get("installed",[]) and "validator" not in installed.get("rejected",[]):
+                    missing=[x for x in missing if x!="validator"]
+                elif "validator" not in missing:
+                    missing.append("validator")
             if missing:
                 feedback["missing_required_fields"]=missing
                 if "generator" in missing and "inputs" in value:
@@ -706,7 +757,9 @@ def setup(root,task,cfg,state,quota,request,deadline,notify=print,*,parallel=Non
                            and not row.get("passed")), None)
             state["repair_rejected_validator"]=bool(rejected or (need_validator and
                 ("error" in feedback or "validator" in feedback.get("missing_required_fields", []))))
-            if rejected:
+            if rejected and rejected.get("kind")=="negative":
+                feedback["next_action"]="Validator failed the malformed-input smoke check. Return a corrected Python validator which rejects the extra record."
+            elif rejected:
                 feedback["next_action"]=(f"Official input example {rejected['sample']} failed validator smoke. "
                                          "It must print VALID regardless of the expected solution output. "
                                          "Return a corrected compact input validator.")
@@ -1673,6 +1726,7 @@ def cli(argv=None):
             a.add_argument("--closed-contest",action="store_true",
                            help="use the external judge without requiring validators; add --checker-workers 2 for independent stress")
             a.add_argument("--smart-controller",action="store_true")
+            a.add_argument("--legacy-validator",action="store_true",help="use the original generated Python validator setup instead of the declarative engine")
             a.add_argument("--structural-search",action="store_true")
             a.add_argument("--performance-search",action="store_true")
             a.add_argument("--no-rag",action="store_true")
@@ -1719,6 +1773,7 @@ def cli(argv=None):
         opts={k:getattr(a,k) for k,v in DEFAULTS.items() if type(v) is int}
         opts.update(rag=not a.no_rag,coverage=not a.no_coverage,diagnostics=not a.no_diagnostics,
                     json_mode=not a.text_protocol,compact_tools=a.compact_tools,parallel_search=a.parallel_search,stop_on_candidate=not a.strict_only,shared_triage=not a.no_shared_triage,adaptive_search=not a.no_adaptive_search,rag_guidance=not a.no_rag_guidance,structural_search=a.structural_search,performance_search=a.performance_search,smart_controller=a.smart_controller,task_schedule=a.task_schedule)
+        opts["constraint_validator"]=not a.legacy_validator
         if a.closed_contest:
             opts["closed_contest"]=True
         if a.run_input_budget or a.run_output_budget:
