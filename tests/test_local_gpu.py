@@ -11,7 +11,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from agent.local_gpu import TokenAccounting, LocalModel, TaskLane, run, specialized_request
+from agent.local_gpu import TokenAccounting, LocalModel, TaskLane, run, specialized_request, preparation_seconds, resolve_backend
 from agent.external import ExternalSession
 from evaluation.external import load_manifest, check_external
 
@@ -43,6 +43,71 @@ def reply(value):
 
 
 class LocalGpuTests(unittest.TestCase):
+    def test_adaptive_preparation_preserves_search_time(self):
+        slow=preparation_seconds(3600,3420,5,12)
+        fast=preparation_seconds(3600,3420,5,40)
+        ten=preparation_seconds(3600,3420,10,12)
+        self.assertGreater(slow,fast)
+        self.assertGreater(slow,648)
+        self.assertGreater(ten,slow)
+        self.assertLessEqual(ten,1710)
+        self.assertLessEqual(preparation_seconds(3600,120,10,3),60)
+
+    def test_preflight_validates_transport_not_problem_solving(self):
+        model=LocalModel()
+        with patch.object(model,"request",return_value=reply({"ok":True})) as request:
+            info=model.preflight(time.monotonic()+10)
+            self.assertIn("decode_tokens_per_s",info)
+            self.assertFalse(request.call_args.kwargs["thinking"])
+        with patch.object(model,"request",return_value=reply([1,2])):
+            with self.assertRaises(ValueError):
+                model.preflight(time.monotonic()+10)
+
+    def test_backend_resolution_prefers_ready_dedicated_server(self):
+        import httpx
+        original=httpx.Client
+        def handler(req):
+            if req.url.path=="/health":
+                return httpx.Response(200,json={"status":"ok"})
+            if req.url.path=="/v1/models":
+                return httpx.Response(200,json={"data":[{"id":"local-qwen","meta":{"n_ctx":8192}}]})
+            raise AssertionError(str(req.url))
+        with patch("httpx.Client",side_effect=lambda **kw:original(transport=httpx.MockTransport(handler),**kw)):
+            self.assertEqual(resolve_backend("auto",None,16384),("llama","local-qwen",8192))
+            with self.assertRaisesRegex(ValueError,"active"):
+                resolve_backend("ollama",None,8192)
+
+    def test_llama_short_window_leaves_room_for_final_json(self):
+        import httpx
+        import os
+        original=httpx.AsyncClient
+        submitted=[]
+        def handler(req):
+            body=json.loads(req.content)
+            if req.url.path=="/apply-template":
+                return httpx.Response(200,json={"prompt":"formatted prompt"})
+            if req.url.path=="/tokenize":
+                return httpx.Response(200,json={"tokens":list(range(100))})
+            if req.url.path=="/v1/chat/completions":
+                submitted.append(body)
+                row={"choices":[{"delta":{"content":'{"ok":true}'},
+                                 "finish_reason":"stop"}],
+                     "usage":{"prompt_tokens":100,"completion_tokens":6}}
+                return httpx.Response(200,text="data: "+json.dumps(row)+"\n\ndata: [DONE]\n\n")
+            raise AssertionError(str(req.url))
+        with patch.dict(os.environ,{"AVITOHACK_LLAMA_THINK_RESERVE":"1024"}), \
+             patch("httpx.AsyncClient",side_effect=lambda **kw:original(transport=httpx.MockTransport(handler),**kw)):
+            model=LocalModel(backend="llama",rate=40)
+            r=model.request([{"role":"user","content":"JSON"}],max_tokens=128,
+                            deadline=time.monotonic()+20,thinking=True)
+            self.assertEqual(json.loads(r.choices[0].message.content),{"ok":True})
+            self.assertFalse(submitted[-1]["chat_template_kwargs"]["enable_thinking"])
+            self.assertTrue(model.last_metrics["short_window_no_thinking"])
+            model.request([{"role":"user","content":"JSON"}],max_tokens=2048,
+                          deadline=time.monotonic()+120,thinking=True)
+            self.assertTrue(submitted[-1]["chat_template_kwargs"]["enable_thinking"])
+            self.assertNotIn("short_window_no_thinking",model.last_metrics)
+
     def test_accounting_has_no_token_caps(self):
         with TemporaryDirectory() as d:
             q=TokenAccounting(Path(d)/"usage.jsonl")

@@ -266,8 +266,12 @@ class Embedder:
         self.tok.enable_truncation(max_length=max_length)
         self.tok.enable_padding(pad_id=1,pad_token="<pad>")
         options = ort.SessionOptions()
-        options.intra_op_num_threads = 4
+        threads=int(os.environ.get("AVITOHACK_EMBED_THREADS","4"))
+        options.intra_op_num_threads = max(1,min(16,threads))
         options.inter_op_num_threads = 1
+        if threads<=2:
+            options.add_session_config_entry("session.intra_op.allow_spinning","0")
+            options.add_session_config_entry("session.inter_op.allow_spinning","0")
         self.session = ort.InferenceSession(str(ROOT/"model"/"model.onnx"),sess_options=options,providers=["CPUExecutionProvider"])
     def encode(self,texts,prefix):
         batch = self.tok.encode_batch([prefix+t for t in texts])

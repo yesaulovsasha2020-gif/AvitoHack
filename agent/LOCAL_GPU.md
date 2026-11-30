@@ -8,7 +8,7 @@ API-budget benchmark and contest commands remain unchanged.
 From the repository:
 
 ```bash
-./run-night local-gpu --seconds 3600 --workers 3 1 2 6 7 8
+./run-night local-gpu --seconds 3600 --workers 2 1 2 6 7 8
 ```
 
 By default the launcher uses numbered task folders in `data/problems`, with
@@ -17,24 +17,44 @@ using `--task-folder /absolute/path`, or a prepared external manifest using
 `--manifest /absolute/path/manifest.json`. Omitting the task IDs selects all
 tasks. Each run needs a fresh result directory.
 
-The default backend is the existing local Ollama model
-`avitohack-qwen35:4b`. The client uses a local streaming API, an 8192-token
-context, thinking enabled, and a per-request generation cap (default 4096).
+The default backend is automatic: a healthy dedicated llama.cpp server on
+localhost:18766 is preferred; otherwise the installed Ollama model
+`avitohack-qwen35:4b` is used. The client uses a local streaming API, an
+8192-token context, thinking enabled, and a per-request generation cap
+(default 4096).
 These are context/time safety settings, not aggregate token quotas.
 Use `--context`, `--max-tokens`, `--setup-tokens` and `--no-thinking`
 to change those settings. Larger context sizes may require additional RAM
 or VRAM. A local file lock prevents two invocations of this launcher from
 sharing the model concurrently.
 
-If the dedicated llama.cpp service is running and has enough free VRAM,
-select it with `--backend llama`. Do not run competing model servers on
-the same small GPU. The desktop's GPU allocation may cause partial CPU
-offloading or prevent full-GPU inference from starting.
+On the home PC, the dedicated llama.cpp service is configured to fit its
+GPU layers to available CUDA memory, retaining a 384 MiB target margin.
+Start the service manually after a reboot if it is not running:
+
+```bash
+sudo systemctl start local-qwen-inference.service
+./run-night local-gpu --backend llama --seconds 3600 --workers 2 1 2 6 7 8
+```
+
+The service stays disabled at boot. Do not load another Ollama model onto
+the same GPU while it is running. The desktop's GPU allocation may still
+require partial CPU offloading. The dedicated service has a 1024-token
+reasoning limit. This is a per-request performance setting, not a run quota.
+The launcher warms the model with a small JSON preflight, records inference
+speed and reports an explicit startup error if it fails. For llama.cpp it
+counts the formatted prompt using the local tokenizer and reduces response
+length to respect context and the request deadline. Short llama.cpp requests
+that cannot fit the thinking budget plus 256 final-answer tokens switch to
+non-thinking mode instead of spending their entire window reasoning. Set
+`AVITOHACK_LLAMA_THINK_RESERVE` to match a differently configured server.
 
 RAG is enabled by default. The launcher prefers the existing
 `~/avitohack-rag-expanded` index if present, or accepts an explicit
 `--rag-home`. It reports when retrieval is unavailable. Use `--no-rag`
-to disable retrieval deliberately. Embedding inference uses CPU.
+to disable retrieval deliberately. Embedding inference uses CPU. Local runs default to two judging workers
+and one retrieval inference thread, to reduce contention with partial CPU
+model offloading. Numerical libraries use one thread in the launcher.
 
 ## Scheduling
 
@@ -106,9 +126,11 @@ on avitohack-experiment:
 - The local 4B prompt retains complete task/source, constraint contract,
   compact CPU statistics and recent concrete evidence; advisory strategy
   layers and unrelated tools are removed. Legacy prompts are unchanged.
-- Initial judge preparation has an 18% wall-time target (about 10m48s in an
-  hour). Small repair slices no longer inherit the full global cleanup reserve.
-  Missing provisional judge components can be repaired in later rounds.
+- Initial judge preparation adapts to model decode speed and task count.
+  It uses a shared time budget of up to half of remaining search time
+  instead of a fixed 18% for normal runs. A missing validator may receive
+  one later bounded setup retry before targeted work. Small repair slices
+  do not inherit the full global cleanup reserve.
 - Changing a judge after exportable provisional results exist is refused in
   the local targeted path; automated revision/revalidation transactions are
   not implemented. Generated evidence is still provisional.

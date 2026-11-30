@@ -57,48 +57,140 @@ class TokenAccounting:
         return self._summary(r for r in self.rows.values() if scope in r["scopes"])
 
 
+def resolve_backend(backend, model, context):
+    """Select a running local backend without loading two models onto one GPU."""
+    import httpx
+    with httpx.Client(trust_env=False,timeout=2) as client:
+        try:
+            r=client.get("http://127.0.0.1:18766/health")
+            cuda_ready=r.status_code==200 and r.json().get("status")=="ok"
+        except (httpx.HTTPError,ValueError,TypeError):
+            cuda_ready=False
+        if backend=="auto":
+            backend="llama" if cuda_ready else "ollama"
+        if backend=="llama":
+            if not cuda_ready:
+                raise ValueError("Dedicated llama.cpp server is not ready (localhost:18766)")
+            r=client.get("http://127.0.0.1:18766/v1/models")
+            r.raise_for_status()
+            available=r.json()["data"]
+            if not available:
+                raise ValueError("Dedicated server has no loaded model")
+            chosen=next((x for x in available if model in [x.get("id"),*x.get("aliases",[])]),None) if model else available[0]
+            if chosen is None:
+                raise ValueError("Requested model is not loaded by the dedicated server")
+            context=min(context,int(chosen.get("meta",{}).get("n_ctx",context)))
+            return backend,chosen["id"],context
+        if cuda_ready:
+            raise ValueError("Dedicated GPU server is active; use --backend llama or stop it before using Ollama")
+        r=client.get("http://127.0.0.1:11434/api/tags")
+        r.raise_for_status()
+        name=model or "avitohack-qwen35:4b"
+        if name not in {x.get("name",x.get("model")) for x in r.json().get("models",[])}:
+            raise ValueError("Requested local Ollama model is not installed")
+        return backend,name,context
+
+
+def preparation_seconds(seconds, available, tasks, rate):
+    """Spend more time on preparation when decode is slow, preserving search time."""
+    if seconds<120:
+        # Keep small injected integration tests short.
+        return min(available,seconds*.18)
+    estimate=max(90,min(360,35+2100/max(3,rate)))
+    return min(available*.5,max(seconds*.18,tasks*estimate))
+
+
 class LocalModel:
     """A single streaming localhost connection, with a monotonic wall deadline."""
-    def __init__(self, backend="ollama", model=None, context=8192, rate=30, thinking=True):
+    def __init__(self, backend="ollama", model=None, context=8192, rate=14, thinking=True):
         self.backend=backend
         self.model=model or ("avitohack-qwen35:4b" if backend=="ollama" else "qwen3.5:4b-q4_K_M")
         self.context=context
         self.rate=rate
+        self.prompt_rate=80.0
         self.thinking=thinking
         self.lock=Lock()
+        self.last_metrics={}
+
+    def preflight(self,deadline):
+        # Warm the same model and verify its JSON protocol before spending
+        # individual task time on setup. This request is unrelated to tasks.
+        started=time.monotonic()
+        response=self.request([{"role":"user","content":
+            'Return only this JSON object: {"ok":true}'}],
+            max_tokens=64,deadline=deadline,thinking=False)
+        choice=response.choices[0]
+        actual=json.loads(choice.message.content)
+        if not isinstance(actual,dict) or choice.finish_reason=="length":
+            raise ValueError("local model did not return a complete JSON object")
+        return {"elapsed_s":round(time.monotonic()-started,3),"decode_tokens_per_s":round(self.rate,2),
+                "prompt_tokens_per_s":round(self.prompt_rate,2),"usage":vars(response.usage) if response.usage else {},
+                **self.last_metrics}
 
     def request(self,messages,*,max_tokens,deadline,**kwargs):
         if not self.lock.acquire(blocking=False):
             raise RuntimeError("concurrent local model request forbidden")
         try:
-            return asyncio.run(self._request(messages,max_tokens,deadline))
+            return asyncio.run(self._request(messages,max_tokens,deadline,kwargs.get("thinking",self.thinking)))
         finally:
             self.lock.release()
 
-    async def _request(self,messages,max_tokens,deadline):
+    async def _request(self,messages,max_tokens,deadline,thinking):
         import httpx
         left=deadline-time.monotonic()
         if left<=3:
             raise TimeoutError("local model deadline")
-        cap=min(max_tokens,max(1,int((left-2)*self.rate)),self.context-512)
+        cap=min(max_tokens,max(1,int((left-3)*self.rate*.95)),self.context-512)
         timeout=httpx.Timeout(max(1,left),connect=min(3,left))
         content=[]; reasoning=[]; usage=None; finish=None
         if self.backend=="ollama":
             url="http://127.0.0.1:11434/api/chat"
             body={"model":self.model,"messages":messages,"stream":True,"format":"json",
-                  "think":self.thinking,"keep_alive":"15m",
+                  "think":thinking,"keep_alive":"15m",
                   "options":{"num_ctx":self.context,"num_predict":cap,
-                             "temperature":0.3,"top_p":0.95,"top_k":20}}
+                             "temperature":0.3,"top_p":0.95,"top_k":20,"presence_penalty":0.0,"num_thread":4}}
         else:
             url="http://127.0.0.1:18766/v1/chat/completions"
             body={"model":self.model,"messages":messages,"stream":True,
                   "max_tokens":cap,"response_format":{"type":"json_object"},
                   "stream_options":{"include_usage":True},
                   "temperature":0.3,"top_p":0.95,
-                  "chat_template_kwargs":{"enable_thinking":self.thinking}}
+                  "chat_template_kwargs":{"enable_thinking":thinking}}
         # Wall timeout covers prompt ingestion as well as a stalled stream.
         async with asyncio.timeout(left):
             async with httpx.AsyncClient(trust_env=False,timeout=timeout) as client:
+                self.last_metrics={}
+                if self.backend=="llama":
+                    # Count the actual formatted prompt locally, not by guessing
+                    # from characters. Never silently truncate a task statement.
+                    base="http://127.0.0.1:18766"
+                    async def measure(enable_thinking):
+                        formatted=await client.post(base+"/apply-template",json={
+                            "messages":messages,"chat_template_kwargs":{"enable_thinking":enable_thinking}})
+                        formatted.raise_for_status()
+                        tokens=await client.post(base+"/tokenize",json={"content":formatted.json()["prompt"]})
+                        tokens.raise_for_status()
+                        prompt_count=len(tokens.json()["tokens"])
+                        room=self.context-prompt_count-64
+                        if room<128:
+                            raise ValueError("local model context has insufficient space for a complete response")
+                        left=deadline-time.monotonic()
+                        prompt_time=min(left*.4,prompt_count/max(10,self.prompt_rate))
+                        return prompt_count,min(max_tokens,room,max(1,int((left-3-prompt_time)*self.rate*.95)))
+                    prompt_count,cap=await measure(thinking)
+                    # The dedicated server's thinking budget is 1024 tokens.
+                    # If the physical request window cannot hold thinking plus
+                    # a useful JSON answer, avoid spending it entirely thinking.
+                    # This threshold can be adjusted for other local servers.
+                    reserve=int(os.environ.get("AVITOHACK_LLAMA_THINK_RESERVE","1024"))
+                    if thinking and cap<reserve+256:
+                        thinking=False
+                        body["chat_template_kwargs"]["enable_thinking"]=False
+                        prompt_count,cap=await measure(False)
+                        self.last_metrics["short_window_no_thinking"]=True
+                    body["max_tokens"]=cap
+                    self.last_metrics.update(prompt_tokens_estimate=prompt_count,request_cap=cap,
+                                             thinking=thinking)
                 async with client.stream("POST",url,json=body) as response:
                     response.raise_for_status()
                     async for line in response.aiter_lines():
@@ -121,9 +213,12 @@ class LocalModel:
                                 finish=row.get("done_reason") or "stop"
                                 usage=SimpleNamespace(prompt_tokens=row.get("prompt_eval_count",0),
                                                       completion_tokens=row.get("eval_count",0))
-                                if row.get("eval_duration",0)>0 and row.get("eval_count",0)>=32:
+                                if row.get("eval_duration",0)>0 and row.get("eval_count",0)>=16:
                                     measured=1e9*row["eval_count"]/row["eval_duration"]
-                                    self.rate=max(1,min(100,0.5*self.rate+0.5*measured))
+                                    self.rate=max(1,min(100,0.35*self.rate+0.65*measured))
+                                if row.get("prompt_eval_duration",0)>0 and row.get("prompt_eval_count",0)>=16:
+                                    measured=1e9*row["prompt_eval_count"]/row["prompt_eval_duration"]
+                                    self.prompt_rate=max(10,min(1000,0.5*self.prompt_rate+0.5*measured))
                                 break
                         else:
                             for choice in row.get("choices",[]):
@@ -133,6 +228,14 @@ class LocalModel:
                                 finish=choice.get("finish_reason") or finish
                             if row.get("usage"):
                                 usage=SimpleNamespace(**row["usage"])
+                            timings=row.get("timings",{})
+                            if isinstance(timings,dict):
+                                speed=timings.get("predicted_per_second")
+                                prompt_speed=timings.get("prompt_per_second")
+                                if isinstance(speed,(int,float)) and speed>0:
+                                    self.rate=max(1,min(100,0.35*self.rate+0.65*speed))
+                                if isinstance(prompt_speed,(int,float)) and prompt_speed>0:
+                                    self.prompt_rate=max(10,min(1000,0.5*self.prompt_rate+0.5*prompt_speed))
         if finish is None:
             raise RuntimeError("local model response incomplete")
         return SimpleNamespace(choices=[SimpleNamespace(
@@ -497,13 +600,27 @@ def run(root,tasks,*,seconds=3600,workers=3,backend=None,rag=True,max_tokens=409
     blocked=set()
     factory_requests=Counter()
     consecutive_model_errors=0
+    preparation_retries=set()
     main_stop=Event()
     try:
+        if isinstance(model,LocalModel):
+            notify("Checking local model before task preparation")
+            try:
+                result["model_preflight"]=model.preflight(min(deadline,time.monotonic()+75))
+            except Exception as exc:
+                result.update(stop_reason="model_preflight_error",model_error=type(exc).__name__+": "+str(exc)[:160])
+                notify("Local model preflight failed: "+result["model_error"])
+                return result
+            notify("Local model ready: "+str(round(model.rate,1))+" estimated decode tokens/s")
         cpu=CpuPool(root,tasks,cfg,quota,store,deadline,workers,notify)
         with Sandbox() as main_pool, local_worker(main_pool,main_stop,deadline):
             # Early preparation pass: CPU lanes can work immediately after
             # each validator is installed while GPU prepares the next one.
-            setup_end=min(deadline,start+seconds*.18)
+            setup_budget=preparation_seconds(seconds,max(0,deadline-time.monotonic()),len(tasks),
+                                             getattr(model,"rate",14))
+            setup_end=min(deadline,time.monotonic()+setup_budget)
+            result["setup_budget_s"]=round(setup_budget,3)
+            notify(f"Initial judge preparation budget: {setup_budget:.1f}s (shared, adaptive to model speed)")
             for i,(pid,task) in enumerate(tasks.items()):
                 if time.monotonic()>=setup_end:
                     break
@@ -513,8 +630,9 @@ def run(root,tasks,*,seconds=3600,workers=3,backend=None,rag=True,max_tokens=409
                 state["stage"]="setup"
                 bench.save_state(root,pid,state)
                 notify(f"[{pid}] local validator preparation")
+                request_deadline=setup_deadline-(5 if seconds>=120 else 0)
                 status=bench.setup(root,task,cfg,state,quota,
-                    lambda msgs,**kw:model.request(msgs,deadline=setup_deadline,**kw),
+                    lambda msgs,**kw:model.request(msgs,deadline=request_deadline,**kw),
                     setup_deadline,notify)
                 state["setup_result"]=status
                 state["stage"]="targeted"
@@ -537,6 +655,22 @@ def run(root,tasks,*,seconds=3600,workers=3,backend=None,rag=True,max_tokens=409
                     blocked.add(sid)
                     continue
                 ready=("validator" in task.supplied or "validator" in session.generated)
+                if (not ready and pid not in preparation_retries and seconds>=120
+                        and deadline-time.monotonic()>120):
+                    state=bench.read_state(root,pid)
+                    if state.get("setup_rounds",0)<2 and state.get("setup_requests",0)<3:
+                        preparation_retries.add(pid)
+                        retry_end=min(deadline-10,time.monotonic()+max(90,min(300,
+                            40+2100/max(3,getattr(model,"rate",14)))))
+                        notify(f"[{pid}] retrying missing validator before targeted work")
+                        status=bench.setup(root,task,cfg,state,quota,
+                            lambda msgs,**kw:model.request(msgs,deadline=retry_end-5,**kw),
+                            retry_end,notify)
+                        state["setup_result"]=status
+                        bench.save_state(root,pid,state)
+                        trace_append(root/"local-events.jsonl",{"task":pid,"event":"setup_retry","status":status})
+                        calls[pid]+=1
+                        continue
                 session.local_gpu=True
                 session.defer_generation=True
                 session.adaptive_enabled=True
@@ -636,8 +770,8 @@ def main(argv=None):
     source.add_argument("--task-folder",type=Path,default=None)
     parser.add_argument("--run",type=Path)
     parser.add_argument("--seconds",type=int,default=3600)
-    parser.add_argument("--workers",type=int,default=3)
-    parser.add_argument("--backend",choices=("ollama","llama"),default="ollama")
+    parser.add_argument("--workers",type=int,default=2)
+    parser.add_argument("--backend",choices=("auto","ollama","llama"),default="auto")
     parser.add_argument("--model")
     parser.add_argument("--context",type=int,default=8192)
     parser.add_argument("--max-tokens",type=int,default=4096)
@@ -655,6 +789,11 @@ def main(argv=None):
         os.environ["AVITOHACK_RETRIEVAL_HOME"]=str(args.rag_home.expanduser().resolve())
     elif (Path.home()/"avitohack-rag-expanded"/"index"/"codehacks.sqlite").is_file():
         os.environ.setdefault("AVITOHACK_RETRIEVAL_HOME",str(Path.home()/"avitohack-rag-expanded"))
+    # Restrict CPU-only retrieval and numerical libraries in this process,
+    # leaving CPU cores available for local inference and isolated judging.
+    os.environ.setdefault("AVITOHACK_EMBED_THREADS","1")
+    os.environ["OPENBLAS_NUM_THREADS"]="1"
+    os.environ["OMP_NUM_THREADS"]="1"
     from .launch import manifest_from_folder,write_json
     from evaluation.external import load_manifest
     root=args.run or Path("results")/("local-gpu-"+time.strftime("%Y%m%d-%H%M%S"))
@@ -668,17 +807,24 @@ def main(argv=None):
         if len(set(args.tasks))!=len(args.tasks) or any(t not in tasks for t in args.tasks):
             parser.error("unknown or repeated task ID")
         tasks={t:tasks[t] for t in args.tasks}
-    model=LocalModel(args.backend,args.model,args.context,thinking=not args.no_thinking)
     # Prevent two local-mode processes from sharing the GPU request stream.
     lock_path=Path.home()/".cache"/"avitohack-local-gpu.lock"
     lock_path.parent.mkdir(parents=True,exist_ok=True)
     with lock_path.open("a") as lock:
         try: fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         except BlockingIOError: parser.error("another local GPU run already owns the model")
+        try:
+            selected,name,context=resolve_backend(args.backend,args.model,args.context)
+        except Exception as exc:
+            parser.error("local backend preflight: "+str(exc)[:200])
+        model=LocalModel(selected,name,context,thinking=not args.no_thinking)
+        print("Backend:",selected,"context:",context,flush=True)
         print("Run directory:",root,flush=True)
-        run(root,tasks,seconds=args.seconds,workers=args.workers,backend=model,
+        result=run(root,tasks,seconds=args.seconds,workers=args.workers,backend=model,
             rag=not args.no_rag,max_tokens=args.max_tokens,setup_tokens=args.setup_tokens,
             notify=lambda message:print(message,flush=True))
+        if result.get("stop_reason")=="model_preflight_error":
+            raise SystemExit(2)
 
 
 if __name__=="__main__":
