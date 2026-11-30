@@ -5,6 +5,9 @@ module=agent.launch
 if [[ "${1:-}" == benchmark ]]; then
     module=agent.bench
     shift
+elif [[ "${1:-}" == local-gpu ]]; then
+    module=agent.local_gpu
+    shift
 elif [[ "${1:-}" == contest ]]; then
     module=agent.contest_run
     export AVITOHACK_CONTEST_CWD="$PWD"

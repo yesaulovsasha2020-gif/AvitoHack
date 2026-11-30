@@ -1,0 +1,634 @@
+"""One local model request stream and independent CPU contest-input workers.
+
+Uses the same isolated judge, generator registry and durable result journal as
+agent.bench. This mode is deliberately separate from the API-budget scheduler.
+"""
+import argparse
+import asyncio
+from collections import Counter
+import fcntl
+import json
+import os
+from pathlib import Path
+from queue import Empty, Full, Queue
+from threading import Event, Lock, Thread
+import time
+from types import SimpleNamespace
+import uuid
+
+
+class TokenAccounting:
+    """Track real usage, with no total/input/output/task token quota."""
+    def __init__(self, path):
+        self.path = Path(path)
+        self.rows = {}
+
+    def _log(self, row):
+        from .session import trace_append
+        trace_append(self.path, row)
+
+    def reserve(self, messages, max_tokens, *, scopes=None):
+        key = uuid.uuid4().hex
+        self.rows[key] = {"id":key,"status":"reserved","scopes":list(scopes or {}),
+                          "input":0,"output":0,"requested_output":max_tokens}
+        self._log(dict(self.rows[key]))
+        return key,max_tokens
+
+    def settle(self,key,usage=None):
+        row=self.rows[key]
+        if row["status"]!="reserved":
+            raise ValueError("request already settled")
+        row.update(status="settled" if usage is not None else "uncertain",
+                   input=int(getattr(usage,"prompt_tokens",0) or 0),
+                   output=int(getattr(usage,"completion_tokens",0) or 0))
+        self._log(dict(row))
+
+    def _summary(self, rows):
+        rows=list(rows)
+        return {"input":sum(r["input"] for r in rows),"output":sum(r["output"] for r in rows),
+                "requests":len(rows),"uncertain":sum(r["status"]!="settled" for r in rows),
+                "enforced":False}
+
+    def summary(self):
+        return self._summary(self.rows.values())
+
+    def scoped_summary(self,scope):
+        return self._summary(r for r in self.rows.values() if scope in r["scopes"])
+
+
+class LocalModel:
+    """A single streaming localhost connection, with a monotonic wall deadline."""
+    def __init__(self, backend="ollama", model=None, context=8192, rate=30, thinking=True):
+        self.backend=backend
+        self.model=model or ("avitohack-qwen35:4b" if backend=="ollama" else "qwen3.5:4b-q4_K_M")
+        self.context=context
+        self.rate=rate
+        self.thinking=thinking
+        self.lock=Lock()
+
+    def request(self,messages,*,max_tokens,deadline,**kwargs):
+        if not self.lock.acquire(blocking=False):
+            raise RuntimeError("concurrent local model request forbidden")
+        try:
+            return asyncio.run(self._request(messages,max_tokens,deadline))
+        finally:
+            self.lock.release()
+
+    async def _request(self,messages,max_tokens,deadline):
+        import httpx
+        left=deadline-time.monotonic()
+        if left<=3:
+            raise TimeoutError("local model deadline")
+        cap=min(max_tokens,max(1,int((left-2)*self.rate)),self.context-512)
+        timeout=httpx.Timeout(max(1,left),connect=min(3,left))
+        content=[]; reasoning=[]; usage=None; finish=None
+        if self.backend=="ollama":
+            url="http://127.0.0.1:11434/api/chat"
+            body={"model":self.model,"messages":messages,"stream":True,"format":"json",
+                  "think":self.thinking,"keep_alive":"15m",
+                  "options":{"num_ctx":self.context,"num_predict":cap,
+                             "temperature":0.3,"top_p":0.95,"top_k":20}}
+        else:
+            url="http://127.0.0.1:18766/v1/chat/completions"
+            body={"model":self.model,"messages":messages,"stream":True,
+                  "max_tokens":cap,"response_format":{"type":"json_object"},
+                  "stream_options":{"include_usage":True},
+                  "temperature":0.3,"top_p":0.95,
+                  "chat_template_kwargs":{"enable_thinking":self.thinking}}
+        # Wall timeout covers prompt ingestion as well as a stalled stream.
+        async with asyncio.timeout(left):
+            async with httpx.AsyncClient(trust_env=False,timeout=timeout) as client:
+                async with client.stream("POST",url,json=body) as response:
+                    response.raise_for_status()
+                    async for line in response.aiter_lines():
+                        if not line:
+                            continue
+                        if self.backend=="llama":
+                            if not line.startswith("data:"):
+                                continue
+                            line=line[5:].strip()
+                            if line=="[DONE]":
+                                break
+                        row=json.loads(line)
+                        if row.get("error"):
+                            raise RuntimeError("local backend reported an error")
+                        if self.backend=="ollama":
+                            message=row.get("message",{})
+                            content.append(message.get("content") or "")
+                            reasoning.append(message.get("thinking") or "")
+                            if row.get("done"):
+                                finish=row.get("done_reason") or "stop"
+                                usage=SimpleNamespace(prompt_tokens=row.get("prompt_eval_count",0),
+                                                      completion_tokens=row.get("eval_count",0))
+                                if row.get("eval_duration",0)>0 and row.get("eval_count",0)>=32:
+                                    measured=1e9*row["eval_count"]/row["eval_duration"]
+                                    self.rate=max(1,min(100,0.5*self.rate+0.5*measured))
+                                break
+                        else:
+                            for choice in row.get("choices",[]):
+                                delta=choice.get("delta",{})
+                                content.append(delta.get("content") or "")
+                                reasoning.append(delta.get("reasoning_content") or "")
+                                finish=choice.get("finish_reason") or finish
+                            if row.get("usage"):
+                                usage=SimpleNamespace(**row["usage"])
+        if finish is None:
+            raise RuntimeError("local model response incomplete")
+        return SimpleNamespace(choices=[SimpleNamespace(
+            finish_reason="length" if finish=="length" else finish,
+            message=SimpleNamespace(content="".join(content),reasoning_content="".join(reasoning)))],
+            usage=usage)
+
+
+class TaskLane:
+    """Owned by at most one CPU worker at a time; no model client."""
+    MODES=("random","structured","boundary","exhaustive","stress")
+
+    def __init__(self, root, task, cfg, quota, store, deadline, stop, notify):
+        from .parallel import ParallelTask
+        self.ctx=ParallelTask(root,task,dict(cfg,parallel_search=True,background_llm_percent=0),
+                              quota,notify,store=store)
+        self.ctx.deadline=deadline
+        self.ctx.cancel=stop
+        self.ctx._stress_owner=True
+        self.inbox=Queue(maxsize=16)
+        self.lock=Lock()
+        self.snapshot={}
+        self.samples_cursor=0
+        self.validator_ready=False
+        self.revision=None
+        self.rag_phase=0
+        self.contract=None
+        self.modes={m:{"batches":0,"checked":0,"valid":0,"invalid":0,
+                      "duplicate":0,"seconds":0.0,"seed":i*100003,"empty":0}
+                    for i,m in enumerate(self.MODES)}
+        self.turn=0
+        self.error=None
+        self.last_log=0
+
+    def submit(self,sid,proposal):
+        try:
+            self.inbox.put_nowait((sid,proposal))
+            from .session import trace_append
+            trace_append(self.ctx.folder/"local-generator-proposals.jsonl",{"solution":sid,**proposal})
+            return True
+        except Full:
+            return False
+
+    def publish(self):
+        ctx=self.ctx
+        registry=ctx.summary()
+        info={"remaining":len(ctx.remaining()),"validator_ready":self.validator_ready,
+              "contract_available":self.contract is not None,
+              "specialized_profiles":registry.get("profiles",[]),
+              "specialized_issue":registry.get("last_issue"),
+              "rag_phase":self.rag_phase,"specialized_active":sum(not p.get("stopped") for p in ctx.state["profiles"].values()),
+              "specialized_sources":len(ctx.state["sources"]),"queued":self.inbox.qsize(),
+              "specialized_checks":ctx.state["attempted"],"specialized_counts":dict(ctx.state["counts"]),
+              "modes":{k:dict(v) for k,v in self.modes.items()},"error":self.error}
+        with self.lock:
+            self.snapshot=info
+
+    def read(self):
+        with self.lock:
+            return dict(self.snapshot)
+
+    def drain(self):
+        while True:
+            try: sid,p=self.inbox.get_nowait()
+            except Empty: return
+            self.ctx.register(p["source"],p.get("templates",True),p.get("schedule"),
+                              author={"role":"local_gpu","solution":sid},seed=p.get("seed",0))
+
+    def _batch(self,runner,cases,label):
+        if not cases:
+            return {}
+        prev=runner.benchmark_stage
+        runner.benchmark_stage="background:"+label
+        try:
+            return runner.call("try_tests",{"inputs":[{"stdin":s} for s in cases],
+                                            "stop_on_hit":False},origin="auto")
+        finally:
+            runner.benchmark_stage=prev
+
+    def choose_mode(self):
+        # Explore every family, then favor legal, novel, cheap cases. Keep
+        # a nonzero exploration share; no hit alone never retires a family.
+        available=[(k,v) for k,v in self.modes.items() if v["empty"]<3]
+        if not available:
+            return None
+        untried=[k for k,v in available if v["batches"]==0]
+        if untried:
+            return untried[0]
+        if self.turn%5==0:
+            return min(available,key=lambda kv:(kv[1]["batches"],kv[0]))[0]
+        def priority(item):
+            k,v=item
+            efficiency=(v["valid"]+1)/(v["seconds"]+0.25)
+            novelty=(v["valid"]+1)/(v["checked"]+2)
+            return efficiency*novelty/(1+v["batches"]*0.04)
+        return max(available,key=priority)[0]
+
+    def contract_step(self,runner):
+        from .generator import generate_from_contract
+        mode=self.choose_mode()
+        if mode is None:
+            return False
+        row=self.modes[mode]
+        start=time.monotonic()
+        count=1 if mode=="stress" else 4
+        cases,info=generate_from_contract(self.contract,row["seed"],count,mode=mode)
+        row["seed"]=(row["seed"]+count)%(2**31)
+        row["batches"]+=1
+        if not cases:
+            row["empty"]+=1
+            row["seconds"]+=time.monotonic()-start
+            return False
+        if self.ctx.cancel.is_set() or time.monotonic()>=self.ctx.deadline:
+            return False
+        result=self._batch(runner,cases,"contract:"+mode)
+        counts=result.get("counts",{})
+        checked=result.get("checked",0)
+        row["checked"]+=checked
+        for key in ("valid","invalid","duplicate"):
+            row[key]+=counts.get(key,0)
+        row["seconds"]+=time.monotonic()-start
+        row["empty"]=0 if counts.get("valid") else row["empty"]+1
+        return bool(checked)
+
+    def step(self):
+        from .constraint_validator import load_contract
+        ctx=self.ctx
+        ids=ctx.remaining()
+        if not ids:
+            return False
+        runner=next((ctx.session(sid) for sid in ids if ctx.session(sid).available()),None)
+        if runner is None:
+            return False
+        samples=[s["stdin"] for s in ctx.task.samples]
+        if self.samples_cursor<len(samples):
+            batch=samples[self.samples_cursor:self.samples_cursor+4]
+            result=self._batch(runner,batch,"samples")
+            # Move only across consumed inputs, including cached duplicates.
+            self.samples_cursor+=result.get("checked",0)
+            return bool(result.get("checked",0))
+        self.validator_ready=("validator" in ctx.task.supplied or "validator" in runner.generated)
+        if not self.validator_ready:
+            return False
+        revision=runner.state.get("judge_revision")
+        if self.revision!=revision or self.turn==0:
+            if self.revision is not None and self.revision!=revision:
+                self.rag_phase=0
+                for row in self.modes.values():
+                    row["empty"]=0
+            self.revision=revision
+            self.contract=load_contract(ctx.root,ctx.task)
+        self.drain()
+        self.turn+=1
+        if ctx.cfg.get("rag") and self.rag_phase<2 and self.turn%3!=0:
+            phase=self.rag_phase
+            self.rag_phase+=1
+            prev=runner.benchmark_stage
+            runner.benchmark_stage="background:rag"
+            try:
+                result=runner.call("rag_replay",{"limit":16,"method":"adapted" if phase==0 else "mutated",
+                                                 "stop_on_hit":False},origin="auto")
+                ctx._record_event("local_rag",phase=phase,result={k:result.get(k) for k in ("status","checked","counts","reason")})
+            finally:
+                runner.benchmark_stage=prev
+            return True
+        # Universal engine remains available throughout the run. Alternate
+        # it with the existing adaptive multi-source registry/finite search.
+        if self.contract and self.turn%5 in (0,1,2):
+            if self.contract_step(runner):
+                return True
+        if ctx.safe_step():
+            return True
+        return bool(self.contract and self.contract_step(runner))
+
+
+class CpuPool:
+    """Work queue with exclusive task ownership, across GPU task switches."""
+    def __init__(self,root,tasks,cfg,quota,store,deadline,workers,notify):
+        self.stop=Event()
+        self.deadline=deadline
+        self.ready=Queue()
+        self.notify=notify
+        self.lanes={pid:TaskLane(root,task,cfg,quota,store,deadline,self.stop,notify)
+                    for pid,task in tasks.items()}
+        for pid in self.lanes:
+            self.ready.put(pid)
+        self.threads=[Thread(target=self.worker,name=f"local-cpu-{i}",daemon=True)
+                      for i in range(min(workers,len(tasks)))]
+        for thread in self.threads:
+            thread.start()
+
+    def submit(self,pid,sid,proposal):
+        return self.lanes[pid].submit(sid,proposal)
+
+    def snapshot(self,pid):
+        return self.lanes[pid].read()
+
+    def worker(self):
+        from sandbox.runner import Sandbox, local_worker
+        with Sandbox() as pool:
+            while not self.stop.is_set() and time.monotonic()<self.deadline:
+                try: pid=self.ready.get(timeout=.1)
+                except Empty: continue
+                lane=self.lanes[pid]
+                try:
+                    with local_worker(pool,self.stop,self.deadline):
+                        worked=lane.step()
+                    lane.publish()
+                    if not worked:
+                        self.stop.wait(.04)
+                except Exception as exc:
+                    lane.error=type(exc).__name__+": "+str(exc)[:160]
+                    lane.publish()
+                    self.stop.wait(.2)
+                finally:
+                    self.ready.put(pid)
+
+    def close(self,deadline):
+        self.stop.set()
+        for thread in self.threads:
+            thread.join(max(0,deadline-time.monotonic()))
+        return all(not t.is_alive() for t in self.threads)
+
+
+def specialized_request(root,task,sid,contract,snapshot,model,quota,cfg,deadline,max_tokens,cpu):
+    from . import bench
+    from .protocol import completion_content, decode_object, check_depth
+    from .generator import profiles, MAX_CODE
+    from .session import trace_append
+    target=next(s for s in task.solutions if s["id"]==sid)
+    messages=[{"role":"system","content":
+        "Create one compact reusable Python input generator for this programming contest task. "
+        "Return only JSON with generator (Python source) and optional profiles (list of mode/size objects). "
+        "Define generate(seed,count,size=None,mode='random') returning complete valid stdin strings. "
+        "Use a genuinely different structured or boundary family informed by the given source and CPU results. "
+        "Respect all statement constraints and the advisory validator contract. Never produce expected output, "
+        "a validator, or a reference solution. Use random.Random(seed). No files or network. "
+        "Optional stress helpers: array, permutation, edges, points, decimal_string, prefix_strings. "
+        "Use at most 8 profiles, and only legal sizes. Keep the generator concise."},
+        {"role":"user","content":json.dumps({"statement":task.statement,
+            "samples":[s["stdin"] for s in task.samples[:2]],"validator_contract":contract,
+            "target":{"id":sid,"language":target["language"],"code":target["code"]},
+            "cpu_progress":snapshot},ensure_ascii=False)}]
+    q=bench.quota_for(root,task.id,cfg,quota,"specialized")
+    key,cap=q.reserve(messages,max_tokens)
+    path=bench.folder(root,task.id)/"local-specialized.jsonl"
+    trace_append(path,{"event":"request","messages":messages,"reservation_id":key})
+    try:
+        response=model.request(messages,max_tokens=cap,deadline=deadline)
+    except Exception as exc:
+        q.settle(key)
+        trace_append(path,{"event":"error","type":type(exc).__name__})
+        return False
+    q.settle(key,getattr(response,"usage",None))
+    content,finish=completion_content(response)
+    try:
+        if finish=="length" or not content:
+            raise ValueError("incomplete generator response")
+        raw=decode_object(content)
+        check_depth(raw)
+        source=raw.get("generator")
+        if not isinstance(source,str) or not 1<=len(source)<=MAX_CODE:
+            raise ValueError("missing generator source")
+        schedule=profiles(raw.get("profiles"))
+        accepted=cpu.submit(task.id,sid,{"source":source,"templates":True,"schedule":schedule,"seed":0})
+        trace_append(path,{"event":"response","response":content,"queued":accepted})
+        return accepted
+    except (ValueError,TypeError,KeyError,AttributeError) as exc:
+        trace_append(path,{"event":"rejected","response":content,"reason":str(exc)[:200]})
+        return False
+
+
+def run(root,tasks,*,seconds=3600,workers=3,backend=None,rag=True,max_tokens=4096,
+        setup_tokens=4096,notify=print,finalize_seconds=None):
+    """Run a new external manifest. The injected backend supports offline tests."""
+    from . import bench
+    from .contest_output import ContestOutput
+    from .contest import summarize
+    from .launch import write_json
+    from .constraint_validator import load_contract
+    from .loop import run_loop
+    from .session import trace_append
+    from sandbox.runner import Sandbox, local_worker
+    root=Path(root)
+    if seconds<1 or not 1<=workers<=8 or not tasks or max_tokens<1 or not 1<=setup_tokens<=4096:
+        raise ValueError("invalid local run limits")
+    if any("oracle" not in t.supplied for t in tasks.values()):
+        raise ValueError("local GPU mode requires an independently supplied reference for each task")
+    start=time.monotonic()
+    final=start+seconds
+    reserve=min(180,max(1,seconds*.05)) if finalize_seconds is None else finalize_seconds
+    if not 0<=reserve<seconds:
+        raise ValueError("invalid finalization reserve")
+    deadline=final-reserve
+    root.mkdir(parents=True,exist_ok=True)
+    if (root/"local-plan.json").exists() or (root/"checks.jsonl").exists():
+        raise ValueError("use a new independent local run directory")
+    rag_info=None
+    if rag:
+        try:
+            from retrieval.rag import runtime_snapshot
+            rag_info=runtime_snapshot(verify_embedding=True)
+            rag=bool(rag_info.get("rag_available"))
+        except (OSError,ValueError,RuntimeError,ImportError) as exc:
+            rag=False;rag_info={"reason":str(exc)[:180]}
+        if not rag: notify("RAG unavailable; continuing without retrieval")
+    cfg=dict(bench.DEFAULTS,local_gpu=True,closed_contest=True,parallel_search=False,
+             parallel_llms=1,background_llm_percent=0,checker_workers=1,random_tests=0,
+             structural_search=True,performance_search=True,shared_triage=False,
+             rag=rag,rag_guidance=False,compact_tools=True,coverage=False,diagnostics=False,
+             stop_on_candidate=True,setup_rounds=2,setup_output=setup_tokens,max_tokens=max_tokens,
+             max_tests=10000,max_calls=1000,max_time=3600,auto_seconds=3600,
+             task_seconds=3600,background_tests=10000,background_batch=4,
+             targets=list(tasks),finalize_seconds=reserve)
+    write_json(root/"local-plan.json",{"mode":"local_gpu","seconds":seconds,"workers":workers,
+              "max_tokens_per_request":max_tokens,"setup_tokens_per_request":setup_tokens,
+              "rag":rag,"rag_snapshot":rag_info,"targets":list(tasks),"token_quota":None,
+              "model":getattr(backend,"model","injected")})
+    output=ContestOutput(root,tasks,include_candidates=True)
+    store=output.store
+    quota=TokenAccounting(root/"local-token-usage.jsonl")
+    model=backend or LocalModel()
+    token=bench._contest_store.set(store)
+    cpu=None
+    result={"stop_reason":"complete"}
+    calls=Counter()
+    factory_at={}
+    blocked=set()
+    factory_requests=Counter()
+    main_stop=Event()
+    try:
+        cpu=CpuPool(root,tasks,cfg,quota,store,deadline,workers,notify)
+        with Sandbox() as main_pool, local_worker(main_pool,main_stop,deadline):
+            # Early preparation pass: CPU lanes can work immediately after
+            # each validator is installed while GPU prepares the next one.
+            setup_end=min(deadline,start+seconds*.28)
+            for i,(pid,task) in enumerate(tasks.items()):
+                if time.monotonic()>=setup_end:
+                    break
+                remaining=max(1,len(tasks)-i)
+                setup_deadline=min(setup_end,time.monotonic()+max(2,(setup_end-time.monotonic())/remaining))
+                state=bench.read_state(root,pid)
+                state["stage"]="setup"
+                bench.save_state(root,pid,state)
+                notify(f"[{pid}] local validator preparation")
+                status=bench.setup(root,task,cfg,state,quota,
+                    lambda msgs,**kw:model.request(msgs,deadline=setup_deadline,**kw),
+                    setup_deadline,notify)
+                state["setup_result"]=status
+                state["stage"]="targeted"
+                bench.save_state(root,pid,state)
+                trace_append(root/"local-events.jsonl",{"task":pid,"event":"setup","status":status})
+            while time.monotonic()<deadline-3:
+                options=[]
+                for pid,task in tasks.items():
+                    ids=bench.remaining(root,task,cfg,store)
+                    for sid in ids:
+                        if sid not in blocked and not store.compile_failure(task,next(s for s in task.solutions if s["id"]==sid)):
+                            options.append((calls[pid],calls[sid],pid,sid))
+                if not options:
+                    break
+                _,_,pid,sid=min(options)
+                task=tasks[pid]
+                slice_end=min(deadline,time.monotonic()+max(20,min(180,(deadline-time.monotonic()))))
+                session=bench.session_for(root,task,sid,cfg,"qwen",slice_end,store=store)
+                if session.state["finished"] or not session.available():
+                    blocked.add(sid)
+                    continue
+                ready=("validator" in task.supplied or "validator" in session.generated)
+                session.local_gpu=True
+                session.defer_generation=True
+                session.adaptive_enabled=True
+                session.background_submit=lambda p,pid=pid,sid=sid:cpu.submit(pid,sid,p)
+                session.tools.pop("stress_test",None)
+                if ready:
+                    session.tools.pop("install_judge",None)
+                session.state.update(auto_neighbors=True,auto_rag=True,auto_rag_replay=True)
+                snap=cpu.snapshot(pid)
+                state=bench.read_state(root,pid)
+                session.benchmark_context=bench.task_context(root,task,cfg,state,sid,store)
+                session.benchmark_context["cpu_progress"]=snap
+                contract=load_contract(root,task)
+                if contract:
+                    session.benchmark_context["validator_contract"]=contract
+                # An optional factory occupies the same GPU stream. Only
+                # request one when the task has seen a targeted round and
+                # currently has no runnable/queued specialized profile.
+                active=snap.get("specialized_active",0)+snap.get("queued",0)
+                if (ready and calls[pid]>0 and not active
+                        and len(bench.remaining(root,task,cfg,store))>=2
+                        and time.monotonic()-factory_at.get(pid,-1e9)>120
+                        and deadline-time.monotonic()>45
+                        and factory_requests[pid]*3<=calls[pid]):
+                    factory_at[pid]=time.monotonic()
+                    factory_requests[pid]+=1
+                    notify(f"[{pid}] local GPU specialized generator; CPU workers continue")
+                    specialized_request(root,task,sid,contract,snap,model,quota,cfg,slice_end,
+                                        max_tokens,cpu)
+                    calls[pid]+=1
+                    continue
+                if ready and not active:
+                    session.benchmark_context["generator_policy"]="If useful, propose a small reusable generator via generate_and_test; CPU workers will run it. Prefer a complementary family, not generic random inputs."
+                session.save()
+                q=bench.quota_for(root,pid,cfg,quota,sid)
+                notify(f"[{sid}] local GPU round {session.state['rounds']+1}; CPU workers continue")
+                status=run_loop(session,quota=q,
+                    chat=lambda msgs,**kw:model.request(msgs,deadline=slice_end,**kw),
+                    max_rounds=session.state["rounds"]+1,max_tokens=max_tokens,deadline=slice_end,
+                    allow_rag=False,allow_coverage=False,allow_diagnostics=False,
+                    stop_on_candidate=True)
+                calls[pid]+=1;calls[sid]+=1
+                trace_append(root/"local-events.jsonl",{"task":pid,"solution":sid,
+                             "event":"model_round","status":status["status"]})
+                if status["status"]=="api_error":
+                    result["stop_reason"]="local_model_error"
+                    notify("Local model request failed; CPU lanes remain independent")
+                    break
+            # If the GPU is done, let active CPU lanes use the remaining search
+            # window. Never join at individual task boundaries.
+            while cpu and time.monotonic()<deadline and any(bench.remaining(root,t,cfg,store) for t in tasks.values()):
+                # Without any usable validator, CPU stress must not run targets.
+                if result["stop_reason"]=="local_model_error":
+                    if not any("validator" in t.supplied or cpu.snapshot(pid).get("validator_ready")
+                               for pid,t in tasks.items()):
+                        break
+                time.sleep(min(.25,max(0,deadline-time.monotonic())))
+    except KeyboardInterrupt:
+        result["stop_reason"]="interrupted"
+    finally:
+        main_stop.set()
+        if cpu:
+            result["cpu_cleanup_complete"]=cpu.close(final)
+            result["cpu"]={pid:cpu.snapshot(pid) for pid in tasks}
+        bench._contest_store.reset(token)
+        # Incremental strict/candidate ZIPs are already durable. Best-effort
+        # is deliberately NOT generated: unknown/rejected inputs are not valid.
+        result.update(score=summarize(tasks,store),usage=quota.summary(),
+                      specialized_requests=dict(factory_requests),
+                      elapsed_s=round(time.monotonic()-start,3))
+        if time.monotonic()>=deadline and result["stop_reason"]=="complete":
+            result["stop_reason"]="deadline"
+        write_json(root/"local-report.json",result)
+        notify("STOP: "+result["stop_reason"]+" SCORE: "+json.dumps({k:v for k,v in result["score"].items() if k!="solutions"}))
+    return result
+
+
+def main(argv=None):
+    parser=argparse.ArgumentParser(description=__doc__)
+    source=parser.add_mutually_exclusive_group()
+    source.add_argument("--manifest",type=Path)
+    source.add_argument("--task-folder",type=Path,default=None)
+    parser.add_argument("--run",type=Path)
+    parser.add_argument("--seconds",type=int,default=3600)
+    parser.add_argument("--workers",type=int,default=3)
+    parser.add_argument("--backend",choices=("ollama","llama"),default="ollama")
+    parser.add_argument("--model")
+    parser.add_argument("--context",type=int,default=8192)
+    parser.add_argument("--max-tokens",type=int,default=4096)
+    parser.add_argument("--setup-tokens",type=int,default=4096)
+    parser.add_argument("--no-thinking",action="store_true")
+    parser.add_argument("--no-rag",action="store_true")
+    parser.add_argument("--rag-home",type=Path)
+    parser.add_argument("tasks",nargs="*")
+    args=parser.parse_args(argv)
+    if not 1<=args.seconds<=86400 or not 1<=args.workers<=8 or not 2048<=args.context<=65536:
+        parser.error("invalid seconds/workers/context")
+    if not 1<=args.max_tokens<=args.context or not 1<=args.setup_tokens<=4096:
+        parser.error("invalid per-request generation limits")
+    if args.rag_home:
+        os.environ["AVITOHACK_RETRIEVAL_HOME"]=str(args.rag_home.expanduser().resolve())
+    elif (Path.home()/"avitohack-rag-expanded"/"index"/"codehacks.sqlite").is_file():
+        os.environ.setdefault("AVITOHACK_RETRIEVAL_HOME",str(Path.home()/"avitohack-rag-expanded"))
+    from .launch import manifest_from_folder,write_json
+    from evaluation.external import load_manifest
+    root=args.run or Path("results")/("local-gpu-"+time.strftime("%Y%m%d-%H%M%S"))
+    manifest=args.manifest
+    if manifest is None:
+        folder=args.task_folder or Path("data/problems")
+        manifest=root/"local-manifest.json"
+        write_json(manifest,manifest_from_folder(folder,2,256,include_reference=True))
+    tasks=load_manifest(manifest,trust_judge=True)
+    if args.tasks:
+        if len(set(args.tasks))!=len(args.tasks) or any(t not in tasks for t in args.tasks):
+            parser.error("unknown or repeated task ID")
+        tasks={t:tasks[t] for t in args.tasks}
+    model=LocalModel(args.backend,args.model,args.context,thinking=not args.no_thinking)
+    # Prevent two local-mode processes from sharing the GPU request stream.
+    lock_path=Path.home()/".cache"/"avitohack-local-gpu.lock"
+    lock_path.parent.mkdir(parents=True,exist_ok=True)
+    with lock_path.open("a") as lock:
+        try: fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except BlockingIOError: parser.error("another local GPU run already owns the model")
+        print("Run directory:",root,flush=True)
+        run(root,tasks,seconds=args.seconds,workers=args.workers,backend=model,
+            rag=not args.no_rag,max_tokens=args.max_tokens,setup_tokens=args.setup_tokens,
+            notify=lambda message:print(message,flush=True))
+
+
+if __name__=="__main__":
+    main()

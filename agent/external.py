@@ -194,9 +194,10 @@ class ExternalSession(Session):
                 checked[s["id"]]={"status":"deferred","input_hash":digest(stdin)}
                 continue
             if prepared is None:
-                prepared=prepare_evidence(self.task,stdin,generated,detail=detail,closed=closed)
+                strict={"require_valid":True} if getattr(self,"require_valid_input",False) else {}
+                prepared=prepare_evidence(self.task,stdin,generated,detail=detail,closed=closed,**strict)
             result=check_external(self.task,s,stdin,generated,prepared=prepared,
-                                  validation_detail=detail,closed=closed)
+                                  validation_detail=detail,closed=closed,**({"require_valid":True} if getattr(self,"require_valid_input",False) else {}))
             if closed and self._check_stopped() and result["status"]!="verified":
                 checked[s["id"]]={"status":"deferred","input_hash":digest(stdin)}
                 continue

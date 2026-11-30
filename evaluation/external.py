@@ -283,9 +283,11 @@ def expected_output(task,stdin,generated):
     return a["stdout"],"provisional_oracle"
 
 
-def prepare_evidence(task,stdin,generated,*,detail=None,closed=False):
+def prepare_evidence(task,stdin,generated,*,detail=None,closed=False,require_valid=False):
     """Reuse validator/oracle runs across all solutions of one task/input."""
     valid=validity(task,stdin,generated,detail=detail,closed=closed)
+    if require_valid and valid not in ("official_sample","trusted_validator","provisional_validator"):
+        return valid,None,"unknown"
     generated_rejection=(closed and valid=="provisional_invalid" and
                          "validator" in generated and "validator" not in task.supplied and
                          "oracle" in task.supplied and
@@ -300,14 +302,20 @@ def prepare_evidence(task,stdin,generated,*,detail=None,closed=False):
     return valid,expected,origin
 
 
-def check_external(task,solution,stdin,generated,*,prepared=None,validation_detail=None,closed=False):
+def check_external(task,solution,stdin,generated,*,prepared=None,validation_detail=None,closed=False,require_valid=False):
     detail={} if validation_detail is None else validation_detail
-    valid,expected,origin=prepared if prepared is not None else prepare_evidence(task,stdin,generated,detail=detail,closed=closed)
+    valid,expected,origin=prepared if prepared is not None else prepare_evidence(task,stdin,generated,detail=detail,closed=closed,require_valid=require_valid)
     ev={"validity":valid,"expected_source":origin}
     if detail.get("validator_disagreed"):
         ev["validator_disagreed"]=True
         if detail.get("validator_reason"):
             ev["validator_reason"]=detail["validator_reason"]
+    if require_valid and valid not in ("official_sample","trusted_validator","provisional_validator"):
+        result=dict(status="invalid" if valid!="unknown" else "error",
+                    reason="input not accepted by current validator: "+valid,evidence=ev)
+        if detail.get("validator_reason"):
+            result["validator_reason"]=detail["validator_reason"]
+        return result
     if valid in ("invalid","provisional_invalid"):
         result=dict(status="invalid" if valid=="invalid" else "candidate",
                     reason=valid,evidence=ev)

@@ -625,6 +625,8 @@ class Session:
         if name=="try_tests":
             if set(args)-{"inputs","stop_on_hit"}:
                 raise ToolInputError("unknown arguments")
+            if getattr(self,"local_gpu",False) and isinstance(args.get("inputs"),list) and len(args["inputs"])>3:
+                raise ToolInputError("local GPU mode: at most three direct tests; submit a reusable generator for larger batches")
             return self._batch(args.get("inputs"),args.get("stop_on_hit",True),name,start)
         if name=="generate_and_test":
             from .generator import generate
@@ -652,6 +654,21 @@ class Session:
             options={"size":args["size"]} if "size" in args else {}
             if "mode" in args:
                 options["mode"]=args["mode"]
+            if getattr(self,"defer_generation",False):
+                seed=args.get("seed",0); count=args.get("count",64)
+                if type(seed) is not int or not 0<=seed<=2**31-1 or type(count) is not int or not 1<=count<=64:
+                    raise ToolInputError("invalid generator seed or count")
+                try:
+                    schedule=profiles((([options] if options else [])+schedule+
+                                      [{"size":x} for x in replay_sizes if x is not None])[:8])
+                except ValueError as exc:
+                    raise ToolInputError(str(exc)) from exc
+                proposal={"source":code,"templates":templates,"schedule":schedule,"seed":seed}
+                callback=getattr(self,"background_submit",None)
+                if callback is None or callback(proposal) is False:
+                    return {"status":"generator_error","reason":"CPU generator queue unavailable or full"}
+                return {"status":"queued","generator_id":digest(code),"checked":0,
+                        "reason":"CPU workers will generate and independently validate inputs"}
             generated,info=generate(code,args.get("seed",0),args.get("count",64),templates=templates,**options)
             if generated is None:
                 return info

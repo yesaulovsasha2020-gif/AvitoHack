@@ -26,6 +26,8 @@ def messages(session,feedback=None,*,allow_rag=True,allow_coverage=True,allow_di
     if getattr(session,"compact_tools",False):
         keep={"try_tests","generate_and_test","stress_help","stress_test","budget","get_artifact","history",
               "diagnose","analyze_source"} | MATH
+        if getattr(session,"local_gpu",False):
+            keep.add("install_judge")
         tools={k:v for k,v in tools.items() if k in keep}
     if hasattr(session,"benchmark_context"):
         for name in ("budget","neighbor_search","rag_replay","analyze_source","try_test"):
@@ -101,6 +103,11 @@ def messages(session,feedback=None,*,allow_rag=True,allow_coverage=True,allow_di
     if feedback:
         content["protocol_feedback"]=str(feedback)[:500]
     system=SYSTEM
+    if getattr(session,"local_gpu",False):
+        system += ("\nLocal GPU mode: generate_and_test submits a reusable generator to independent CPU "
+                   "workers; its queued status is NOT a checked result. Consult the next task_progress "
+                   "snapshot for measured results. Prefer a small direct try_tests batch for immediate "
+                   "feedback. Do not repeat queued generators. Follow the validator contract and statement.")
     if getattr(session,"role",None)=="quick":
         system += "\nQuick-search role: propose a distinct boundary/structured family or a short parameterized generator. Use current results; avoid repeating tested families. If primary_solution_id matches your target, choose a complementary family. All offered tools remain available."
     if context["problem"].get("judge_mode")=="external":

@@ -158,6 +158,8 @@ def scope_for(root,pid):
 def quota_for(root,pid,cfg,quota,phase):
     task=scope_for(root,pid)
     limits={scope_root(root):{},task:{"input":cfg["task_input"],"output":cfg["task_output"],"total":cfg.get("task_total",35000)}}
+    if cfg.get("local_gpu"):
+        return ScopedQuota(quota,{scope_root(root):{},task:{},task+":"+phase:{}})
     if phase=="setup":
         limits[task+":setup"]={"output":cfg["setup_output"]}
     elif phase=="triage":
@@ -257,6 +259,7 @@ def session_for(root,task,sid,cfg,mode,deadline,*,store=None,role=None):
           max_time=auto_time if auto else cfg["max_time"],store=store,role=role)
     s.skip_solved=True
     s.closed_contest=cfg.get("closed_contest",False)
+    s.require_valid_input=bool(cfg.get("local_gpu"))
     if independent:
         s.background_submit=lambda proposal: independent.submit(task.id,sid,proposal)
     s.parallel_enabled=cfg.get("parallel_search",False)

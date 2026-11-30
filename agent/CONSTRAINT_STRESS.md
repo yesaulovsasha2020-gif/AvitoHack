@@ -95,3 +95,7 @@ dependent sizes, uniqueness, ordering, sums, long decimals, byte limits,
 fixed-domain enumeration, optional geometry, impossible contracts and the
 public adapter. Validation is performed only in the tests. The benchmark
 scheduler is intentionally unchanged.
+
+## Local GPU scheduling
+
+See [LOCAL_GPU.md](LOCAL_GPU.md) for the time-based single-model mode with independent CPU generation and validation.
