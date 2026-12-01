@@ -72,6 +72,8 @@ class RunStore:
         self._incomplete_journal_tail=False
         self.records = []
         self.cache = {}
+        self._by_solution = {}
+        self._history_by_solution = {}
         self.hits = {}
         self.compile_failures = {}
         with self._lock:
@@ -106,6 +108,8 @@ class RunStore:
         self.records.append(record)
         self.cache[(record["solution_id"],record["fingerprint"],record["input_hash"])] = record
         key=(record["solution_id"],record["fingerprint"])
+        self._by_solution.setdefault(key,{})[record["input_hash"]]=record
+        self._history_by_solution.setdefault(key,[]).append(record)
         execution=record.get("execution",{})
         if execution.get("status")=="CE" and execution.get("stage")=="compile":
             self.compile_failures[key]=record
@@ -179,6 +183,14 @@ class RunStore:
     def lookup(self,task,solution,stdin):
         with self._lock:
             return self.cache.get((solution["id"],task.fingerprint(solution),digest(stdin)))
+
+    def records_for(self,task,solution,*,latest_only=False):
+        """Stable snapshot of only the requested solution/fingerprint."""
+        key=(solution["id"],task.fingerprint(solution))
+        with self._lock:
+            if latest_only:
+                return list(self._by_solution.get(key,{}).values())
+            return list(self._history_by_solution.get(key,[]))
 
     def compile_failure(self,task,solution):
         with self._lock:

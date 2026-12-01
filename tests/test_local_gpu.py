@@ -110,6 +110,87 @@ class LocalGpuTests(unittest.TestCase):
             self.assertEqual(submitted[-1]["response_format"]["json_schema"]["schema"],schema)
             self.assertNotIn("short_window_no_thinking",model.last_metrics)
 
+    def test_local_setup_separates_fallback_and_comparison(self):
+        from agent import bench
+        from agent.constraint_validator import SPEC_SCHEMA
+        from agent.setup_protocol import judge_response_schema
+        with TemporaryDirectory() as d:
+            fixture(d)
+            path=Path(d)/"manifest.json"
+            raw=json.loads(path.read_text())
+            raw["problems"][0]["comparison"]="unknown"
+            path.write_text(json.dumps(raw))
+            task=load_manifest(path,trust_judge=True)["1"]
+            root=Path(d)/"run"
+            cfg=dict(bench.DEFAULTS,local_gpu=True,closed_contest=True,
+                     constraint_validator=True,setup_rounds=5,random_tests=0,
+                     setup_output=4096,finalize_seconds=0,rag=False)
+            requested=[]
+            def request(messages,**kwargs):
+                req=json.loads(messages[1]["content"])["requested"]
+                requested.append(req)
+                if req.get("validator_spec"):
+                    self.assertEqual(kwargs["response_schema"],SPEC_SCHEMA)
+                    return reply({"blocks":[],"rules":[],"unsupported":["unmapped input"]})
+                if req.get("validator"):
+                    self.assertFalse(req["comparison"])
+                    self.assertEqual(kwargs["response_schema"],judge_response_schema(validator=True))
+                    return reply({"validator":"```python\n"+VALIDATOR+"\n```"})
+                self.assertEqual(kwargs["response_schema"],judge_response_schema(comparison=True))
+                return reply({"comparison":"tokens"})
+            def execute(src,stdin,**kwargs):
+                return {"status":"OK","stdout":"VALID" if src["code"]==VALIDATOR else "1\n"}
+            state=bench.read_state(root,"1")
+            with patch("evaluation.external.execute",side_effect=execute):
+                result=bench.setup(root,task,cfg,state,TokenAccounting(root/"usage.jsonl"),
+                                   request,time.monotonic()+60,lambda _:None)
+            self.assertEqual(result,"ok")
+            self.assertEqual(len(requested),4)
+            self.assertEqual(state["judge_preparation"],{"validator_ready":True,"comparison_ready":True})
+
+    def test_local_setup_reports_missing_comparison(self):
+        from agent import bench
+        with TemporaryDirectory() as d:
+            fixture(d,supplied=True)
+            path=Path(d)/"manifest.json"
+            raw=json.loads(path.read_text())
+            raw["problems"][0]["comparison"]="unknown"
+            path.write_text(json.dumps(raw))
+            task=load_manifest(path,trust_judge=True)["1"]
+            root=Path(d)/"run"
+            cfg=dict(bench.DEFAULTS,local_gpu=True,closed_contest=True,
+                     constraint_validator=True,setup_rounds=1,random_tests=0,
+                     setup_output=4096,finalize_seconds=0,rag=False)
+            state=bench.read_state(root,"1")
+            with patch("evaluation.external.execute",return_value={"status":"OK","stdout":"VALID"}):
+                result=bench.setup(root,task,cfg,state,TokenAccounting(root/"usage.jsonl"),
+                    lambda *a,**kw:reply({"comparison":"unknown"}),time.monotonic()+60,lambda _:None)
+            self.assertEqual(result,"setup_incomplete")
+            self.assertEqual(state["judge_preparation"],{"validator_ready":True,"comparison_ready":False})
+
+    def test_reviewed_fixture_metadata_requires_exact_identity(self):
+        from evaluation.dataset import DATA
+        from evaluation.reviewed_manifest import attach_reviewed_fixtures
+        from agent.launch import manifest_from_folder
+        data=manifest_from_folder(DATA,2,256,include_reference=True)
+        data["problems"][0]["statement"]+=" altered"
+        data["problems"][1]["oracle"]["code"]+="\n# changed"
+        data["problems"][3]["time_limit_s"]=1
+        self.assertEqual(attach_reviewed_fixtures(data),["3","5","6","7","8","9","10"])
+        self.assertNotIn("validator",data["problems"][0])
+        self.assertNotIn("validator",data["problems"][1])
+        self.assertNotIn("validator",data["problems"][3])
+        self.assertEqual(data["problems"][2]["comparison"],"unknown")
+        self.assertIn("checker",data["problems"][2])
+        self.assertIn("checker",data["problems"][6])
+        self.assertEqual(data["problems"][4]["comparison"],"tokens")
+        # Generated source is checked as ordinary Python, without running it
+        # on the host. Execution uses the same isolated judge protocol.
+        for row in data["problems"]:
+            for key in ("validator","checker"):
+                if key in row:
+                    compile(row[key]["code"],"<reviewed fixture>","exec")
+
     def test_accounting_has_no_token_caps(self):
         with TemporaryDirectory() as d:
             q=TokenAccounting(Path(d)/"usage.jsonl")

@@ -121,7 +121,7 @@ class LocalModel:
             max_tokens=64,deadline=deadline,thinking=False)
         choice=response.choices[0]
         actual=json.loads(choice.message.content)
-        if not isinstance(actual,dict) or choice.finish_reason=="length":
+        if actual!={"ok":True} or choice.finish_reason=="length":
             raise ValueError("local model did not return a complete JSON object")
         return {"elapsed_s":round(time.monotonic()-started,3),"decode_tokens_per_s":round(self.rate,2),
                 "prompt_tokens_per_s":round(self.prompt_rate,2),"usage":vars(response.usage) if response.usage else {},
@@ -586,7 +586,7 @@ def run(root,tasks,*,seconds=3600,workers=3,backend=None,rag=True,max_tokens=409
              parallel_llms=1,background_llm_percent=0,checker_workers=1,random_tests=0,
              structural_search=True,performance_search=True,shared_triage=False,
              rag=rag,rag_guidance=False,compact_tools=True,coverage=False,diagnostics=False,
-             stop_on_candidate=True,setup_rounds=3,setup_output=setup_tokens,max_tokens=max_tokens,
+             stop_on_candidate=True,setup_rounds=5,setup_output=setup_tokens,max_tokens=max_tokens,
              max_tests=10000,max_calls=1000,max_time=3600,auto_seconds=3600,
              task_seconds=3600,background_tests=10000,background_batch=4,
              targets=list(tasks),finalize_seconds=reserve)
@@ -661,14 +661,16 @@ def run(root,tasks,*,seconds=3600,workers=3,backend=None,rag=True,max_tokens=409
                     blocked.add(sid)
                     continue
                 ready=("validator" in task.supplied or "validator" in session.generated)
-                if (not ready and pid not in preparation_retries and seconds>=120
+                checker_ready=("checker" in task.supplied or "checker" in session.generated
+                               or task.judge["comparison"]=="tokens" or session.generated.get("comparison")=="tokens")
+                if ((not ready or not checker_ready) and pid not in preparation_retries and seconds>=120
                         and deadline-time.monotonic()>120):
                     state=bench.read_state(root,pid)
                     if state.get("setup_rounds",0)<cfg["setup_rounds"] and state.get("setup_requests",0)<cfg["setup_rounds"]+1:
                         preparation_retries.add(pid)
                         retry_end=min(deadline-10,time.monotonic()+max(90,min(300,
                             40+2100/max(3,getattr(model,"rate",14)))))
-                        notify(f"[{pid}] retrying missing validator before targeted work")
+                        notify(f"[{pid}] retrying incomplete judge preparation before targeted work")
                         status=bench.setup(root,task,cfg,state,quota,
                             lambda msgs,**kw:model.request(msgs,deadline=retry_end-5,**kw),
                             retry_end,notify)
@@ -682,8 +684,6 @@ def run(root,tasks,*,seconds=3600,workers=3,backend=None,rag=True,max_tokens=409
                 session.adaptive_enabled=True
                 session.background_submit=lambda p,pid=pid,sid=sid:cpu.submit(pid,sid,p)
                 session.tools.pop("stress_test",None)
-                checker_ready=("checker" in task.supplied or "checker" in session.generated
-                               or task.judge["comparison"]=="tokens" or session.generated.get("comparison")=="tokens")
                 trusted_validator="validator" in task.supplied
                 if trusted_validator and checker_ready:
                     session.tools.pop("install_judge",None)
@@ -756,6 +756,9 @@ def run(root,tasks,*,seconds=3600,workers=3,backend=None,rag=True,max_tokens=409
         if cpu:
             result["cpu_cleanup_complete"]=cpu.close(final)
             result["cpu"]={pid:cpu.snapshot(pid) for pid in tasks}
+        result["preparation"]={pid:{"status":bench.read_state(root,pid).get("setup_result","not_started"),
+                                    **bench.read_state(root,pid).get("judge_preparation",{})}
+                               for pid in tasks}
         bench._contest_store.reset(token)
         # Incremental strict/candidate ZIPs are already durable. Best-effort
         # is deliberately NOT generated: unknown/rejected inputs are not valid.
@@ -793,6 +796,8 @@ def main(argv=None):
     parser.add_argument("--setup-tokens",type=int,default=4096)
     parser.add_argument("--no-thinking",action="store_true")
     parser.add_argument("--no-rag",action="store_true")
+    parser.add_argument("--reviewed-fixtures",action="store_true",
+                        help="use existing reviewed judge metadata only for exact bundled fixtures (not a blind benchmark)")
     parser.add_argument("--rag-home",type=Path)
     parser.add_argument("tasks",nargs="*")
     args=parser.parse_args(argv)
@@ -816,7 +821,14 @@ def main(argv=None):
     if manifest is None:
         folder=args.task_folder or Path("data/problems")
         manifest=root/"local-manifest.json"
-        write_json(manifest,manifest_from_folder(folder,2,256,include_reference=True))
+        data=manifest_from_folder(folder,2,256,include_reference=True)
+        if args.reviewed_fixtures:
+            from evaluation.reviewed_manifest import attach_reviewed_fixtures
+            matched=attach_reviewed_fixtures(data)
+            print("Reviewed fixtures:",",".join(matched) or "none",flush=True)
+        write_json(manifest,data)
+    elif args.reviewed_fixtures:
+        parser.error("--reviewed-fixtures requires numbered task folders, not --manifest")
     tasks=load_manifest(manifest,trust_judge=True)
     if args.tasks:
         if len(set(args.tasks))!=len(args.tasks) or any(t not in tasks for t in args.tasks):

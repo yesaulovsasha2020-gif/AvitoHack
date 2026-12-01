@@ -565,7 +565,7 @@ def setup(root,task,cfg,state,quota,request,deadline,notify=print,*,parallel=Non
         return "ok"
     closed=cfg.get("closed_contest",False)
     local_schema_mode=bool(cfg.get("local_gpu") and cfg.get("constraint_validator",False))
-    setup_limit=min(3 if local_schema_mode else 2,cfg["setup_rounds"]) if closed else cfg["setup_rounds"]
+    setup_limit=min(5 if local_schema_mode else 2,cfg["setup_rounds"]) if closed else cfg["setup_rounds"]
     while state["setup_rounds"]<setup_limit:
         if not remaining(root,task,cfg):
             break
@@ -612,8 +612,9 @@ def setup(root,task,cfg,state,quota,request,deadline,notify=print,*,parallel=Non
                       and (state.get("local_spec_attempts",0)<2 if local_schema_mode
                            else not state.get("constraint_spec_attempted")))
         standalone_spec=bool(use_spec and local_schema_mode)
-        if standalone_spec:
-            # Keep validation interpretation separate from output comparison.
+        if local_schema_mode and need_validator:
+            # A failed declarative validator must have a dedicated Python
+            # fallback; do not make a short response carry two distinct jobs.
             need_comparison=False
         msgs=setup_prompt(task,s,need_validator,need_generator,need_comparison,state.get("setup_feedback"))
         if closed:
@@ -658,6 +659,25 @@ def setup(root,task,cfg,state,quota,request,deadline,notify=print,*,parallel=Non
                 msgs[0]["content"]=SPEC_PROMPT
                 payload["requested"]={"validator_spec":True}
                 msgs[1]["content"]=dump(payload)
+        response_schema=None
+        if standalone_spec:
+            response_schema=SPEC_SCHEMA
+        elif local_schema_mode and not need_generator:
+            from .setup_protocol import judge_response_schema
+            response_schema=judge_response_schema(validator=need_validator,comparison=need_comparison)
+            if need_validator:
+                msgs[0]["content"] = ("Return exactly one JSON object with validator, a complete Python input "
+                    "validator reading stdin and printing VALID or INVALID. Check only stated input guarantees "
+                    "and accept every official sample, including negative-answer instances. "
+                    "Do not return a generator, comparison, or reference. Use ordinary Python source without markdown. "
+                    "Repair the concrete previous_feedback error.")
+            else:
+                msgs[0]["content"] = ("Return exactly one JSON object with comparison set to tokens only if "
+                    "the statement requires one exact token sequence, otherwise unknown. "
+                    "For multiple valid answers or numeric tolerance optionally include checker, complete Python "
+                    "reading JSON {stdin,actual,expected}, printing ACCEPT or REJECT. "
+                    "Matching official samples is not proof of unique output. If uncertain, use unknown. "
+                    "Do not return a validator, generator, or reference.")
         if need_generator:
             from .constraint_validator import load_contract
             contract=load_contract(root,task)
@@ -683,7 +703,7 @@ def setup(root,task,cfg,state,quota,request,deadline,notify=print,*,parallel=Non
                 response=parallel.overlap(request,msgs,max_tokens=cap,stream=False)
             else:
                 response=request(msgs,max_tokens=cap,stream=False,
-                                 **({"response_schema":SPEC_SCHEMA} if standalone_spec else {}))
+                                 **({"response_schema":response_schema} if response_schema is not None else {}))
         except Exception as exc:
             sq.settle(key)
             state["setup_api_error"]=error_info(exc)
@@ -800,6 +820,19 @@ def setup(root,task,cfg,state,quota,request,deadline,notify=print,*,parallel=Non
         save_state(root,pid,state)
         event(root,pid,"setup_attempt",round=state["setup_rounds"],feedback=state["setup_feedback"])
         notify(f"[{pid}] setup result: {dump(state['setup_feedback'])[:1200]} | tokens {getattr(usage,'prompt_tokens',None)}/{getattr(usage,'completion_tokens',None)}")
+    if local_schema_mode and isinstance(task,ExternalTask):
+        ids=remaining(root,task,cfg)
+        if ids:
+            session=session_for(root,task,ids[0],cfg,"manual",deadline,role="setup")
+            generated=session.generated
+            validator_ready="validator" in task.supplied or "validator" in generated
+            comparison_ready=("checker" in task.supplied or "checker" in generated
+                              or task.judge["comparison"]=="tokens" or generated.get("comparison")=="tokens")
+            state["judge_preparation"]={"validator_ready":validator_ready,
+                                        "comparison_ready":comparison_ready}
+            save_state(root,pid,state)
+            if not validator_ready or not comparison_ready:
+                return "setup_incomplete"
     return "ok"
 
 

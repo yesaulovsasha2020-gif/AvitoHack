@@ -128,7 +128,7 @@ on avitohack-experiment:
   layers and unrelated tools are removed. Legacy prompts are unchanged.
 - Initial judge preparation adapts to model decode speed and task count.
   It uses a shared time budget of up to half of remaining search time
-  instead of a fixed 18% for normal runs. A missing validator may receive
+  instead of a fixed 18% for normal runs. An incomplete judge may receive
   one later bounded setup retry before targeted work. Small repair slices
   do not inherit the full global cleanup reserve.
 - Changing a judge after exportable provisional results exist is refused in
@@ -147,8 +147,9 @@ and throughput still need measurement.
 
 Local GPU setup requests the restricted declarative validator JSON as a standalone
 response, using the backend JSON schema constraint. Up to two attempts repair
-the specification; the third slot can be used for legacy Python fallback or
-separate output comparison metadata. Output-comparison metadata is no longer
+the specification. The Python fallback and output policy use separate
+schema-constrained requests, within at most five preparation rounds. Missing
+components are reported as setup_incomplete rather than ok. Output-comparison metadata is no longer
 required in the validator response. Every installed validator still passes the
 existing static audit and isolated sample checks; partial specifications are
 not promoted to valid judges. RAG retrieval starts independently before waiting
@@ -171,3 +172,20 @@ separate archive coverage counts (which may overlap) and supplied judge
 metadata. A raw disagreement is not a successful verification. A semantic
 checker must accept the reference output for a fixture before its rejection
 of an alternative answer can be used as evidence of WA.
+
+
+### Reviewed fixtures versus blind preparation
+
+The optional --reviewed-fixtures flag applies existing repository judges to
+numbered folders only when the statement, reference source, language and
+resource limits exactly match the bundled fixture and no explicit judge
+metadata overrides it. Tasks 3 and 7 use semantic checkers; other matched
+tasks use exact tokens. Unmatched tasks stay in blind preparation mode.
+This is a reviewed-fixture experiment, not evidence that the model can
+reconstruct judges for unseen tasks. The default remains blind preparation.
+
+Explicit clauses permitting alternative answers or requiring numerical
+tolerance block a generated token-only comparison; the absence of such
+a clause is not proof of uniqueness. Generated judge scripts always remain
+provisional. A revised result supersedes its earlier record, and the
+per-solution record index avoids repeated full-journal scans.

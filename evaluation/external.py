@@ -201,6 +201,25 @@ def verify_scripts(task,scripts,comparison,*,check_supplied_comparison=False,inv
 
 # Only reject a missing, explicitly required second line for a zero-length
 # numeric sequence. Samples alone cannot establish a format requirement.
+def explicit_nonunique_output(statement):
+    """Recognize only explicit output clauses incompatible with token equality.
+
+    This is a conservative rejection guard, not a way to infer uniqueness or
+    to supply a semantic checker. Missing evidence remains unknown.
+    """
+    header=re.search(r"(?im)^#{1,6}\s*(?:формат вывода|выходные данные|output(?: format| specification)?)\s*$",statement)
+    if not header:
+        return None
+    section=re.split(r"(?im)^#{1,6}\s*(?:пример[ы]?|examples?|sample(?:s| input)?)\b",
+                     statement[header.end():],maxsplit=1)[0]
+    if re.search(r"(?i)(?:абсолютн\w+|относительн\w+)\s+погрешност\w*|(?:absolute|relative)\s+error",section):
+        return "explicit numeric output tolerance"
+    if re.search(r"(?i)(?:вывести|выведите|выводить)\s+люб(?:ой|ую|ое|ые)\s+из\s+них|"
+                 r"(?:print|output)\s+any\s+(?:of them|valid (?:answer|solution))",section):
+        return "explicit permission for alternative correct outputs"
+    return None
+
+
 def counted_input_has_second_line(statement):
     return bool(re.search(
         r"(?:во второй строке|(?:on|in) the second line|the second line (?:contains|has))"

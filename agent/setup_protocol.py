@@ -19,6 +19,36 @@ def input_list(value):
     return list(dict.fromkeys(strings))
 
 
+def judge_response_schema(*, validator=False, comparison=False):
+    """Constrain judge-only responses to the requested phase.
+
+    JSON grammar constrains transport, not Python correctness or trust.
+    """
+    props={}
+    required=[]
+    if validator:
+        props["validator"]={"type":"string"}
+        required.append("validator")
+    if comparison:
+        props["comparison"]={"type":"string","enum":["tokens","unknown"]}
+        props["checker"]={"type":"string"}
+        required.append("comparison")
+    if not props:
+        raise ValueError("empty judge request")
+    return {"type":"object","properties":props,"required":required,
+            "additionalProperties":False}
+
+
+def unwrap_python_source(text):
+    """Remove only complete, unambiguous transport wrappers."""
+    lines=text.strip().splitlines()
+    if len(lines)>=3 and lines[0].strip() in ("```", "```python", "```py") and lines[-1].strip()=="```":
+        return "\n".join(lines[1:-1])
+    if len(lines)>=2 and lines[0].strip().casefold() in ("python source","python code"):
+        return "\n".join(lines[1:])
+    return text
+
+
 def parse_setup(content,*,generator_only=False,judge_fields=None):
     if not isinstance(content,str) or len(content)>80000:
         raise ValueError("invalid setup response size")
@@ -96,7 +126,7 @@ def parse_setup(content,*,generator_only=False,judge_fields=None):
                 raise ValueError(key+" must be a source string")
             if item.strip().casefold() in {"python source","python code","...","<python source>"}:
                 raise ValueError(key+" contains a placeholder; provide actual executable Python, not the label")
-            value[key]=item
+            value[key]=unwrap_python_source(item) if key in ("validator","checker") else item
     if "validator_spec" in value:
         if not isinstance(value["validator_spec"],dict):
             raise ValueError("validator_spec must be a JSON object")

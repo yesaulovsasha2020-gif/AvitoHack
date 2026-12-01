@@ -36,15 +36,12 @@ def summarize(tasks,store):
     # checks.jsonl, but do not report rejected/replaced results as current.
     rows={}
     verified=provisional=unvalidated=disagreement_only=0
-    current={}
-    for record in store.cache.copy().values():
-        current.setdefault((record["solution_id"],record["fingerprint"]),[]).append(record)
     for task in tasks.values():
         for s in task.solutions:
             good=store.verified(task,s)
             candidates=candidate_rows(store,task,s,latest_only=True)
             eligible=[r for r in candidates if r.get("evidence",{}).get("validity") in ACCEPTED_VALIDITY]
-            observations=[r for r in current.get((s["id"],task.fingerprint(s)),[])
+            observations=[r for r in store.records_for(task,s,latest_only=True)
                           if r["status"]=="candidate"
                           and r.get("evidence",{}).get("validity") not in ("invalid","provisional_invalid")
                           and r.get("evidence",{}).get("output_disagreement")]

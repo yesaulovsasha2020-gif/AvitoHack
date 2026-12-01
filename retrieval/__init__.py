@@ -2,6 +2,7 @@
 from collections.abc import Iterable
 import os
 from pathlib import Path
+from contextlib import closing
 import re
 import sqlite3
 
@@ -24,7 +25,7 @@ def find_tests(problem: dict) -> Iterable[str]:
     db_path = _database_path()
     if not db_path.is_file():
         return []
-    with sqlite3.connect(db_path.as_uri()+"?mode=ro", uri=True) as db:
+    with closing(sqlite3.connect(db_path.as_uri()+"?mode=ro", uri=True)) as db:
         return [r[0] for r in db.execute(
             "SELECT DISTINCT input FROM hacks WHERE task_id=? AND length(input)>0 AND length(input)<=1000000 ORDER BY length(input), input LIMIT 100", (pid.upper(),))]
 

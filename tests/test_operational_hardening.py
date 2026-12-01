@@ -2,6 +2,7 @@
 import json
 from pathlib import Path
 import sqlite3
+from contextlib import closing
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -168,7 +169,7 @@ class RetrievalSnapshotTests(unittest.TestCase):
         index=root/"index"
         index.mkdir(parents=True)
         db_path=index/"codehacks.sqlite"
-        with sqlite3.connect(db_path) as db:
+        with closing(sqlite3.connect(db_path)) as db, db:
             db.executescript("""
                 CREATE TABLE tasks(id TEXT PRIMARY KEY,title TEXT,tags TEXT,url TEXT,statement TEXT,input_spec TEXT);
                 CREATE TABLE hacks(id INTEGER PRIMARY KEY,task_id TEXT,verdict TEXT,input TEXT,expected TEXT,actual TEXT,checker TEXT);
@@ -190,7 +191,7 @@ class RetrievalSnapshotTests(unittest.TestCase):
                 self.assertEqual(first["mode"],"lexical")
                 self.assertEqual(first["database"]["tasks"],1)
                 self.assertEqual(first["vector_index"]["max_length"],None)
-                with sqlite3.connect(db_path) as db:
+                with closing(sqlite3.connect(db_path)) as db, db:
                     db.execute("INSERT INTO hacks VALUES (2,'1A','WA','2','3','2','checker')")
                 second=rag.runtime_snapshot()
                 self.assertNotEqual(first["resume_fingerprint"],second["resume_fingerprint"])
@@ -238,7 +239,7 @@ class RetrievalSnapshotTests(unittest.TestCase):
             task=load_task("2")
             with patch.object(rag,"ROOT",root),patch.object(rag,"DB",db),patch.object(rag,"VEC",root/"missing.npz"):
                 cfg=config_for({"2":task},["2"],None,False,rag=True,coverage=False)
-                with sqlite3.connect(db) as conn:
+                with closing(sqlite3.connect(db)) as conn, conn:
                     conn.execute("INSERT INTO hacks VALUES (2,'1A','WA','2','3','2','checker')")
                 with self.assertRaisesRegex(ValueError,"RAG environment/index changed"):
                     execute(root/"run",{"2":task},cfg,Quota(root/"quota.json"),

@@ -6,7 +6,8 @@ import time
 import sandbox
 from coverage_engine import CoverageTracker, collect
 from evaluation.dataset import digest
-from evaluation.external import (source, verify_scripts, validity, check_external, prepare_evidence)
+from evaluation.external import (source, verify_scripts, validity, check_external, prepare_evidence,
+                                 explicit_nonunique_output)
 from evaluation.storage import SCORING, atomic_bytes, short
 from .session import Session, ToolInputError, dump, trace_append
 from .check_feedback import annotate
@@ -69,6 +70,14 @@ class ExternalSession(Session):
         if not args or set(args)-{"validator","validator_spec","oracle","oracle2","checker","comparison"}:
             raise ToolInputError("invalid judge arguments")
         args=dict(args)
+        comparison_conflict=None
+        if args.get("comparison")=="tokens" and self.task.judge["comparison"]=="unknown":
+            comparison_conflict=explicit_nonunique_output(self.task.statement)
+            if comparison_conflict:
+                args.pop("comparison")
+                if not args:
+                    return dict(status="judge_rejected",reason=comparison_conflict,
+                                rejected=["comparison"])
         contract=None
         invalid_examples=[]
         if "validator_spec" in args:
@@ -148,7 +157,9 @@ class ExternalSession(Session):
             atomic_bytes(self.shared_path,dump({"judge_revision":rev,"judge_sample_check":checks["status"]}).encode("utf-8"))
         return dict(status="judge_installed",revision=rev,provisional=True,
                     sample_check=checks,installed=sorted(scripts),
-                    **({"rejected":rejected} if rejected else {}))
+                    **({"rejected":sorted(set(rejected)|({"comparison"} if comparison_conflict else set()))}
+                       if rejected or comparison_conflict else {}),
+                    **({"comparison_warning":comparison_conflict} if comparison_conflict else {}))
 
     def _valid(self,stdin):
         return validity(self.task,stdin,self.generated,closed=getattr(self,"closed_contest",False))
@@ -187,7 +198,7 @@ class ExternalSession(Session):
             if getattr(self,"skip_solved",False) and (self.store.verified(self.task,s) or
                     (getattr(self,"skip_candidates",False) and any(
                         r.get("evidence",{}).get("validity") in ACCEPTED_VALIDITY
-                        for r in candidate_rows(self.store,self.task,s)))):
+                        for r in candidate_rows(self.store,self.task,s,latest_only=closed)))):
                 checked[s["id"]]={"status":"already_solved","input_hash":digest(stdin)}
                 continue
             if old and old["status"]=="verified":
@@ -390,12 +401,9 @@ def reusable_check(row,revision,closed):
 
 def review_rows(store,task,solution,limit=8,*,skip_revision=None):
     """Recent disagreements that have yet to be confirmed by the judge."""
-    fingerprint=task.fingerprint(solution)
     seen=set()
     review=[]
-    for row in reversed(store.records):
-        if row["solution_id"]!=solution["id"] or row["fingerprint"]!=fingerprint:
-            continue
+    for row in reversed(store.records_for(task,solution)):
         key=row["input_hash"]
         if key in seen:
             continue
@@ -433,12 +441,8 @@ def candidate_rank(record):
 def candidate_rows(store,task,solution,*,latest_only=False):
     # Closed exports select current observations. The session inspector can
     # still show the outcomes recorded under earlier judge revisions.
-    fp=task.fingerprint(solution)
     rows={}
-    records=store.cache.copy().values() if latest_only else store.records
-    for r in records:
-        if r["solution_id"]!=solution["id"] or r["fingerprint"]!=fp:
-            continue
+    for r in store.records_for(task,solution,latest_only=latest_only):
         ev=r.get("evidence",{})
         if (r["status"]=="candidate" and r.get("verdict") in SCORING
             and ev.get("reproduced") and ev.get("validity") not in

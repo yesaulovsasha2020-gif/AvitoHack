@@ -1,5 +1,6 @@
 import argparse, collections, hashlib, importlib.metadata, json, os, platform, re, sqlite3, zipfile, math
 from pathlib import Path
+from contextlib import closing
 import numpy as np
 from html.parser import HTMLParser
 
@@ -94,7 +95,7 @@ def runtime_snapshot(*, verify_embedding=False):
     database_error = None
     if files["database"]["exists"]:
         try:
-            with sqlite3.connect(DB.as_uri() + "?mode=ro", uri=True) as db:
+            with closing(sqlite3.connect(DB.as_uri() + "?mode=ro", uri=True)) as db:
                 tables = {row[0] for row in db.execute(
                     "SELECT name FROM sqlite_master WHERE type='table'")}
                 if not {"tasks", "hacks"}.issubset(tables):
@@ -119,7 +120,7 @@ def runtime_snapshot(*, verify_embedding=False):
     vector_error = "vector index is missing"
     if files["vectors"]["exists"] and lexical_available:
         try:
-            with sqlite3.connect(DB.as_uri()+"?mode=ro",uri=True) as db:
+            with closing(sqlite3.connect(DB.as_uri()+"?mode=ro",uri=True)) as db:
                 ids,vectors,max_length,version=load_vector_index(db)
             vector.update(ok=True,max_length=max_length,embedding_version=version,
                           ids=int(len(ids)),shape=list(vectors.shape),dimension=int(vectors.shape[1]))

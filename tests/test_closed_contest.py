@@ -220,6 +220,22 @@ class ClosedContestTests(unittest.TestCase):
             self.assertTrue(result["evidence"]["output_disagreement"])
             self.assertIsNone(result.get("verdict"))
 
+    def test_explicit_nonunique_output_blocks_generated_token_policy(self):
+        from evaluation.external import explicit_nonunique_output
+        for clause in ("Если способов несколько, выведите любой из них.",
+                       "Абсолютная погрешность не должна превышать 10^-6.",
+                       "If multiple answers exist, output any of them."):
+            with self.subTest(clause=clause), TemporaryDirectory() as d:
+                _,tasks=manifest(d)
+                task=tasks["1"]
+                task.statement="## Output\n"+clause
+                self.assertIsNotNone(explicit_nonunique_output(task.statement))
+                session=ExternalSession(Path(d)/"run","1-1",task=task)
+                result=session._install({"comparison":"tokens"})
+                self.assertEqual(result["status"],"judge_rejected")
+                self.assertNotIn("comparison",session.generated)
+        self.assertIsNone(explicit_nonunique_output("## Input\noutput any of them\n## Output\nPrint the count."))
+
     def test_semantic_checker_rejecting_reference_does_not_report_wa(self):
         with TemporaryDirectory() as d:
             _, tasks = manifest(d)
@@ -235,6 +251,21 @@ class ClosedContestTests(unittest.TestCase):
             self.assertNotIn("verdict",result)
             self.assertFalse(result["evidence"]["checker_reference_accepted"])
             self.assertTrue(result["evidence"]["output_disagreement"])
+
+    def test_solution_record_index_rebuilds_and_isolates_fingerprints(self):
+        with TemporaryDirectory() as d:
+            _, tasks=manifest(d,count=2)
+            root=Path(d)/"run"
+            store=RunStore(root)
+            a,b=tasks["1"],tasks["2"]
+            sa,sb=a.solutions[0],b.solutions[0]
+            store.append(a,sa,"x",dict(status="candidate"),strategy="first")
+            store.append(b,sb,"x",dict(status="passed"),strategy="other")
+            store.append(a,sa,"x",dict(status="invalid"),strategy="recheck")
+            for obj in (store,RunStore(root)):
+                self.assertEqual([r["status"] for r in obj.records_for(a,sa)],["candidate","invalid"])
+                self.assertEqual([r["status"] for r in obj.records_for(a,sa,latest_only=True)],["invalid"])
+                self.assertEqual([r["status"] for r in obj.records_for(b,sb)],["passed"])
 
     def test_report_distinguishes_raw_disagreement_and_superseded_evidence(self):
         from agent.contest import summarize
