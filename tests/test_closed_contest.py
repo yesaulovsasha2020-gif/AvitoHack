@@ -220,6 +220,42 @@ class ClosedContestTests(unittest.TestCase):
             self.assertTrue(result["evidence"]["output_disagreement"])
             self.assertIsNone(result.get("verdict"))
 
+    def test_semantic_checker_rejecting_reference_does_not_report_wa(self):
+        with TemporaryDirectory() as d:
+            _, tasks = manifest(d)
+            task = tasks["1"]
+            generated = {"checker":{"language":"python","code":"checker"}}
+            def execute(src, stdin, **kwargs):
+                return {"status":"OK", "stdout":{
+                    "reference":"2", "solution":"1", "checker":"REJECT"
+                }[src["code"]]}
+            with patch("evaluation.external.execute", side_effect=execute):
+                result = check_external(task,task.solutions[0],"1\n2\n",generated,closed=True)
+            self.assertEqual(result["status"],"candidate")
+            self.assertNotIn("verdict",result)
+            self.assertFalse(result["evidence"]["checker_reference_accepted"])
+            self.assertTrue(result["evidence"]["output_disagreement"])
+
+    def test_report_distinguishes_raw_disagreement_and_superseded_evidence(self):
+        from agent.contest import summarize
+        with TemporaryDirectory() as d:
+            _, tasks = manifest(d,count=2)
+            store=RunStore(Path(d)/"run")
+            task=tasks["1"]
+            solution=task.solutions[0]
+            store.append(task,solution,"old",dict(status="candidate",verdict="WA",
+                evidence={"validity":"provisional_validator","reproduced":True}),strategy="fixture")
+            self.assertEqual(summarize(tasks,store)["provisional_only"],1)
+            store.append(task,solution,"old",dict(status="invalid"),strategy="recheck")
+            store.append(task,solution,"new",dict(status="candidate",
+                evidence={"validity":"provisional_validator","output_disagreement":True}),strategy="fixture")
+            report=summarize(tasks,store)
+            self.assertEqual(report["provisional_only"],0)
+            self.assertEqual(report["disagreement_only"],1)
+            self.assertEqual(report["no_evidence"],1)
+            self.assertEqual(report["solutions"]["1-1"]["output_disagreements"],1)
+            self.assertEqual(report["verified"],0)
+
     def test_empty_row_and_unknown_comparison(self):
         with TemporaryDirectory() as d:
             _,tasks=manifest(d)

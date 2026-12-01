@@ -153,3 +153,21 @@ required in the validator response. Every installed validator still passes the
 existing static audit and isolated sample checks; partial specifications are
 not promoted to valid judges. RAG retrieval starts independently before waiting
 for a validator, but execution remains gated by accepted input validity.
+
+
+### Reading the final report
+
+A supplied reference alone does not establish that an input is legal or that
+the reference output is unique. Generated validators and checkers remain
+provisional even after sample smoke tests. For strict local verification,
+provide independently reviewed judge components through the existing
+manifest format. Never choose token comparison just because a sample matches.
+
+The score distinguishes current verified results, provisional reproduced
+verdicts, unvalidated verdicts, raw output disagreements without a confirmed
+verdict, and solutions with none of those observations. A later recheck
+supersedes earlier evidence for the same input. The report also includes
+separate archive coverage counts (which may overlap) and supplied judge
+metadata. A raw disagreement is not a successful verification. A semantic
+checker must accept the reference output for a fixture before its rejection
+of an alternative answer can be used as evidence of WA.

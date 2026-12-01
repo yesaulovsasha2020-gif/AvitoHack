@@ -332,6 +332,16 @@ def check_external(task,solution,stdin,generated,*,prepared=None,validation_deta
     def run():
         return execute(solution_source,stdin,timeout=cfg["time_limit_s"],memory=cfg["memory_limit_mb"])
     solution_source={k:solution[k] for k in ("code","language")}
+    # A checker which rejects the reference cannot establish a semantic
+    # verdict for this fixture. A crashing checker is unknown, not WA.
+    reference_accepted = (semantic_result(checker,stdin,expected,expected)
+                          if checker and expected is not None else None)
+    if checker and expected is not None:
+        ev["checker_reference_accepted"]=reference_accepted
+    def accept_output(actual):
+        if expected is not None and reference_accepted is not True:
+            return None
+        return semantic_result(checker,stdin,actual,expected)
     def verdict(r):
         if r.get("stage")=="compile" or r["status"] in ("ERROR","CE"):
             return None
@@ -339,16 +349,16 @@ def check_external(task,solution,stdin,generated,*,prepared=None,validation_deta
             return r["status"]
         if r["status"]=="OK":
             if checker:
-                accepted=semantic_result(checker,stdin,r["stdout"],expected)
+                accepted=accept_output(r["stdout"])
                 return "WA" if accepted is False else None
             if (comparison=="tokens" or inferred) and expected is not None and not token_equal(r["stdout"],expected):
                 return "WA"
         return None
     first=run()
-    accepted=semantic_result(checker,stdin,first.get("stdout",""),expected) if checker and first["status"]=="OK" else None
+    accepted=accept_output(first.get("stdout","")) if checker and first["status"]=="OK" else None
     v=("WA" if accepted is False else None) if checker and first["status"]=="OK" else verdict(first)
     result=dict(actual=first.get("stdout",""),expected=expected,execution=first,evidence=ev)
-    if (closed and (not checker or (not checker_trusted and accepted is None))
+    if (closed and (not checker or accepted is None)
             and comparison=="unknown" and not inferred
             and first["status"]=="OK" and expected is not None
             and not token_equal(first["stdout"],expected)):
@@ -362,7 +372,10 @@ def check_external(task,solution,stdin,generated,*,prepared=None,validation_deta
                       comparison=="tokens" and expected is not None and
                       origin in ("official_sample","trusted_oracle"))
         return dict(result,status="passed" if first["status"]=="OK" and known_valid and known_answer else "candidate",
-                    reason=("token outputs differ; output comparison is unknown"
+                    reason=("semantic checker did not accept reference output"
+                            if checker and expected is not None and reference_accepted is not True
+                            else "semantic checker returned no decision" if checker and accepted is None and first["status"]=="OK"
+                            else "token outputs differ; output comparison is unknown"
                             if ev.get("output_disagreement") else "no confirmed difference"))
     if closed and valid=="unknown":
         return dict(result,status="candidate",verdict=v,

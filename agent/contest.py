@@ -32,21 +32,34 @@ def selected(tasks,targets):
 
 
 def summarize(tasks,store):
+    # The current cache supersedes older observations. Keep history in
+    # checks.jsonl, but do not report rejected/replaced results as current.
     rows={}
-    verified=provisional=unvalidated=0
+    verified=provisional=unvalidated=disagreement_only=0
+    current={}
+    for record in store.cache.copy().values():
+        current.setdefault((record["solution_id"],record["fingerprint"]),[]).append(record)
     for task in tasks.values():
         for s in task.solutions:
             good=store.verified(task,s)
-            candidates=candidate_rows(store,task,s)
+            candidates=candidate_rows(store,task,s,latest_only=True)
             eligible=[r for r in candidates if r.get("evidence",{}).get("validity") in ACCEPTED_VALIDITY]
+            observations=[r for r in current.get((s["id"],task.fingerprint(s)),[])
+                          if r["status"]=="candidate"
+                          and r.get("evidence",{}).get("validity") not in ("invalid","provisional_invalid")
+                          and r.get("evidence",{}).get("output_disagreement")]
             verified+=bool(good)
             provisional+=not good and bool(eligible)
             unvalidated+=not good and not eligible and bool(candidates)
+            disagreement_only+=not good and not candidates and bool(observations)
             rows[s["id"]]={"verified":len(good),"candidates":len(candidates),
                           "eligible_candidates":len(eligible),
+                          "output_disagreements":len(observations),
                           "best_verdict":(good or eligible or candidates or [{}])[0].get("verdict")}
     return dict(total=len(rows),verified=verified,provisional_only=provisional,
-                unvalidated_only=unvalidated,solutions=rows)
+                unvalidated_only=unvalidated,disagreement_only=disagreement_only,
+                no_evidence=len(rows)-verified-provisional-unvalidated-disagreement_only,
+                solutions=rows)
 
 
 def export(tasks,store,output,include_candidates=False,*,deadline=None):

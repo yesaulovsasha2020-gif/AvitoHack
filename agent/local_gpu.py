@@ -760,6 +760,15 @@ def run(root,tasks,*,seconds=3600,workers=3,backend=None,rag=True,max_tokens=409
         # Incremental strict/candidate ZIPs are already durable. Best-effort
         # is deliberately NOT generated: unknown/rejected inputs are not valid.
         result.update(score=summarize(tasks,store),usage=quota.summary(),
+                      archive_coverage={"verified":len(output.strict),
+                                        "candidates":len(output.provisional),
+                                        "unverified":len(output.unverified),
+                                        "unique":len(set(output.strict)|set(output.provisional)|set(output.unverified))},
+                      judge_metadata={pid:{"supplied_validator":"validator" in task.supplied,
+                                           "supplied_checker":"checker" in task.supplied,
+                                           "declared_comparison":task.judge["comparison"],
+                                           "trusted":task.trusted}
+                                      for pid,task in tasks.items()},
                       specialized_requests=dict(factory_requests),
                       elapsed_s=round(time.monotonic()-start,3))
         if time.monotonic()>=deadline and result["stop_reason"]=="complete":
