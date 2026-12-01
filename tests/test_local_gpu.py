@@ -103,9 +103,11 @@ class LocalGpuTests(unittest.TestCase):
             self.assertEqual(json.loads(r.choices[0].message.content),{"ok":True})
             self.assertFalse(submitted[-1]["chat_template_kwargs"]["enable_thinking"])
             self.assertTrue(model.last_metrics["short_window_no_thinking"])
+            schema={"type":"object","properties":{"ok":{"type":"boolean"}},"required":["ok"]}
             model.request([{"role":"user","content":"JSON"}],max_tokens=2048,
-                          deadline=time.monotonic()+120,thinking=True)
+                          deadline=time.monotonic()+120,thinking=True,response_schema=schema)
             self.assertTrue(submitted[-1]["chat_template_kwargs"]["enable_thinking"])
+            self.assertEqual(submitted[-1]["response_format"]["json_schema"]["schema"],schema)
             self.assertNotIn("short_window_no_thinking",model.last_metrics)
 
     def test_accounting_has_no_token_caps(self):
@@ -264,7 +266,9 @@ class LocalGpuTests(unittest.TestCase):
                             if len(setup_calls)==2:
                                 if not contract_work.wait(3):
                                     raise AssertionError("CPU did not work during next setup")
-                            return reply({"validator_spec":SPEC})
+                            from agent.constraint_validator import SPEC_SCHEMA
+                            assert kwargs.get("response_schema")==SPEC_SCHEMA
+                            return reply(SPEC)
                         return reply({"hypothesis":"test legal boundary",
                                       "calls":[{"tool":"try_tests","args":{"inputs":[{"stdin":"5\n"}]}}]})
                     finally: model_inflight.release()

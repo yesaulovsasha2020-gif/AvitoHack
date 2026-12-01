@@ -142,3 +142,14 @@ Experimental priority-queue and elapsed-time scheduling remain on the experiment
 It does not introduce concurrent judging of the same task, unrestricted
 generator registries, or a new checker trust model. The real one-hour score
 and throughput still need measurement.
+
+## Dedicated validator preparation
+
+Local GPU setup requests the restricted declarative validator JSON as a standalone
+response, using the backend JSON schema constraint. Up to two attempts repair
+the specification; the third slot can be used for legacy Python fallback or
+separate output comparison metadata. Output-comparison metadata is no longer
+required in the validator response. Every installed validator still passes the
+existing static audit and isolated sample checks; partial specifications are
+not promoted to valid judges. RAG retrieval starts independently before waiting
+for a validator, but execution remains gated by accepted input validity.

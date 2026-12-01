@@ -564,13 +564,14 @@ def setup(root,task,cfg,state,quota,request,deadline,notify=print,*,parallel=Non
     if not remaining(root,task,cfg):
         return "ok"
     closed=cfg.get("closed_contest",False)
-    setup_limit=min(2,cfg["setup_rounds"]) if closed else cfg["setup_rounds"]
+    local_schema_mode=bool(cfg.get("local_gpu") and cfg.get("constraint_validator",False))
+    setup_limit=min(3 if local_schema_mode else 2,cfg["setup_rounds"]) if closed else cfg["setup_rounds"]
     while state["setup_rounds"]<setup_limit:
         if not remaining(root,task,cfg):
             break
         repair_validator = closed and state["setup_rounds"] > 0
         repair_reserve=min(10,cfg["finalize_seconds"]) if cfg.get("local_gpu") else cfg["finalize_seconds"]
-        if repair_validator and (not state.get("repair_rejected_validator")
+        if repair_validator and ((not local_schema_mode and not state.get("repair_rejected_validator"))
                                  or deadline-time.monotonic() <= repair_reserve):
             break
         if state.get("setup_api_error",{}).get("retry_at",0)>time.time():
@@ -582,7 +583,7 @@ def setup(root,task,cfg,state,quota,request,deadline,notify=print,*,parallel=Non
             root,task,sid,cfg,"manual",deadline,role="setup" if closed else None)
         external=isinstance(task,ExternalTask)
         need_validator=external and "validator" not in task.supplied and "validator" not in s.generated
-        if repair_validator and not need_validator:
+        if repair_validator and not need_validator and not local_schema_mode:
             break
         need_comparison=(external and task.judge["comparison"]=="unknown"
                          and "checker" not in task.supplied and "checker" not in s.generated
@@ -608,7 +609,12 @@ def setup(root,task,cfg,state,quota,request,deadline,notify=print,*,parallel=Non
         # Old saved plans without the flag keep the legacy behavior. A failed
         # declarative attempt falls back to the existing Python setup path.
         use_spec=bool(need_validator and cfg.get("constraint_validator",False)
-                      and not state.get("constraint_spec_attempted"))
+                      and (state.get("local_spec_attempts",0)<2 if local_schema_mode
+                           else not state.get("constraint_spec_attempted")))
+        standalone_spec=bool(use_spec and local_schema_mode)
+        if standalone_spec:
+            # Keep validation interpretation separate from output comparison.
+            need_comparison=False
         msgs=setup_prompt(task,s,need_validator,need_generator,need_comparison,state.get("setup_feedback"))
         if closed:
             msgs[0]["content"]=(
@@ -628,7 +634,7 @@ def setup(root,task,cfg,state,quota,request,deadline,notify=print,*,parallel=Non
                 "generate(seed,count) returning complete stdin strings. Omit components you cannot implement. "
                 "Do not include an oracle, ready inputs, explanations, or markdown.")
         if use_spec:
-            from .constraint_validator import setup_spec_instructions, compact_evidence
+            from .constraint_validator import setup_spec_instructions, compact_evidence, SPEC_PROMPT, SPEC_SCHEMA
             if closed:
                 msgs[0]["content"]=(
                     "Prepare judge metadata for ONE unseen programming contest task. "
@@ -648,6 +654,10 @@ def setup(root,task,cfg,state,quota,request,deadline,notify=print,*,parallel=Non
             payload["requested"]["validator_spec"]=True
             payload["validator_static_evidence"]=compact_evidence(task.statement,task_samples(task))
             msgs[1]["content"]=dump(payload)
+            if standalone_spec:
+                msgs[0]["content"]=SPEC_PROMPT
+                payload["requested"]={"validator_spec":True}
+                msgs[1]["content"]=dump(payload)
         if need_generator:
             from .constraint_validator import load_contract
             contract=load_contract(root,task)
@@ -672,7 +682,8 @@ def setup(root,task,cfg,state,quota,request,deadline,notify=print,*,parallel=Non
             if parallel:
                 response=parallel.overlap(request,msgs,max_tokens=cap,stream=False)
             else:
-                response=request(msgs,max_tokens=cap,stream=False)
+                response=request(msgs,max_tokens=cap,stream=False,
+                                 **({"response_schema":SPEC_SCHEMA} if standalone_spec else {}))
         except Exception as exc:
             sq.settle(key)
             state["setup_api_error"]=error_info(exc)
@@ -684,6 +695,8 @@ def setup(root,task,cfg,state,quota,request,deadline,notify=print,*,parallel=Non
         state["setup_rounds"]=next_round
         if use_spec:
             state["constraint_spec_attempted"]=True
+            if standalone_spec:
+                state["local_spec_attempts"]=state.get("local_spec_attempts",0)+1
         if adaptive_setup and need_generator and not (need_validator or need_comparison):
             state["optional_generator_attempts"]=state.get("optional_generator_attempts",0)+1
         state.pop("setup_api_error",None)
@@ -709,8 +722,17 @@ def setup(root,task,cfg,state,quota,request,deadline,notify=print,*,parallel=Non
                 if use_spec: fields.add("validator_spec")
             if need_comparison:
                 fields.update(("checker","comparison"))
-            value=parse_setup(content,generator_only=need_generator and not fields,
-                              judge_fields=fields if closed and not need_generator else None)
+            if standalone_spec:
+                from .protocol import decode_object
+                spec,_=decode_object(content,limit=80000)
+                # Older injected clients used a wrapper. Live schema-constrained
+                # requests return the specification itself.
+                if set(spec)=={"validator_spec"}:
+                    spec=spec["validator_spec"]
+                value={"validator_spec":spec}
+            else:
+                value=parse_setup(content,generator_only=need_generator and not fields,
+                                  judge_fields=fields if closed and not need_generator else None)
 
             judge_args={}
             if need_validator and use_spec and "validator_spec" in value:
@@ -732,7 +754,7 @@ def setup(root,task,cfg,state,quota,request,deadline,notify=print,*,parallel=Non
                     other={k:v for k,v in judge_args.items() if k!="validator_spec"}
                     if other:
                         feedback["comparison_install"]=s.call("install_judge",other,origin="model")
-                    feedback["next_action"]="Declarative validator rejected: "+str(feedback["judge"].get("reason",""))[:800]+". Return the existing Python validator format instead."
+                    feedback["next_action"]="Declarative validator rejected: "+str(feedback["judge"].get("reason",""))[:800]+(". Repair the JSON specification." if standalone_spec and state.get("local_spec_attempts",0)<2 else ". Return the existing Python validator format instead.")
 
             if value.get("inputs"):
                 feedback["ready_inputs"]=ready_inputs(root,task,s,value["inputs"])
@@ -772,6 +794,8 @@ def setup(root,task,cfg,state,quota,request,deadline,notify=print,*,parallel=Non
                     feedback["next_action"]+=" Observed failure: "+reason+"."
                 sample=task.samples[rejected["sample"]-1]["stdin"]
                 feedback["next_action"]+=" Official stdin excerpt: "+repr(sample[:240])
+        if standalone_spec and state.get("local_spec_attempts",0)<2 and state.get("repair_rejected_validator"):
+            feedback["next_action"]="Repair the rejected JSON specification, preserving every stated input constraint. "+str(feedback.get("judge",{}).get("reason",""))[:600]
         state["setup_feedback"]=setup_feedback(feedback)
         save_state(root,pid,state)
         event(root,pid,"setup_attempt",round=state["setup_rounds"],feedback=state["setup_feedback"])

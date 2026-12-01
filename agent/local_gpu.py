@@ -131,11 +131,11 @@ class LocalModel:
         if not self.lock.acquire(blocking=False):
             raise RuntimeError("concurrent local model request forbidden")
         try:
-            return asyncio.run(self._request(messages,max_tokens,deadline,kwargs.get("thinking",self.thinking)))
+            return asyncio.run(self._request(messages,max_tokens,deadline,kwargs.get("thinking",self.thinking),kwargs.get("response_schema")))
         finally:
             self.lock.release()
 
-    async def _request(self,messages,max_tokens,deadline,thinking):
+    async def _request(self,messages,max_tokens,deadline,thinking,response_schema=None):
         import httpx
         left=deadline-time.monotonic()
         if left<=3:
@@ -156,6 +156,12 @@ class LocalModel:
                   "stream_options":{"include_usage":True},
                   "temperature":0.3,"top_p":0.95,
                   "chat_template_kwargs":{"enable_thinking":thinking}}
+        if response_schema is not None:
+            if self.backend=="ollama":
+                body["format"]=response_schema
+            else:
+                body["response_format"]={"type":"json_schema","json_schema":{
+                    "name":"validator_spec","strict":True,"schema":response_schema}}
         # Wall timeout covers prompt ingestion as well as a stalled stream.
         async with asyncio.timeout(left):
             async with httpx.AsyncClient(trust_env=False,timeout=timeout) as client:
@@ -380,6 +386,9 @@ class TaskLane:
         runner=next((ctx.session(sid) for sid in ids if ctx.session(sid).available()),None)
         if runner is None:
             return False
+        if ctx.cfg.get("rag") and self.rag_future is None:
+            from .rag_replay import prefetch
+            self.rag_future=prefetch(ctx.task.statement)
         samples=[s["stdin"] for s in ctx.task.samples]
         if self.samples_cursor<len(samples):
             batch=samples[self.samples_cursor:self.samples_cursor+4]
@@ -419,9 +428,6 @@ class TaskLane:
             finally:
                 runner.benchmark_stage=prev
             return True
-        if ctx.cfg.get("rag") and self.rag_future is None:
-            from .rag_replay import prefetch
-            self.rag_future=prefetch(ctx.task.statement)
         if (ctx.cfg.get("rag") and self.rag_future is not None and self.rag_future.done()
                 and self.rag_phase<4 and self.turn%3!=0):
             phase=self.rag_phase
@@ -580,7 +586,7 @@ def run(root,tasks,*,seconds=3600,workers=3,backend=None,rag=True,max_tokens=409
              parallel_llms=1,background_llm_percent=0,checker_workers=1,random_tests=0,
              structural_search=True,performance_search=True,shared_triage=False,
              rag=rag,rag_guidance=False,compact_tools=True,coverage=False,diagnostics=False,
-             stop_on_candidate=True,setup_rounds=2,setup_output=setup_tokens,max_tokens=max_tokens,
+             stop_on_candidate=True,setup_rounds=3,setup_output=setup_tokens,max_tokens=max_tokens,
              max_tests=10000,max_calls=1000,max_time=3600,auto_seconds=3600,
              task_seconds=3600,background_tests=10000,background_batch=4,
              targets=list(tasks),finalize_seconds=reserve)
@@ -658,7 +664,7 @@ def run(root,tasks,*,seconds=3600,workers=3,backend=None,rag=True,max_tokens=409
                 if (not ready and pid not in preparation_retries and seconds>=120
                         and deadline-time.monotonic()>120):
                     state=bench.read_state(root,pid)
-                    if state.get("setup_rounds",0)<2 and state.get("setup_requests",0)<3:
+                    if state.get("setup_rounds",0)<cfg["setup_rounds"] and state.get("setup_requests",0)<cfg["setup_rounds"]+1:
                         preparation_retries.add(pid)
                         retry_end=min(deadline-10,time.monotonic()+max(90,min(300,
                             40+2100/max(3,getattr(model,"rate",14)))))

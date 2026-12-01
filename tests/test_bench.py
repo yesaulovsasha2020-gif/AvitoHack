@@ -192,7 +192,7 @@ class BenchmarkTests(unittest.TestCase):
             data["problems"][0]["oracle"]=SRC(ORACLE)
             f.write_text(json.dumps(data))
             tasks=load_manifest(f,trust_judge=True)
-            cfg=self.config(tasks,["71"],str(f),True,random_tests=2,batch=2,max_rounds=1)
+            cfg=self.config(tasks,["71"],str(f),True,random_tests=2,batch=2,max_rounds=1, constraint_validator=False)
             q=Quota(path/"quota.json",output_limit=10000)
             called=[]
             def chat(messages,**kwargs):
