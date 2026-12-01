@@ -42,3 +42,38 @@ python3 -m evaluation --run results/smoke export --output results/smoke/submissi
 невыпуклые полигоны пока не сертифицируются. RE/TLE без эталона могут быть
 подтверждены только при доверенной валидации входа и повторном запуске;
 wall timeout без доказательства превышения CPU остаётся candidate.
+
+## Independent fixture review
+
+`evaluation.fixture_review` reviews explicitly supplied input/output fixtures
+offline. It does not run programs, select targets, infer judging rules, generate
+inputs, change benchmark scores, or export submissions.
+
+- Supply an independently reviewed validator returning exactly True or False.
+  Missing, failing, or non-boolean validators leave validity unknown.
+- Select an explicit `ComparisonPolicy`: tokens for exact token sequences;
+  numeric for all-numeric output with explicit absolute and/or relative
+  tolerance; semantic for an independently reviewed checker; unknown when
+  evidence is insufficient. Mixed numerical and structured answers need a
+  semantic checker.
+- Numeric tolerance uses exact decimal arithmetic. With both tolerances,
+  the threshold is max(abs_tol, rel_tol * abs(expected)). Non-finite tokens
+  are rejected; values beyond review resource limits stay unknown.
+- `review_fixture` returns separate input validity, output correctness for
+  each recorded execution, and agreement of correctness classifications.
+  Correctness agreement is not a proof of independent execution.
+- `review_cpu_times` requires at least two independently recorded CPU
+  measurements. Mixed timing is not a stable timeout; missing CPU measurements
+  must not be replaced with elapsed/wall time.
+- The existing File Manager and Tournament semantic checkers now explicitly
+  reject malformed input before evaluating an answer.
+
+Run the independent regression suite:
+
+```bash
+PYTHONPATH=tests:. .venv/bin/python -m unittest test_fixture_review test_checkers test_validators -v
+```
+
+This module is intentionally not wired into the autonomous search controller.
+No generated validator/checker is promoted to trusted evidence by this review.
+Existing benchmark archives and scores are unchanged.

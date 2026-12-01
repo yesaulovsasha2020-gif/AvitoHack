@@ -2,9 +2,12 @@
 from functools import lru_cache
 from array import array
 import heapq
+from .validators import validate
 
 
 def file_manager_input(stdin):
+    if not validate("3", stdin):
+        raise ValueError("invalid file manager input")
     tokens = stdin.split()
     n = int(tokens[0])
     names = tokens[1:n+1]
@@ -75,7 +78,12 @@ def file_manager_oracle(stdin):
 
 
 def file_manager_checker(stdin,expected,actual):
-    names,targets = file_manager_input(stdin)
+    try:
+        names,targets = file_manager_input(stdin)
+    except ValueError:
+        return False
+    if not isinstance(actual, str):
+        return False
     n = len(names)
     costs = optimal_costs(stdin)
     tokens = actual.split()
@@ -120,6 +128,8 @@ def file_manager_checker(stdin,expected,actual):
 
 
 def tournament_checker(stdin,expected,actual):
+    if not validate("7", stdin) or not isinstance(actual, str):
+        return False
     data = list(map(int,stdin.split()))
     n,scores = data[0],data[1:]
     tokens = actual.split()
